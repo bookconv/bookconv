@@ -28,9 +28,15 @@ bookconv batch ./books --to epub --out ./converted
 
 `info` reads EPUB and Kindle metadata. Markdown exports with illustrations use a companion image folder.
 
-## Browser interface preview
+## Browser interface
 
-The local browser interface is in development. The preview shows a Markdown export ready to download alongside queued Kindle and Markdown files.
+The local browser interface lets you choose individual books or folders, convert a queue, and save the results separately or as one archive. It runs on your computer. Once the CLI has been built or installed, start the browser interface from the project or release folder with Node.js 24 or later.
+
+```sh
+node web/server.mjs
+```
+
+Open the address printed in your terminal. [Browser interface guide](web/README.md)
 
 ![Bookconv browser interface with a completed EPUB conversion and Kindle and Markdown files queued](docs/web-ui.png)
 
@@ -39,7 +45,7 @@ The local browser interface is in development. The preview shows a Markdown expo
 - KFX, AZW4, PDF, and DOCX are unsupported. Bookconv cannot convert DRM-protected books or write Kindle formats.
 - Markdown exports drop ebook styles, embedded fonts, scripting, and complex layouts. CSS background images, standalone SVG artwork, media overlays, and interactive elements can be lost. Chapter navigation becomes document links and anchors, with missing destinations sometimes falling back to the start of a chapter.
 - Kindle-to-EPUB conversion rebuilds the EPUB. Legacy MOBI styling and pagination can change, and only recognized resource types are carried over.
-- Markdown-to-EPUB generates chapters from headings and applies its own stylesheet. The CLI can include supported local images referenced by the manuscript.
+- Markdown-to-EPUB generates chapters from headings and applies its own stylesheet. Use the CLI to include supported local images referenced by a Markdown manuscript.
 
 ## Verified benchmarks against Calibre
 
