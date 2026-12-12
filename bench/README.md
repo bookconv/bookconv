@@ -275,3 +275,35 @@ python3 bench/plain/export-audit.py corpus/books "$proof/fidelity.csv" --jobs 4 
 ```
 
 [Per-title EPUB-to-TXT fidelity](plain/full-export.csv) · [Run metadata and checksums](plain/full-export-run.json)
+
+#### EPUB-to-TXT body text
+
+Use `--omit-image-descriptions` to export body text and visible captions without image alternative text. Bookconv uses a matching illustrated drop cap as context when a CSS-hidden fallback supplies a whole word such as “I”. The default export includes image descriptions.
+
+All 300 source EPUBs converted in each mode. Bookconv's body output matched the entire normalized source word sequence in **300/300 books**, preserving all 21,293,104 word tokens and all 21,291,904 five-token sequences. Calibre 9.20.0 matched 295/300 books and missed 40 word tokens and 202 five-token sequences. Bookconv's default output with image descriptions matched 228/300 source sequences, and all 300 default TXT files matched the previous release build byte for byte.
+
+The timing run used Bookconv 0.1.0 from commit `52ad8d1` and Calibre 9.20.0 on an Apple M4 with macOS 27.0. Each conversion ran in a fresh process with startup and output writing included. The harness alternated tool order and measured one process at a time. Bookconv finished **42.7× faster** on these inputs.
+
+| Converter | Completed | Total wall time | Median peak RSS |
+| --- | ---: | ---: | ---: |
+| Bookconv | 300/300 | 3.078 s | 6.4 MiB |
+| Calibre | 300/300 | 131.362 s | 104.6 MiB |
+
+```sh
+cargo build --release --locked
+python3 corpus/fetch.py
+python3 bench/run.py --txt-export-corpus --omit-image-descriptions --out-dir bench/runs/txt-body-timing
+
+proof=bench/runs/txt-body-proof
+mkdir -p "$proof"/{body,described,calibre}
+target/release/bookconv batch corpus/books --to txt --omit-image-descriptions --out "$proof/body"
+target/release/bookconv batch corpus/books --to txt --out "$proof/described"
+tail -n +2 corpus/manifest.csv | while IFS=, read -r id filename rest; do
+  ebook-convert "corpus/books/$filename" "$proof/calibre/${filename%.epub}.txt" \
+    --txt-output-formatting plain --newline unix --txt-output-encoding utf-8 --max-line-length 0 || exit
+done
+python3 bench/plain/export-audit.py corpus/books "$proof/fidelity.csv" --jobs 4 \
+  --output bookconv "$proof/body" --output calibre "$proof/calibre" --output with-descriptions "$proof/described"
+```
+
+[Per-title fidelity](plain/body/fidelity.csv) · [Per-conversion timing](plain/body/results.csv) · [Run metadata](plain/body/run.json) · [Timing summary](plain/body/summary.json)

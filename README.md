@@ -31,7 +31,7 @@ Run these commands from the extracted folder. In Windows PowerShell, replace `./
 | Comic Book ZIP (`.cbz`) | Fixed-layout EPUB |
 | Compatible DRM-free Kindle MOBI, AZW, AZW3, and PRC | EPUB or Markdown |
 
-Plain-text conversion and DOCX, FictionBook, HTML, and CBZ import are available when [building the current source](DEVELOPMENT.md#build-from-source). Run `bookconv convert manuscript.docx manuscript.epub` or `bookconv convert novel.fb2.zip novel.epub`. For HTML, run `bookconv convert index.html book.epub`. For comics, run `bookconv convert comic.cbz comic.epub`. Use `bookconv convert book.epub book.txt` or `bookconv convert book.txt book.epub` for plain text. The v0.1.0 archives predate these routes.
+Plain-text conversion and DOCX, FictionBook, HTML, and CBZ import are available when [building the current source](DEVELOPMENT.md#build-from-source). Run `bookconv convert manuscript.docx manuscript.epub` or `bookconv convert novel.fb2.zip novel.epub`. For HTML, run `bookconv convert index.html book.epub`. For comics, run `bookconv convert comic.cbz comic.epub`. Use `bookconv convert book.epub book.txt` or `bookconv convert book.txt book.epub` for plain text. The v0.1.0 archives predate these routes. Add `--omit-image-descriptions` to EPUB-to-TXT conversions to keep body text and captions without image alternative text. The flag also works with `bookconv batch ./books --to txt`.
 
 `info` reads EPUB, TXT, DOCX, FictionBook, HTML, CBZ, and Kindle metadata. Markdown exports with illustrations use a companion image folder.
 
@@ -89,6 +89,8 @@ On nine CBZ inputs, both tools completed **27/27** conversions. Bookconv took **
 Both tools completed **36/36** conversions on each plain-text route across 12 Project Gutenberg titles. Bookconv took **1.107 s** for TXT → EPUB and **0.647 s** for EPUB → TXT, including process startup. Calibre took **104.660 s** and **55.950 s** on the same inputs, giving **94.5×** and **86.5×** wall-time ratios. Bookconv preserved every nonblank source line on import, and all 12 EPUBs passed EPUBCheck. [Plain-text benchmark and fidelity results](bench/README.md#plain-text-and-epub)
 
 In the full 300-book EPUB-to-TXT audit, Bookconv preserved all **21,293,104 normalized source words** after fixing illustrated drop caps. Calibre retained more five-word sequences across the full corpus. [Full EPUB-to-TXT fidelity audit](bench/README.md#epub-to-txt-drop-caps)
+
+With image descriptions omitted, Bookconv matched the complete normalized body-text sequence in **300/300 EPUBs**. Calibre matched **295/300** with its plain-text export settings. Both tools completed all 300 attempts. Bookconv took **3.078 s** and used **6.4 MiB** median peak RSS. Calibre took **131.362 s** and used **104.6 MiB**, a **42.7×** wall-time ratio. [Body-text audit](bench/README.md#epub-to-txt-body-text)
 
 ## Content fidelity
 
