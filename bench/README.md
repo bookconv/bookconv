@@ -28,4 +28,15 @@ Each run writes to a new directory under `bench/runs/` by default.
 | `run.json` | Platform, tool versions, binary and corpus fingerprints, and run settings |
 | `failures/` | Captured stdout and stderr for failures, referenced by the corresponding CSV row |
 
-Exit status 0 means all conversions succeeded, 1 means one or more failed, and 2 means the run could not start. A timeout terminates the command's process group, records a failure, and continues. The CSV is flushed after each attempt.
+Exit status 0 means all conversions succeeded. Status 1 means one or more conversions failed. Status 2 means preflight failed or a converter executable changed during the run. A timeout terminates the command's process group, records a failure, and continues. The CSV is flushed after each attempt.
+
+## Baseline
+
+One pass over all 300 EPUBs on an Apple M4 with macOS 27.0, using the original bookconv 0.1.0 release build and Calibre 9.20.0. Total wall time is the sum of the individual conversions for each tool.
+
+| Tool | Successful | Failures | Total wall time | Median wall time | Median peak RSS |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| bookconv | 300 | 0 | 8.01 s | 20.6 ms | 6.9 MiB |
+| Calibre | 300 | 0 | 322.01 s | 920.4 ms | 103.4 MiB |
+
+[Per-book results](baseline/results.csv) · [Run metadata](baseline/run.json) · [Summary](baseline/summary.json)

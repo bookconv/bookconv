@@ -35,6 +35,19 @@ def executable(name):
     return str(Path(path).absolute())
 
 
+def file_identity(path):
+    info = Path(path).stat()
+    return (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+
+
+def check_binary(tool, path, identity, parser):
+    try:
+        if file_identity(path) != identity:
+            raise ValueError(f"{tool} changed during the run: {path}")
+    except (OSError, ValueError) as error:
+        parser.exit(2, f"{error}\n")
+
+
 def version(path):
     result = subprocess.run([path, "--version"], capture_output=True, text=True, check=True, timeout=30)
     return (result.stdout or result.stderr).strip()
@@ -151,7 +164,9 @@ def main():
 
     try:
         tools = {"bookconv": executable(args.bookconv), "calibre": executable(args.calibre)}
+        identities = {tool: file_identity(binary) for tool, binary in tools.items()}
         versions = {tool: version(binary) for tool, binary in tools.items()}
+        binary_hashes = {tool: sha256(Path(binary)) for tool, binary in tools.items()}
         books = read_manifest()[:args.limit]
         books_dir = args.books_dir.resolve()
         invalid = [book["filename"] for book in books if not matches(books_dir / book["filename"], book)]
@@ -172,7 +187,7 @@ def main():
         "started_at_utc": datetime.now(timezone.utc).isoformat(),
         "platform": platform.platform(),
         "tools": versions,
-        "binary_sha256": {tool: sha256(Path(binary)) for tool, binary in tools.items()},
+        "binary_sha256": binary_hashes,
         "manifest_sha256": sha256(MANIFEST),
         "books": len(books),
         "repeats": args.repeats,
@@ -190,14 +205,18 @@ def main():
                 if (position + repeat) % 2:
                     order = order[::-1]
                 for tool in order:
+                    binary = tools[tool]
+                    check_binary(tool, binary, identities[tool], parser)
                     with tempfile.TemporaryDirectory(dir=run_dir) as scratch:
-                        row = convert(tool, tools[tool], book, books_dir / book["filename"],
+                        row = convert(tool, binary, book, books_dir / book["filename"],
                                       Path(scratch), run_dir, repeat, position, args.timeout)
                     writer.writerow(row)
                     stream.flush()
                     rows.append(row)
                 if position % 25 == 0 or position == len(books):
                     print(f"Repeat {repeat}: {position}/{len(books)} books", flush=True)
+    for tool, binary in tools.items():
+        check_binary(tool, binary, identities[tool], parser)
     summary = summarize(rows, tools)
     (run_dir / "summary.json").write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
     print(json.dumps(summary, indent=2))
@@ -205,4 +224,8 @@ def main():
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    try:
+        sys.exit(main())
+    except KeyboardInterrupt:
+        print("Benchmark interrupted. Completed attempts are in results.csv.", file=sys.stderr)
+        sys.exit(130)
