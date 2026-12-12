@@ -5,7 +5,7 @@ use crate::mdexport::Styles;
 use crate::publication::{Part, Publication, TocEntry};
 use crate::util::xml_escape;
 use anyhow::{ensure, Context, Result};
-use html5ever::{parse_document, tendril::TendrilSink, ParseOpts};
+use html5ever::{parse_document, tendril::TendrilSink, Attribute, ParseOpts};
 use markup5ever_rcdom::{Handle, NodeData, RcDom};
 use regex::Regex;
 use std::borrow::Cow;
@@ -166,6 +166,60 @@ impl Text {
     }
 }
 
+fn attr_value<'a>(attrs: &'a [Attribute], name: &str) -> Option<&'a str> {
+    attrs
+        .iter()
+        .find(|attr| attr.name.local.as_ref() == name)
+        .map(|attr| attr.value.as_ref())
+}
+
+fn starts_with_lowercase(node: &Handle, styles: &Styles) -> bool {
+    match &node.data {
+        NodeData::Text { contents } => contents
+            .borrow()
+            .chars()
+            .next()
+            .is_some_and(char::is_lowercase),
+        NodeData::Element { name, attrs, .. } if name.local.as_ref() == "span" => {
+            let attrs = attrs.borrow();
+            let hint = styles.lookup(
+                "span",
+                attr_value(&attrs, "class"),
+                attr_value(&attrs, "style"),
+            );
+            if hint.hidden
+                || hint.block
+                || attr_value(&attrs, "hidden").is_some()
+                || attr_value(&attrs, "aria-hidden") == Some("true")
+            {
+                return false;
+            }
+            node.children.borrow().first().is_some_and(|child| {
+                matches!(&child.data, NodeData::Text { contents }
+                    if contents.borrow().chars().next().is_some_and(char::is_lowercase))
+            })
+        }
+        _ => false,
+    }
+}
+
+// Books with illustrated drop caps can hide the initial in a span so the
+// image takes its place on screen. The inline text completes the body word.
+fn is_drop_cap(node: &Handle) -> bool {
+    let children = node.children.borrow();
+    let [child] = children.as_slice() else {
+        return false;
+    };
+    let NodeData::Text { contents } = &child.data else {
+        return false;
+    };
+    let contents = contents.borrow();
+    let mut letters = contents
+        .trim_start_matches(['“', '‘', '„', '‚', '«', '‹', '"', '\''])
+        .chars();
+    letters.next().is_some_and(char::is_uppercase) && letters.next().is_none()
+}
+
 pub(crate) fn render_html(html: &str, styles: &Styles) -> String {
     enum Visit {
         Open(Handle, bool),
@@ -196,16 +250,19 @@ pub(crate) fn render_html(html: &str, styles: &Styles) -> String {
                     continue;
                 }
                 let attrs = attrs.borrow();
-                let attr = |name: &str| {
-                    attrs
-                        .iter()
-                        .find(|attr| attr.name.local.as_ref() == name)
-                        .map(|attr| attr.value.as_ref())
-                };
+                let attr = |name: &str| attr_value(&attrs, name);
                 let style = attr("style");
                 let hint = styles.lookup(name, attr("class"), style);
-                if hint.hidden || attr("hidden").is_some() || attr("aria-hidden") == Some("true") {
+                if attr("hidden").is_some() || attr("aria-hidden") == Some("true") {
                     continue;
+                }
+                if hint.hidden {
+                    let starts_line = text.out.is_empty() || text.pending.starts_with('\n');
+                    let completes_word = matches!(stack.last(), Some(Visit::Open(next, _))
+                        if starts_with_lowercase(next, styles));
+                    if name != "span" || !starts_line || !completes_word || !is_drop_cap(&node) {
+                        continue;
+                    }
                 }
                 verbatim |= name == "pre"
                     || style.is_some_and(|style| {
