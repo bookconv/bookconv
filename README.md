@@ -63,6 +63,8 @@ The timed paths use bookconv's own readers and exporters. EPUB chapters are read
 
 The [integrated-build audit](bench/FIDELITY.md#integrated-build) measured **100% retention of normalized text tokens and five-token phrases on each of 900 inputs**. EPUBCheck 5.4.0 reported zero errors or warnings across all 600 Kindle-to-EPUB outputs. The audit also verified that all 300 AZW3 covers referenced the original JPEG and found zero missing or misplaced targets across 29,723 legacy MOBI anchors. [Integrated conformance results](bench/KINDLE.md#integrated-build)
 
+The Markdown roundtrip audit resolved all 26,185 chapter fragment links across 300 Gutenberg titles. Bookconv's targeted Markdown footnote fixture passed EPUBCheck with zero errors or warnings. Calibre 9.20.0 reported three unresolved fragments and two navigation warnings on that fixture. [Markdown roundtrip audit](bench/FIDELITY.md#markdown-roundtrip-links-and-footnotes)
+
 The [audit of the timed builds](bench/FIDELITY.md#performance-build-baseline) found 99.98% EPUB text token retention and 100% text token retention on matched Kindle conversions. The audits also report byte-identical image retention. Layout and visual fidelity are outside these measurements.
 
 ## What has been verified

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compare bookconv and Calibre on the pinned EPUB or Kindle corpus."""
+"""Compare bookconv and Calibre on the pinned EPUB, Kindle, or derived Markdown corpus."""
 
 import argparse
 import csv
@@ -117,12 +117,17 @@ def measure(command, log_path, timeout):
 def convert(tool, binary, book, input_path, scratch, run_dir, repeat, position, timeout):
     edition = book.get("edition")
     markdown_output = {"bookconv": "output.md", "calibre": "output.txt"}
-    output = scratch / ("output.epub" if edition else markdown_output[tool])
+    markdown_input = input_path.suffix == ".md"
+    output = scratch / ("output.epub" if edition or markdown_input else markdown_output[tool])
     if tool == "bookconv":
         command = [binary, "convert", str(input_path), str(output)]
     else:
         command = [binary, str(input_path), str(output)]
-        if not edition:
+        if markdown_input:
+            command.extend(["--formatting-type", "markdown", "--paragraph-type", "off",
+                            "--markdown-extensions", "footnotes,tables,toc,fenced_code,attr_list",
+                            "--epub-version", "3"])
+        elif not edition:
             command.extend(["--txt-output-formatting", "markdown"])
     entry = Path(book["filename"]).stem if edition else book["id"]
     log_path = run_dir / "failures" / f"{repeat}-{entry}-{tool}.log"
@@ -194,12 +199,36 @@ def summarize_kindle(rows, tools):
     return summary
 
 
+def markdown_inputs(books, books_dir, run_dir, bookconv):
+    inputs = run_dir / "inputs"
+    inputs.mkdir()
+    derived = []
+    for book in books:
+        source = books_dir / book["filename"]
+        output = inputs / source.with_suffix(".md").name
+        result = subprocess.run([bookconv, "convert", str(source), str(output)],
+                                capture_output=True, text=True, timeout=120)
+        if result.returncode != 0 or not output.is_file() or not output.stat().st_size:
+            raise ValueError(f"Could not derive {output.name}: {result.stderr}")
+        derived.append({**book, "filename": output.name, "bytes": output.stat().st_size})
+    manifest = run_dir / "inputs.csv"
+    with manifest.open("w", encoding="utf-8", newline="") as stream:
+        writer = csv.writer(stream, lineterminator="\n")
+        writer.writerow(("path", "bytes", "sha256"))
+        for path in sorted(inputs.rglob("*")):
+            if path.is_file():
+                writer.writerow((path.relative_to(inputs).as_posix(), path.stat().st_size, sha256(path)))
+    return derived, inputs, sha256(manifest)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--bookconv", default=str(ROOT / "target/release/bookconv"))
     calibre = "/Applications/calibre.app/Contents/MacOS/ebook-convert"
     parser.add_argument("--calibre", default=shutil.which("ebook-convert") or calibre)
-    parser.add_argument("--kindle", action="store_true", help="convert the pinned MOBI and AZW3 inputs to EPUB")
+    route = parser.add_mutually_exclusive_group()
+    route.add_argument("--kindle", action="store_true", help="convert the pinned MOBI and AZW3 inputs to EPUB")
+    route.add_argument("--markdown", action="store_true", help="derive Markdown from pinned EPUBs and time its conversion to EPUB")
     parser.add_argument("--books-dir", type=Path, help="override the input directory for the selected corpus")
     parser.add_argument("--out-dir", type=Path, help="new directory for this run (default: unique dir in bench/runs)")
     parser.add_argument("--timeout", type=float, default=120, help="seconds allowed per invocation")
@@ -234,6 +263,8 @@ def main():
             runs = BENCH / "runs"
             runs.mkdir(exist_ok=True)
             run_dir = Path(tempfile.mkdtemp(prefix="run-", dir=runs))
+        if args.markdown:
+            books, books_dir, derived_hash = markdown_inputs(books, books_dir, run_dir, tools["bookconv"])
     except (ValueError, OSError, subprocess.SubprocessError) as error:
         parser.exit(2, f"{error}\n")
 
@@ -254,6 +285,8 @@ def main():
             name: sum(book["edition"] == edition for book in books)
             for edition, name in KINDLE_EDITIONS.items()
         }
+    if args.markdown:
+        metadata.update(input_format="Markdown", output_format="EPUB", derived_inputs_sha256=derived_hash)
     (run_dir / "run.json").write_text(json.dumps(metadata, indent=2) + "\n", encoding="utf-8")
     print(f"Running {len(books)} books × {args.repeats} repeat(s) → {run_dir}", flush=True)
     rows = []

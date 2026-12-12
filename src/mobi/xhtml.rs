@@ -114,7 +114,7 @@ fn css_safe(v: &str) -> String {
 /// Write one element's opening tag (without the closing `>`), returning the tag
 /// name actually used. Legacy tags and presentational attributes become modern
 /// tags with inline CSS so the result is valid XHTML5.
-fn open_tag(out: &mut String, tag: &str, node: &Handle, attrs: &[(String, String)]) -> String {
+fn open_tag(out: &mut String, tag: &str, node: &Handle, attrs: &[(String, String)], preserve_paths: bool) -> String {
     let mut css: Vec<String> = Vec::new();
     let new_tag = match tag {
         "font" | "big" | "tt" | "nobr" => {
@@ -234,7 +234,7 @@ fn open_tag(out: &mut String, tag: &str, node: &Handle, attrs: &[(String, String
             "type" if matches!(tag, "ul" | "li") => {}
             "href" => {
                 let lower = v.to_ascii_lowercase();
-                if v.starts_with('#') || SCHEMES.iter().any(|s| lower.starts_with(s)) {
+                if preserve_paths || v.starts_with('#') || SCHEMES.iter().any(|s| lower.starts_with(s)) {
                     kept.push((k, v.to_string()));
                 }
             }
@@ -333,6 +333,15 @@ fn find_body(doc: &Handle) -> Option<Handle> {
 /// Parse an HTML fragment and return the inside of its body as XHTML.
 /// Uses an explicit stack so deeply nested tag soup cannot overflow the stack.
 pub fn body_xhtml(html: &str) -> String {
+    normalize_body(html, false)
+}
+
+/// Markdown HTML already uses manuscript paths and packaged image paths.
+pub(crate) fn markdown_body_xhtml(html: &str) -> String {
+    normalize_body(html, true)
+}
+
+fn normalize_body(html: &str, preserve_paths: bool) -> String {
     // Old Kindle markup writes a line break as `<br></br>`. An HTML parser
     // reads the stray end tag as a second break, doubling every line gap.
     let single_breaks = html.replace("</br>", "").replace("</BR>", "");
@@ -397,7 +406,7 @@ pub fn body_xhtml(html: &str) -> String {
                         continue;
                     }
                     // An image is kept only if the reader resolved it to a file in the book.
-                    if tag == "img" {
+                    if tag == "img" && !preserve_paths {
                         let resolved = list
                             .iter()
                             .find(|(k, v)| k == IMAGE_ATTR && !v.is_empty())
@@ -412,7 +421,7 @@ pub fn body_xhtml(html: &str) -> String {
                             }
                         }
                     }
-                    let new_tag = open_tag(&mut out, tag, &node, &list);
+                    let new_tag = open_tag(&mut out, tag, &node, &list, preserve_paths);
                     if void {
                         out.push_str("/>");
                         continue;
