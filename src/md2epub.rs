@@ -355,10 +355,17 @@ pub fn convert(
 <item id=\"css\" href=\"style.css\" media-type=\"text/css\"/>\n",
         utc_now_iso()
     ));
-    for i in 0..chapters.len() {
+    for (i, body) in rendered.iter().enumerate() {
+        let wrapped = format!("<body xmlns=\"http://www.w3.org/1999/xhtml\">{body}</body>");
+        let properties = crate::epubwrite::content_properties(&wrapped);
         opf.push_str(&format!(
-            "<item id=\"ch{0}\" href=\"ch{0:04}.xhtml\" media-type=\"application/xhtml+xml\"/>\n",
-            i + 1
+            "<item id=\"ch{0}\" href=\"ch{0:04}.xhtml\" media-type=\"application/xhtml+xml\"{1}/>\n",
+            i + 1,
+            if properties.is_empty() {
+                String::new()
+            } else {
+                format!(" properties=\"{}\"", properties.join(" "))
+            }
         ));
     }
     for (i, (name, mt, _)) in images.iter().enumerate() {

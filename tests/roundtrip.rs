@@ -89,6 +89,34 @@ fn markdown_chapters_share_references_and_footnotes() {
 }
 
 #[test]
+fn markdown_mathml_and_svg_declare_manifest_properties() {
+    use std::io::Read;
+
+    let dir = tmp("mathml-svg-manifest");
+    let source = dir.join("math.md");
+    let output = dir.join("math.epub");
+    std::fs::write(
+        &source,
+        "# Math\n\n<math xmlns=\"http://www.w3.org/1998/Math/MathML\"><mi>x</mi></math>\n\n<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 10 10\"><circle cx=\"5\" cy=\"5\" r=\"3\"/></svg>\n",
+    )
+    .unwrap();
+    convert_file(&source, &output, &Options::default()).unwrap();
+
+    let mut zip = zip::ZipArchive::new(std::fs::File::open(output).unwrap()).unwrap();
+    let mut opf = String::new();
+    zip.by_name("OEBPS/content.opf")
+        .unwrap()
+        .read_to_string(&mut opf)
+        .unwrap();
+    assert!(
+        opf.contains(
+            "href=\"ch0001.xhtml\" media-type=\"application/xhtml+xml\" properties=\"mathml svg\""
+        ),
+        "{opf}"
+    );
+}
+
+#[test]
 fn contributor_credits_round_trip_without_joining_names() {
     let dir = tmp("credits");
     let source = dir.join("credits.md");

@@ -9,6 +9,37 @@ use std::path::Path;
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipWriter};
 
+pub(crate) fn content_properties(xhtml: &str) -> Vec<&'static str> {
+    const MATHML: &str = "http://www.w3.org/1998/Math/MathML";
+    const SVG: &str = "http://www.w3.org/2000/svg";
+    if !xhtml.contains(MATHML) && !xhtml.contains(SVG) {
+        return Vec::new();
+    }
+    let Ok(document) = roxmltree::Document::parse_with_options(
+        xhtml,
+        roxmltree::ParsingOptions { allow_dtd: true, ..Default::default() },
+    ) else {
+        return Vec::new();
+    };
+    let mut mathml = false;
+    let mut svg = false;
+    for node in document.descendants().filter(|node| node.is_element()) {
+        match node.tag_name().namespace() {
+            Some(MATHML) => mathml = true,
+            Some(SVG) => svg = true,
+            _ => {}
+        }
+    }
+    let mut properties = Vec::new();
+    if mathml {
+        properties.push("mathml");
+    }
+    if svg {
+        properties.push("svg");
+    }
+    properties
+}
+
 pub fn write(book: &Publication, out: &Path) -> Result<()> {
     anyhow::ensure!(!book.parts.is_empty(), "the book has no readable content");
     let file =
@@ -58,10 +89,16 @@ pub fn write(book: &Publication, out: &Path) -> Result<()> {
         utc_now_iso()
     ));
     for (i, p) in book.parts.iter().enumerate() {
+        let properties = content_properties(&p.xhtml);
         opf.push_str(&format!(
-            "<item id=\"p{}\" href=\"{}\" media-type=\"application/xhtml+xml\"/>\n",
+            "<item id=\"p{}\" href=\"{}\" media-type=\"application/xhtml+xml\"{}/>\n",
             i + 1,
-            xml_escape(&p.name)
+            xml_escape(&p.name),
+            if properties.is_empty() {
+                String::new()
+            } else {
+                format!(" properties=\"{}\"", properties.join(" "))
+            }
         ));
     }
     for (i, s) in book.styles.iter().enumerate() {
