@@ -13,6 +13,9 @@ pub(crate) mod xhtml;
 
 use crate::publication::{Publication, Resource};
 use anyhow::{anyhow, bail, Context, Result};
+use image::codecs::{bmp::BmpDecoder, png::PngEncoder};
+use image::{ImageDecoder, ImageEncoder};
+use std::io::Cursor;
 use std::path::Path;
 
 pub(crate) const NONE: u32 = 0xffff_ffff;
@@ -342,6 +345,28 @@ fn sniff(data: &[u8]) -> Option<(&'static str, &'static str)> {
     }
 }
 
+/// BMP is a Kindle resource but cannot be referenced directly in EPUB.
+fn bitmap_png(record: &[u8], remaining: &mut u64) -> Option<Vec<u8>> {
+    const MAX_BITMAP_BYTES: u64 = 64 << 20;
+    let decoder = BmpDecoder::new(Cursor::new(record)).ok()?;
+    let bytes = decoder.total_bytes();
+    if bytes == 0 || bytes > MAX_BITMAP_BYTES || bytes > *remaining {
+        return None;
+    }
+    *remaining -= bytes;
+
+    let (width, height) = decoder.dimensions();
+    let color = decoder.color_type();
+    let mut pixels = vec![0; bytes as usize];
+    decoder.read_image(&mut pixels).ok()?;
+    let mut png = Vec::new();
+    PngEncoder::new(&mut png)
+        .write_image(&pixels, width, height, color.into())
+        .ok()?;
+    *remaining = remaining.checked_sub(png.len() as u64)?;
+    Some(png)
+}
+
 /// Embedded audio or video: an AUDI/VIDE record is a short header followed by the media file.
 fn media(rec: &[u8], number: usize) -> Option<Resource> {
     let video = rec.starts_with(b"VIDE");
@@ -377,6 +402,8 @@ pub(crate) struct Resources {
 pub(crate) fn resources_in(c: &Container, ranges: &[(usize, usize)], cover: Option<usize>) -> Resources {
     const MAX_FONT_BYTES: usize = 256 << 20;
     let mut font_bytes = 0usize;
+    // Limit cumulative bitmap decoding work and retained PNG data across both renditions.
+    let mut bitmap_budget = 256 << 20;
     let mut names = Vec::new();
     let mut items = Vec::new();
     for &(first, end) in ranges {
@@ -387,10 +414,15 @@ pub(crate) fn resources_in(c: &Container, ranges: &[(usize, usize)], cover: Opti
             }
             let number = names.len() + 1;
             let resource = if let Some((ext, media_type)) = sniff(rec) {
-                Some(Resource {
+                let (ext, media_type, data) = if ext == "bmp" {
+                    ("png", "image/png", bitmap_png(rec, &mut bitmap_budget))
+                } else {
+                    (ext, media_type, Some(rec.to_vec()))
+                };
+                data.map(|data| Resource {
                     name: format!("images/img{number:04}.{ext}"),
                     media_type,
-                    data: rec.to_vec(),
+                    data,
                     cover: cover == Some(i),
                 })
             } else if let Some(media) = media(rec, number) {
@@ -447,9 +479,7 @@ struct Opened {
     kf8: Option<Header>,
 }
 
-fn open(path: &Path) -> Result<Opened> {
-    let data = std::fs::read(path).with_context(|| format!("cannot open {}", path.display()))?;
-    let container = Container::parse(data).with_context(|| path.display().to_string())?;
+fn read_headers(container: Container) -> Result<Opened> {
     let main = Header::parse(&container, 0)?;
     let kf8 = if main.version >= 8 {
         Some(main.clone())
@@ -594,8 +624,7 @@ pub fn read(path: &Path) -> Result<Publication> {
         }
         return Ok(book);
     }
-    drop(c);
-    let o = open(path)?;
+    let o = read_headers(c)?;
     check_drm(path, &o)?;
     let mut book = match &o.kf8 {
         Some(h8) => kf8::build(&o.container, &o.main, h8)?,
@@ -641,8 +670,7 @@ pub fn info(path: &Path) -> Result<Info> {
             images: 0,
         });
     }
-    drop(c);
-    let o = open(path)?;
+    let o = read_headers(c)?;
     let h = o.kf8.as_ref().unwrap_or(&o.main);
     let first = first_resource(&o.container, &o.main, o.kf8.as_ref());
     let kind = match (&o.kf8, o.main.version >= 8) {

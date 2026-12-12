@@ -28,6 +28,10 @@ fn put16(v: &mut [u8], o: usize, x: u16) {
 
 /// A minimal uncompressed MOBI 6 book: one text record and one image.
 fn build_mobi(text: &[u8], encryption: u16) -> Vec<u8> {
+    build_mobi_with_images(text, encryption, &[PNG])
+}
+
+fn build_mobi_with_images(text: &[u8], encryption: u16, images: &[&[u8]]) -> Vec<u8> {
     let title = b"Tiny Book";
     let author = b"A. Writer";
     const HLEN: usize = 232;
@@ -65,7 +69,8 @@ fn build_mobi(text: &[u8], encryption: u16) -> Vec<u8> {
     rec0.extend_from_slice(&exth);
     rec0.extend_from_slice(title);
 
-    let records: Vec<&[u8]> = vec![&rec0, text, PNG];
+    let mut records: Vec<&[u8]> = vec![&rec0, text];
+    records.extend_from_slice(images);
     let mut out = vec![0u8; 78];
     out[..9].copy_from_slice(b"Tiny_Book");
     out[60..68].copy_from_slice(b"BOOKMOBI");
@@ -137,6 +142,47 @@ fn old_mobi_to_epub() {
     convert_file(&src, &md, &Options::default()).unwrap();
     let text = std::fs::read_to_string(&md).unwrap();
     assert!(text.contains("# Two") && text.contains("Hello"), "{text}");
+}
+
+#[test]
+fn bitmap_artwork_is_losslessly_packaged_as_png() {
+    let dir = tempfile::tempdir().unwrap();
+    let mobi = dir.path().join("bitmap.mobi");
+    let epub = dir.path().join("bitmap.epub");
+    let markdown = dir.path().join("bitmap.md");
+    let original = image::RgbImage::from_raw(2, 2, vec![255, 0, 0, 0, 255, 0, 0, 0, 255, 255, 255, 0]).unwrap();
+    let mut bmp = Vec::new();
+    image::codecs::bmp::BmpEncoder::new(&mut bmp)
+        .encode(original.as_raw(), 2, 2, image::ExtendedColorType::Rgb8)
+        .unwrap();
+    // An oversized header is ignored without losing the following native image slot.
+    let mut oversized = bmp.clone();
+    oversized[18..22].copy_from_slice(&8192_i32.to_le_bytes());
+    oversized[22..26].copy_from_slice(&8192_i32.to_le_bytes());
+    let text = br#"<html><body><p>Pictures</p><img recindex="1"><img recindex="2"><img recindex="3"></body></html>"#;
+    std::fs::write(&mobi, build_mobi_with_images(text, 0, &[&bmp, &oversized, PNG])).unwrap();
+
+    convert_file(&mobi, &epub, &Options::default()).unwrap();
+    let opf = read_zip(&epub, "OEBPS/content.opf");
+    assert!(!opf.contains("image/bmp") && !opf.contains("img0002"));
+    let page = read_zip(&epub, "OEBPS/part0001.xhtml");
+    assert!(page.contains("src=\"images/img0001.png\""));
+    assert!(page.contains("src=\"images/img0003.png\"") && !page.contains("img0002"));
+
+    let mut zip = zip::ZipArchive::new(std::fs::File::open(epub).unwrap()).unwrap();
+    let read_image = |zip: &mut zip::ZipArchive<_>, name| {
+        let mut bytes = Vec::new();
+        zip.by_name(name).unwrap().read_to_end(&mut bytes).unwrap();
+        bytes
+    };
+    let converted = read_image(&mut zip, "OEBPS/images/img0001.png");
+    let decoded = image::load_from_memory_with_format(&converted, image::ImageFormat::Png).unwrap();
+    assert_eq!(decoded.to_rgb8(), original);
+    assert_eq!(read_image(&mut zip, "OEBPS/images/img0003.png"), PNG);
+
+    convert_file(&mobi, &markdown, &Options::default()).unwrap();
+    let text = std::fs::read_to_string(markdown).unwrap();
+    assert!(text.contains(".png") && !text.contains(".bmp"));
 }
 
 #[test]
