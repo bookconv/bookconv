@@ -186,7 +186,7 @@ describe("bookconv web server", () => {
       assert.equal(info.name, file);
       assert.equal(info.format, "epub");
       assert.equal(info.sizeBytes, bytes.length);
-      assert.deepEqual(info.targets, ["md"]);
+      assert.deepEqual(info.targets, ["md", "txt"]);
       assert.deepEqual(
         info.fields.map((f) => f.label),
         ["Title", "Author", "Language", "Identifier", "EPUB", "Chapters", "Images"],
@@ -401,7 +401,7 @@ describe("bookconv web server", () => {
   });
 
   test("unsupported extensions are 415", async () => {
-    for (const name of ["book.pdf", "book.txt", "book", "book.epub.exe", ".epub", "epub", "book.epub/"]) {
+    for (const name of ["book.pdf", "book.log", "book", "book.epub.exe", ".epub", "epub", "book.epub/"]) {
       await expectError(await api(srv, "info", { name }, "data"), 415);
       await expectError(await api(srv, "convert", { name, to: "epub" }, "data"), 415);
     }

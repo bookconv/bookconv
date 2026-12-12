@@ -4,6 +4,7 @@
 const KIND_BY_EXT = {
   epub: "epub",
   md: "markdown",
+  txt: "txt",
   markdown: "markdown",
   docx: "docx",
   htm: "html",
@@ -18,7 +19,7 @@ const KIND_BY_EXT = {
   azw3: "kindle",
   prc: "kindle",
 };
-const TARGET_LABEL = { epub: "EPUB", md: "Markdown" };
+const TARGET_LABEL = { epub: "EPUB", md: "Markdown", txt: "TXT" };
 const HIDDEN_FIELDS = new Set(["title", "author", "identifier"]);
 const MAX_CONVERTING = 3;
 const MAX_READING = 4;
@@ -249,7 +250,7 @@ function reasonSentence(message, name) {
 
 // ---------------------------------------------------------------- adding files
 
-const SUPPORTED = "Supported: EPUB, Markdown, DOCX, FB2, FB2.ZIP, HTML, HTMLZ, CBZ, MOBI, AZW, AZW3, PRC.";
+const SUPPORTED = "Supported: EPUB, Markdown, TXT, DOCX, FB2, FB2.ZIP, HTML, HTMLZ, CBZ, MOBI, AZW, AZW3, PRC.";
 const mono = (text) => el("span", { class: "mono", translate: "no", text });
 /** Dot files (.DS_Store and the like) and archive leftovers are never books and are passed over silently. */
 const isHiddenName = (name) => name.startsWith(".") || name === "__MACOSX";
@@ -337,8 +338,8 @@ function addFiles(files, folders = []) {
           `${plural(other, "file", "files")} in `,
           mono(name),
           other === 1
-            ? " was not added because it is not an EPUB, Markdown, DOCX, FictionBook, HTML, CBZ, or Kindle book."
-            : " were not added because they are not EPUB, Markdown, DOCX, FictionBook, HTML, CBZ, or Kindle books.",
+            ? " was not added because it is not an EPUB, Markdown, TXT, DOCX, FictionBook, HTML, CBZ, or Kindle book."
+            : " were not added because they are not EPUB, Markdown, TXT, DOCX, FictionBook, HTML, CBZ, or Kindle books.",
         ]),
       );
     }
@@ -634,7 +635,7 @@ async function convert(row) {
   updateChrome();
 
   const query = new URLSearchParams({ name: row.file.name, to: row.target });
-  if (row.kind === "markdown") {
+  if (row.kind === "markdown" || row.kind === "txt") {
     for (const key of ["title", "author", "lang"]) {
       const value = row.opts[key].trim();
       if (value) query.set(key, value);
@@ -713,7 +714,7 @@ function buildRow(row) {
   const root = el("li", { class: "row" }, id, controls, remove, out, opts);
   root.dataset.kind = row.kind;
   row.ui = { root, id, target, action, opts, out, remove, targetKey: "", inputs: [], details: null };
-  if (row.kind === "markdown") buildOptions(row);
+  if (row.kind === "markdown" || row.kind === "txt") buildOptions(row);
 }
 
 function buildOptions(row) {
@@ -848,8 +849,7 @@ function renderTarget(row, busy) {
     ui.targetKey = key;
     ui.target.replaceChildren();
     if (key === "wait") {
-      // Only a Kindle book has a choice of target, and its file name already says it is one.
-      if (row.kind === "kindle") {
+      if (row.kind === "kindle" || row.kind === "epub") {
         ui.target.append(
           el("span", { class: "ctl-label", text: "Convert to" }),
           el("span", { class: "skel skel-seg", "aria-hidden": "true" }),

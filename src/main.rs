@@ -1,6 +1,6 @@
 use anyhow::{bail, Context, Result};
 use bookconv::{
-    cbz, convert_file, docx, epub::Book, fb2, htmlbook, md2epub::Options, mobi, Format,
+    cbz, convert_file, docx, epub::Book, fb2, htmlbook, md2epub::Options, mobi, plain, Format,
 };
 use clap::{Parser, Subcommand, ValueEnum};
 use rayon::prelude::*;
@@ -16,17 +16,17 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Cmd {
-    /// Convert one file (EPUB, Markdown, DOCX, FB2, HTML, CBZ, or Kindle MOBI/AZW/AZW3 as input)
+    /// Convert one file (EPUB, Markdown, TXT, DOCX, FB2, HTML, CBZ, or Kindle MOBI/AZW/AZW3 as input)
     Convert {
         input: PathBuf,
         output: PathBuf,
-        /// Book title (Markdown, DOCX, FB2, HTML, or CBZ to EPUB)
+        /// Book title (Markdown, TXT, DOCX, FB2, HTML, or CBZ to EPUB)
         #[arg(long)]
         title: Option<String>,
-        /// Author name (Markdown, DOCX, FB2, HTML, or CBZ to EPUB)
+        /// Author name (Markdown, TXT, DOCX, FB2, HTML, or CBZ to EPUB)
         #[arg(long)]
         author: Option<String>,
-        /// Language code such as en or hi (Markdown, DOCX, FB2, HTML, or CBZ to EPUB)
+        /// Language code such as en or hi (Markdown, TXT, DOCX, FB2, HTML, or CBZ to EPUB)
         #[arg(long)]
         lang: Option<String>,
     },
@@ -51,6 +51,7 @@ enum Cmd {
 enum Target {
     Epub,
     Md,
+    Txt,
 }
 
 fn main() {
@@ -113,11 +114,14 @@ fn info(file: &Path) -> Result<()> {
         println!("Direction:  {direction}");
         return Ok(());
     }
-    if let Some(format @ (Format::Docx | Format::Fb2 | Format::Html)) = Format::from_path(file) {
+    if let Some(format @ (Format::Docx | Format::Fb2 | Format::Html | Format::Text)) =
+        Format::from_path(file)
+    {
         let opts = Options::default();
         let (name, book) = match format {
             Format::Fb2 => ("FB2", fb2::read(file, &opts)?),
             Format::Html => ("HTML", htmlbook::read(file, &opts)?),
+            Format::Text => ("TXT", plain::read(file, &opts)?),
             _ => ("DOCX", docx::read(file, &opts)?),
         };
         println!("File:       {}", file.display());
@@ -214,6 +218,7 @@ fn batch(dir: &Path, to: Target, out: Option<&Path>, force: bool) -> Result<()> 
         Target::Epub => (
             &[
                 Format::Markdown,
+                Format::Text,
                 Format::Kindle,
                 Format::Docx,
                 Format::Fb2,
@@ -223,6 +228,7 @@ fn batch(dir: &Path, to: Target, out: Option<&Path>, force: bool) -> Result<()> 
             Format::Epub,
         ),
         Target::Md => (&[Format::Epub, Format::Kindle], Format::Markdown),
+        Target::Txt => (&[Format::Epub], Format::Text),
     };
     let mut files = Vec::new();
     collect(dir, sources, &mut files)?;

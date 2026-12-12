@@ -1,0 +1,258 @@
+//! Plain-text ebook import and a reading-order text renderer for EPUB.
+
+use crate::md2epub::Options;
+use crate::mdexport::Styles;
+use crate::publication::{Part, Publication, TocEntry};
+use crate::util::xml_escape;
+use anyhow::{ensure, Context, Result};
+use html5ever::{parse_document, tendril::TendrilSink, ParseOpts};
+use markup5ever_rcdom::{Handle, NodeData, RcDom};
+use regex::Regex;
+use std::borrow::Cow;
+use std::fmt::Write;
+use std::path::Path;
+use std::sync::LazyLock;
+
+static HEADING: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)^(?:(?:chapter|book|part|section|chapitre|capítulo|kapitel)\s+(?:[0-9]+|[ivxlcdm]+)\b.*|prologue|epilogue|preface|appendix)$").unwrap()
+});
+
+pub(crate) fn decode(bytes: &[u8]) -> Result<Cow<'_, str>> {
+    if let Some((encoding, offset)) = encoding_rs::Encoding::for_bom(bytes) {
+        let (text, errors) = encoding.decode_without_bom_handling(&bytes[offset..]);
+        ensure!(!errors, "invalid text for the encoding declared by the BOM");
+        Ok(text)
+    } else if let Ok(text) = std::str::from_utf8(bytes) {
+        Ok(Cow::Borrowed(text))
+    } else {
+        Ok(encoding_rs::WINDOWS_1252
+            .decode_without_bom_handling(bytes)
+            .0)
+    }
+}
+
+pub fn read(path: &Path, opts: &Options) -> Result<Publication> {
+    let bytes = std::fs::read(path).with_context(|| format!("cannot read {}", path.display()))?;
+    let text = decode(&bytes)?;
+    ensure!(
+        !text.chars().any(|ch| matches!(ch, '\0'..='\u{8}' | '\u{b}' | '\u{e}'..='\u{1f}' | '\u{fffe}' | '\u{ffff}')),
+        "plain text contains characters that EPUB cannot represent"
+    );
+    let title = opts.title.clone().unwrap_or_else(|| {
+        path.file_stem()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned()
+    });
+    let language = opts.language.clone().unwrap_or_else(|| "und".to_string());
+    let language_xml = xml_escape(&language);
+    let mut book = Publication {
+        title,
+        authors: opts.author.iter().cloned().collect(),
+        language,
+        identifier: None,
+        metadata: Default::default(),
+        parts: Vec::new(),
+        styles: Vec::new(),
+        resources: Vec::new(),
+        toc: Vec::new(),
+    };
+    let mut content = String::new();
+    let mut label = book.title.clone();
+    let mut paragraph = String::new();
+
+    let finish_part = |book: &mut Publication, label: &str, content: &mut String| {
+        if content.is_empty() {
+            return;
+        }
+        let name = format!("text-{:04}.xhtml", book.parts.len() + 1);
+        let title = xml_escape(label);
+        let xhtml = format!(
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE html>\n\
+<html xmlns=\"http://www.w3.org/1999/xhtml\" lang=\"{language_xml}\" xml:lang=\"{language_xml}\">\n\
+<head><meta charset=\"utf-8\"/><title>{title}</title></head>\n<body>\n{content}</body></html>\n"
+        );
+        book.toc.push(TocEntry {
+            label: label.to_owned(),
+            href: name.clone(),
+            depth: 0,
+        });
+        book.parts.push(Part { name, xhtml });
+        content.clear();
+    };
+
+    let text = if text.contains('\r') {
+        Cow::Owned(text.replace("\r\n", "\n").replace('\r', "\n"))
+    } else {
+        text
+    };
+    for (index, page) in text.split('\u{c}').enumerate() {
+        if index != 0 {
+            finish_part(&mut book, &label, &mut content);
+            label = format!("Section {}", book.parts.len() + 1);
+        }
+        for line in page.lines().chain(std::iter::once("")) {
+            if !line.trim().is_empty() {
+                if !paragraph.is_empty() {
+                    paragraph.push('\n');
+                }
+                paragraph.push_str(line);
+                continue;
+            }
+            if paragraph.is_empty() {
+                continue;
+            }
+            let trimmed = paragraph.trim();
+            if trimmed.len() <= 120 && !trimmed.contains('\n') && HEADING.is_match(trimmed) {
+                finish_part(&mut book, &label, &mut content);
+                label = trimmed.to_owned();
+                writeln!(content, "<h1>{}</h1>", xml_escape(&paragraph)).unwrap();
+            } else {
+                writeln!(
+                    content,
+                    "<p style=\"white-space:pre-wrap\">{}</p>",
+                    xml_escape(&paragraph)
+                )
+                .unwrap();
+            }
+            paragraph.clear();
+        }
+    }
+    finish_part(&mut book, &label, &mut content);
+    ensure!(!book.parts.is_empty(), "plain text has no readable content");
+    Ok(book)
+}
+
+struct Text {
+    out: String,
+    pending: &'static str,
+}
+
+impl Text {
+    fn boundary(&mut self, separator: &'static str) {
+        if !self.out.is_empty() && separator.len() >= self.pending.len() {
+            self.pending = separator;
+        }
+    }
+
+    fn flush(&mut self) {
+        self.out.push_str(self.pending);
+        self.pending = "";
+    }
+
+    fn push(&mut self, text: &str, verbatim: bool) {
+        if verbatim {
+            if !text.is_empty() {
+                self.flush();
+                self.out.push_str(text);
+            }
+            return;
+        }
+        for fragment in
+            text.split_inclusive(|c: char| matches!(c, ' ' | '\t' | '\n' | '\r' | '\u{c}'))
+        {
+            let content = fragment.trim_end_matches([' ', '\t', '\n', '\r', '\u{c}']);
+            if !content.is_empty() {
+                self.flush();
+                self.out.push_str(content);
+            }
+            if content.len() != fragment.len()
+                && self.pending.is_empty()
+                && !self.out.ends_with('\n')
+            {
+                self.boundary(" ");
+            }
+        }
+    }
+}
+
+pub(crate) fn render_html(html: &str, styles: &Styles) -> String {
+    enum Visit {
+        Open(Handle, bool),
+        Close(&'static str),
+    }
+    let dom = parse_document(RcDom::default(), ParseOpts::default()).one(html);
+    let mut stack = vec![Visit::Open(dom.document.clone(), false)];
+    let mut text = Text {
+        out: String::new(),
+        pending: "",
+    };
+    while let Some(visit) = stack.pop() {
+        let (node, mut verbatim) = match visit {
+            Visit::Open(node, verbatim) => (node, verbatim),
+            Visit::Close(separator) => {
+                text.boundary(separator);
+                continue;
+            }
+        };
+        match &node.data {
+            NodeData::Text { contents } => text.push(&contents.borrow(), verbatim),
+            NodeData::Element { name, attrs, .. } => {
+                let name = name.local.as_ref();
+                if matches!(
+                    name,
+                    "head" | "script" | "style" | "template" | "title" | "desc" | "rt" | "rp"
+                ) {
+                    continue;
+                }
+                let attrs = attrs.borrow();
+                let attr = |name: &str| {
+                    attrs
+                        .iter()
+                        .find(|attr| attr.name.local.as_ref() == name)
+                        .map(|attr| attr.value.as_ref())
+                };
+                let style = attr("style");
+                let hint = styles.lookup(name, attr("class"), style);
+                if hint.hidden || attr("hidden").is_some() || attr("aria-hidden") == Some("true") {
+                    continue;
+                }
+                verbatim |= name == "pre"
+                    || style.is_some_and(|style| {
+                        style.split(';').any(|item| {
+                            item.split_once(':').is_some_and(|(key, value)| {
+                                key.trim().eq_ignore_ascii_case("white-space")
+                                    && matches!(value.trim(), "pre" | "pre-wrap" | "break-spaces")
+                            })
+                        })
+                    });
+                match name {
+                    "br" => {
+                        if text.pending == "\n" {
+                            text.boundary("\n\n");
+                        } else {
+                            text.boundary("\n");
+                        }
+                    }
+                    "img" => text.push(attr("alt").unwrap_or(""), verbatim),
+                    "td" | "th" => stack.push(Visit::Close("\t")),
+                    "tr" | "li" | "dt" | "dd" => {
+                        text.boundary("\n");
+                        stack.push(Visit::Close("\n"));
+                    }
+                    "article" | "aside" | "blockquote" | "div" | "figure" | "figcaption" | "p"
+                    | "section" | "pre" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "hr"
+                    | "table" | "ul" | "ol" | "header" | "footer" | "nav" | "main" => {
+                        text.boundary("\n\n");
+                        stack.push(Visit::Close("\n\n"));
+                    }
+                    _ if hint.block => {
+                        text.boundary("\n");
+                        stack.push(Visit::Close("\n"));
+                    }
+                    _ => {}
+                }
+            }
+            _ => {}
+        }
+        stack.extend(
+            node.children
+                .borrow()
+                .iter()
+                .rev()
+                .cloned()
+                .map(|child| Visit::Open(child, verbatim)),
+        );
+    }
+    text.out
+}

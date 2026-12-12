@@ -21,9 +21,8 @@ test("EPUB: real metadata, convert, and a real download", async ({ page, tmp }) 
   await expect(row.locator(".row-file .size")).toHaveText(sizePattern(sizeOf(book.file)));
   await expect(row.locator("dl.meta")).toContainText(`Language${truth.language}`);
   await expect(row.locator("dl.meta")).toContainText(`Chapters${truth.chapters}`);
-  // One target: no pseudo-control, the button itself names the target.
-  await expect(row.locator(".target > *")).toHaveCount(0);
-  await expect(row.locator(".action button")).toHaveText("Convert to Markdown");
+  await expect(row.getByRole("radio", { name: "Markdown" })).toBeChecked();
+  await expect(row.getByRole("radio", { name: "TXT" })).toBeVisible();
   await expect(page.locator("#queue-title")).toHaveText("Books");
   await expect(page.locator("#queue-count")).toHaveText("1 added");
 
@@ -43,6 +42,24 @@ test("EPUB: real metadata, convert, and a real download", async ({ page, tmp }) 
   const entries = await zipEntries(got.file);
   expect(entries).toContain(`${book.stem}.md`);
   expect(entries.some((e) => e.startsWith(`${book.stem}_images/`) && e.length > `${book.stem}_images/`.length)).toBe(true);
+});
+
+test("TXT imports as EPUB and exports as UTF-8 text", async ({ page, tmp }) => {
+  const name = "chapters.txt";
+  const text = "CHAPTER I\n\nCafé & <Ink>.\n  Line two.\n";
+  await openApp(page);
+  await page.locator("#file-input").setInputFiles({ name, mimeType: "text/plain", buffer: Buffer.from(text) });
+  const input = rowFor(page, name);
+  await expect(input).toHaveAttribute("data-status", "ready");
+  await convertRow(input);
+  const epub = await saveDownload(page, tmp, () => input.getByRole("link", { name: "Download chapters.epub" }).click());
+  await addFiles(page, epub.file);
+  const output = rowFor(page, "chapters.epub");
+  await expect(output).toHaveAttribute("data-status", "ready");
+  await output.locator(".seg label", { hasText: "TXT" }).click();
+  await convertRow(output);
+  const plain = await saveDownload(page, tmp, () => output.getByRole("link", { name: "Download chapters.txt" }).click());
+  expect(plain.bytes.toString()).toBe(text);
 });
 
 test("DOCX upload shows metadata and downloads an EPUB", async ({ page, tmp }) => {

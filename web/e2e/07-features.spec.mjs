@@ -89,7 +89,7 @@ test.describe("folders", () => {
     await fs.copyFile(EPUBS[1].file, path.join(root, "Fiction", EPUBS[1].name));
     await fs.copyFile(EPUBS[2].file, path.join(root, "Fiction", "Deeper", EPUBS[2].name));
     await fs.writeFile(path.join(root, "Fiction", "notes-in-folder.md"), MARKDOWN);
-    await fs.writeFile(path.join(root, "readme.txt"), "not a book\n");
+    await fs.writeFile(path.join(root, "readme.log"), "not a book\n");
     await fs.writeFile(path.join(root, "Fiction", "cover.jpg"), "not a book either\n");
     await fs.writeFile(path.join(root, ".DS_Store"), "Bud1 not a book");
     await fs.writeFile(path.join(root, "Fiction", ".DS_Store"), "Bud1 not a book");
@@ -106,7 +106,7 @@ test.describe("folders", () => {
 
     const note = page.locator("#notes li.note-row");
     await expect(note).toHaveCount(1);
-    await expect(note).toHaveText(/^2\sfiles in My Library were not added because they are not EPUB, Markdown, DOCX, FictionBook, HTML, CBZ, or Kindle books\.$/);
+    await expect(note).toHaveText(/^2\sfiles in My Library were not added because they are not EPUB, Markdown, TXT, DOCX, FictionBook, HTML, CBZ, or Kindle books\.$/);
     // Hidden files and folders are passed over without a word.
     await expect(page.locator("#queue")).not.toContainText(".DS_Store");
     await expect(rowFor(page, EPUBS[3].name)).toHaveCount(0);
@@ -146,7 +146,7 @@ test.describe("folders", () => {
               },
             ],
           },
-          { name: "notes.txt", base64: "" },
+          { name: "notes.log", base64: "" },
           { name: ".git", children: [{ name: "inside.epub", base64: epub[1] }] },
           { name: "__MACOSX", children: [{ name: "resource.epub", base64: epub[1] }] },
           { name: "locked.epub", base64: epub[1], unreadable: true },
@@ -166,7 +166,7 @@ test.describe("folders", () => {
     expect(await names(page)).toEqual(["zeta.epub", "alpha.md", "book2.epub", "book10.epub"]);
     const note = page.locator("#notes li.note-row");
     await expect(note).toHaveCount(2);
-    await expect(note.nth(0)).toHaveText(/^3\sfiles in Library were not added because they are not EPUB, Markdown, DOCX, FictionBook, HTML, CBZ, or Kindle books\.$/);
+    await expect(note.nth(0)).toHaveText(/^3\sfiles in Library were not added because they are not EPUB, Markdown, TXT, DOCX, FictionBook, HTML, CBZ, or Kindle books\.$/);
     await expect(note.nth(1)).toHaveText(/^1\sitem in Library could not be read\. Check that you are allowed to open them\.$/);
     await expect.poll(() => page.evaluate(() => window.folderAnnouncements)).toEqual(
       expect.arrayContaining([expect.stringMatching(/^Added 4\sbooks\. 4\sfiles were not added\.\s?$/)]),
@@ -181,16 +181,16 @@ test.describe("folders", () => {
     const epub = await b64(EPUBS[0].file);
     await openApp(page);
     await dropTree(page, [
-      { name: "One", children: [{ name: "a.epub", base64: epub }, { name: "todo.txt", base64: "" }] },
+      { name: "One", children: [{ name: "a.epub", base64: epub }, { name: "todo.log", base64: "" }] },
       { name: "Empty", children: [{ name: ".DS_Store", base64: "" }] },
       { name: "loose.md", base64: Buffer.from(MARKDOWN).toString("base64") },
-      { name: "<img src=x onerror=alert(1)>", children: [{ name: "x.txt", base64: "" }] },
+      { name: "<img src=x onerror=alert(1)>", children: [{ name: "x.log", base64: "" }] },
     ]);
     await expect(rows(page)).toHaveCount(2);
     expect(await names(page)).toEqual(["loose.md", "a.epub"]);
     const note = page.locator("#notes li.note-row");
     await expect(note).toHaveCount(3);
-    await expect(note.nth(0)).toHaveText(/^1\sfile in One was not added because it is not an EPUB, Markdown, DOCX, FictionBook, HTML, CBZ, or Kindle book\.$/);
+    await expect(note.nth(0)).toHaveText(/^1\sfile in One was not added because it is not an EPUB, Markdown, TXT, DOCX, FictionBook, HTML, CBZ, or Kindle book\.$/);
     await expect(note.nth(1)).toHaveText("Empty has no books in it.");
     // A folder name is untrusted text like any file name.
     await expect(note.nth(2)).toContainText("in <img src=x onerror=alert(1)> was not added");
@@ -204,7 +204,7 @@ test.describe("folders", () => {
     );
     const children = [];
     for (let i = 1; i <= 507; i++) children.push({ name: `chapter-${i}.md`, base64: Buffer.from(`# ${i}\n`).toString("base64") });
-    children.push({ name: "zz-not-a-book.txt", base64: "" });
+    children.push({ name: "zz-not-a-book.log", base64: "" });
     await openApp(page);
     await dropTree(page, [{ name: "Big", children }], { batch: 100 });
     await expect(rows(page)).toHaveCount(500, { timeout: 20_000 });
@@ -356,7 +356,7 @@ test.describe("one target for all Kindle books", () => {
       await expect(rowRadio(page, k, "Markdown")).toBeChecked();
       await expect(rowFor(page, k.name).locator(".action button")).toHaveAccessibleName(`Convert to Markdown: ${k.name}`);
     }
-    // The EPUB row has one target and is left alone.
+    // The EPUB row keeps its selected target.
     await expect(rowFor(page, EPUBS[0].name).locator(".action button")).toHaveAccessibleName(`Convert to Markdown: ${EPUBS[0].name}`);
     await expect(page.locator("#live")).toHaveText(/^3\sKindle books set to Markdown\.\s?$/);
 
@@ -446,7 +446,7 @@ test.describe("one target for all Kindle books", () => {
         await page.evaluate(() => document.fonts.ready);
         await addFiles(page, KINDLES.map((k) => k.file));
         await waitForDetails(page);
-        await dropTree(page, [{ name: "Shelf", children: [{ name: "a.txt", base64: "" }, { name: "b.txt", base64: "" }] }]);
+        await dropTree(page, [{ name: "Shelf", children: [{ name: "a.log", base64: "" }, { name: "b.log", base64: "" }] }]);
         await expect(page.locator("#notes li.note-row")).toHaveCount(1);
         await rowFor(page, KINDLES[0].name).locator(".seg label", { hasText: "Markdown" }).click();
         await expect(group(page)).toBeVisible();

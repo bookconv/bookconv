@@ -49,6 +49,7 @@ const LOCAL_IMAGES_MESSAGE =
 const INPUT_FORMATS = new Map([
   ["epub", "epub"],
   ["md", "markdown"],
+  ["txt", "txt"],
   ["markdown", "markdown"],
   ["docx", "docx"],
   ["htm", "html"],
@@ -63,11 +64,12 @@ const INPUT_FORMATS = new Map([
   ["azw3", "kindle"],
   ["prc", "kindle"],
 ]);
-const TARGETS = { epub: ["md"], markdown: ["epub"], docx: ["epub"], html: ["epub"], cbz: ["epub"], fb2: ["epub"], kindle: ["epub", "md"] };
-const FORMAT_LABEL = { epub: "EPUB", markdown: "Markdown", docx: "DOCX", html: "HTML", cbz: "CBZ", fb2: "FictionBook", kindle: "Kindle" };
-const TARGET_LABEL = { epub: "EPUB", md: "Markdown" };
+const TARGETS = { epub: ["md", "txt"], txt: ["epub"], markdown: ["epub"], docx: ["epub"], html: ["epub"], cbz: ["epub"], fb2: ["epub"], kindle: ["epub", "md"] };
+const FORMAT_LABEL = { epub: "EPUB", markdown: "Markdown", txt: "TXT", docx: "DOCX", html: "HTML", cbz: "CBZ", fb2: "FictionBook", kindle: "Kindle" };
+const TARGET_LABEL = { epub: "EPUB", md: "Markdown", txt: "TXT" };
 
 const CONTENT_TYPES = {
+  ".epub": "application/epub+zip",
   ".html": "text/html; charset=utf-8",
   ".htm": "text/html; charset=utf-8",
   ".css": "text/css; charset=utf-8",
@@ -578,7 +580,7 @@ function parseUpload(query) {
     throw new HttpError(
       415,
       `Unsupported file type${ext ? ` ".${ext.slice(0, 20).replace(/[^\p{L}\p{N}]/gu, "")}"` : ""}. ` +
-        "Supported: .epub, .md, .markdown, .docx, .fb2, .fb2.zip, .htm, .html, .xhtml, .htmlz, .cbz, .mobi, .azw, .azw3, .prc.",
+        "Supported: .epub, .md, .markdown, .txt, .docx, .fb2, .fb2.zip, .htm, .html, .xhtml, .htmlz, .cbz, .mobi, .azw, .azw3, .prc.",
     );
   }
   const base = safeBaseName(name);
@@ -650,8 +652,8 @@ function shorten(text, max) {
 async function apiConvert(req, res, query, signal) {
   const upload = parseUpload(query);
   const to = query.get("to");
-  if (to !== "epub" && to !== "md") {
-    throw new HttpError(400, 'Choose an output format: the "to" parameter must be "epub" or "md".');
+  if (to !== "epub" && to !== "md" && to !== "txt") {
+    throw new HttpError(400, 'Choose an output format: the "to" parameter must be "epub", "md", or "txt".');
   }
   if (!TARGETS[upload.format].includes(to)) {
     const from = FORMAT_LABEL[upload.format];
@@ -677,7 +679,7 @@ async function apiConvert(req, res, query, signal) {
     const outPath = path.join(outDir, outName);
     // Absolute paths never look like flags; option values follow their flag as separate argv entries.
     const args = ["convert", inPath, outPath];
-    if (["markdown", "docx", "fb2", "html", "cbz"].includes(upload.format)) {
+    if (["markdown", "txt", "docx", "fb2", "html", "cbz"].includes(upload.format)) {
       for (const [flag, value] of options) if (value !== null) args.push(flag, value);
     }
     const result = await runBinary(args, { dir, signal });
@@ -691,7 +693,7 @@ async function apiConvert(req, res, query, signal) {
     if (upload.format === "markdown") await refuseLocalImages(summary, outPath);
 
     let filename = outName;
-    let type = to === "epub" ? "application/epub+zip" : "text/markdown; charset=utf-8";
+    let type = CONTENT_TYPES[`.${to}`];
     let zip = null;
     if (to === "md" && files.length > 1) {
       const ordered = [outName, ...files.filter((f) => f !== outName)];
