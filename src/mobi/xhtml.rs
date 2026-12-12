@@ -16,6 +16,10 @@ pub(crate) const DROP: &[&str] = &[
     // <metadata> or <package> can be left open and end up wrapping the whole book.
     "dc-metadata", "x-metadata", "output", "embeddedcover",
 ];
+/// Members of DROP that are only dropped while they hold little text.
+const SMALL_ONLY: &[&str] = &[
+    "guide", "reference", "dc-metadata", "x-metadata", "output", "embeddedcover",
+];
 /// Unknown containers whose content is kept but separated from its neighbours
 /// by spaces, so words on either side do not run together.
 const SPACED: &[&str] = &[
@@ -249,10 +253,20 @@ fn open_tag(out: &mut String, tag: &str, node: &Handle, attrs: &[(String, String
             "type" if matches!(tag, "ul" | "li") => {}
             "href" => {
                 let lower = v.to_ascii_lowercase();
-                if preserve_paths || v.starts_with('#') || SCHEMES.iter().any(|s| lower.starts_with(s)) {
+                if preserve_paths || SCHEMES.iter().any(|s| lower.starts_with(s)) {
                     kept.push((k, v.to_string()));
+                } else if let Some(fragment) = v.strip_prefix('#') {
+                    // Same rule as for ids: no spaces.
+                    let fragment = fragment.split_whitespace().collect::<Vec<_>>().join("_");
+                    kept.push((k, format!("#{fragment}")));
+                } else if v.starts_with("//") {
+                    kept.push((k, format!("https:{v}")));
+                } else if lower.starts_with("www.") {
+                    kept.push((k, format!("http://{v}")));
                 }
             }
+            // Kindle-only attributes that were not resolved (a non-numeric position, say).
+            "filepos" | "recindex" | "hirecindex" | "lowrecindex" | "lorecindex" | "mediarecindex" => {}
             // Script event handlers (onclick and friends) do nothing in a converted book.
             k if k.len() > 2 && k.starts_with("on") => {}
             k if OBSOLETE.contains(&k) => {}
@@ -279,6 +293,109 @@ fn open_tag(out: &mut String, tag: &str, node: &Handle, attrs: &[(String, String
         out.push('"');
     }
     new_tag.to_string()
+}
+
+/// Inline formatting tags that an HTML parser re-opens around every later
+/// block when they are left unclosed.
+const FORMATTING: &[&str] = &[
+    "a", "b", "big", "code", "em", "font", "i", "nobr", "s", "small", "strike", "strong", "tt", "u",
+];
+/// Deepest nesting of unclosed formatting tags that is kept.
+const MAX_FORMAT_DEPTH: usize = 32;
+/// Longest single tag that is kept. A real tag is a few hundred bytes.
+const MAX_TAG_BYTES: usize = 32 * 1024;
+
+/// Make tag soup safe to hand to the HTML parser.
+///
+/// The parser re-opens every unclosed formatting tag around each later block,
+/// so N unclosed tags followed by M paragraphs cost N x M elements: a 47 KB
+/// page could take a minute and gigabytes. Formatting tags nested deeper than
+/// `MAX_FORMAT_DEPTH` are dropped (their text is kept), which makes the cost
+/// linear. Tags longer than `MAX_TAG_BYTES` (thousands of attributes, which
+/// the parser handles in quadratic time) are dropped too.
+fn tame_soup(html: &str) -> String {
+    let bytes = html.as_bytes();
+    let mut out = String::with_capacity(html.len());
+    let mut depth = 0usize;
+    let mut dropped: Vec<(String, usize)> = Vec::new();
+    let mut i = 0;
+    while i < bytes.len() {
+        let Some(lt) = bytes[i..].iter().position(|&b| b == b'<').map(|p| p + i) else {
+            out.push_str(&html[i..]);
+            break;
+        };
+        out.push_str(&html[i..lt]);
+        let Some(gt) = bytes[lt..].iter().position(|&b| b == b'>').map(|p| p + lt) else {
+            out.push_str(&html[lt..]);
+            break;
+        };
+        let tag = &html[lt..=gt];
+        i = gt + 1;
+        if tag.len() > MAX_TAG_BYTES {
+            continue;
+        }
+        let inner = &tag[1..tag.len() - 1];
+        let closing = inner.starts_with('/');
+        let name: String = inner
+            .trim_start_matches('/')
+            .chars()
+            .take_while(|c| c.is_ascii_alphanumeric())
+            .map(|c| c.to_ascii_lowercase())
+            .collect();
+        if !FORMATTING.contains(&name.as_str()) || inner.ends_with('/') {
+            out.push_str(tag);
+            continue;
+        }
+        if closing {
+            match dropped.iter_mut().find(|(n, count)| *n == name && *count > 0) {
+                Some((_, count)) => *count -= 1,
+                None => {
+                    depth = depth.saturating_sub(1);
+                    out.push_str(tag);
+                }
+            }
+        } else if depth >= MAX_FORMAT_DEPTH {
+            match dropped.iter_mut().find(|(n, _)| *n == name) {
+                Some((_, count)) => *count += 1,
+                None => dropped.push((name, 1)),
+            }
+        } else {
+            depth += 1;
+            out.push_str(tag);
+        }
+    }
+    out
+}
+
+/// True for an image path this reader itself assigns: `images/imgNNNN.ext`.
+/// A book cannot use the internal attribute to point an image anywhere else.
+fn is_book_image(v: &str) -> bool {
+    v.strip_prefix("images/img").map_or(false, |rest| {
+        !rest.is_empty() && rest.chars().all(|c| c.is_ascii_alphanumeric() || c == '.') && !rest.contains("..")
+    })
+}
+
+/// Length of the text inside a node, counting no further than `cap`.
+fn text_len_capped(node: &Handle, cap: usize) -> usize {
+    let mut total = 0;
+    let mut stack: Vec<Handle> = vec![node.clone()];
+    let mut budget = 5000;
+    while let Some(n) = stack.pop() {
+        budget -= 1;
+        if budget == 0 {
+            return cap;
+        }
+        match &n.data {
+            NodeData::Text { contents } => {
+                total += contents.borrow().trim().len();
+                if total >= cap {
+                    return cap;
+                }
+            }
+            _ => stack.extend(n.children.borrow().iter().cloned()),
+        }
+    }
+    total
 }
 
 fn valid_name(s: &str) -> bool {
@@ -360,7 +477,7 @@ fn normalize_body(html: &str, preserve_paths: bool) -> String {
     // Old Kindle markup writes a line break as `<br></br>`. An HTML parser
     // reads the stray end tag as a second break, doubling every line gap.
     let single_breaks = html.replace("</br>", "").replace("</BR>", "");
-    let dom = parse_document(RcDom::default(), ParseOpts::default()).one(single_breaks);
+    let dom = parse_document(RcDom::default(), ParseOpts::default()).one(tame_soup(&single_breaks));
     let Some(body) = find_body(&dom.document) else {
         return String::new();
     };
@@ -397,18 +514,30 @@ pub(crate) fn serialize_body(body: &Handle, capacity: usize, preserve_paths: boo
             NodeData::Text { contents } => push_escaped(&mut out, &contents.borrow(), false),
             NodeData::Element { name, attrs, .. } => {
                 let tag: &str = &name.local;
-                if DROP.contains(&tag) {
+                // Metadata debris is dropped with its content, unless it holds real
+                // amounts of text: left unclosed in tag soup, such an element ends up
+                // wrapping the rest of the page, and dropping it would empty the book.
+                let swallowed = SMALL_ONLY.contains(&tag) && text_len_capped(&node, 2000) >= 2000;
+                if DROP.contains(&tag) && !swallowed {
                     continue;
                 }
-                let keep = valid_name(tag) && ALLOWED.contains(&tag);
+                let keep = !swallowed && valid_name(tag) && ALLOWED.contains(&tag);
                 let void = VOID.contains(&tag);
                 if keep {
                     let mut list: Vec<(String, String)> = Vec::new();
+                    let mut names: std::collections::HashSet<String> = std::collections::HashSet::new();
                     for a in attrs.borrow().iter() {
                         let an: &str = &a.name.local;
-                        if valid_name(an) && !list.iter().any(|(k, _)| k == an) {
-                            list.push((an.to_string(), a.value.to_string()));
+                        // Namespace declarations from the book would change what the page means.
+                        if !valid_name(an) || an.starts_with("xmlns") || !names.insert(an.to_string()) {
+                            continue;
                         }
+                        let mut value = a.value.to_string();
+                        if an == "id" && value.contains(char::is_whitespace) {
+                            // An id may not contain spaces; links are rewritten the same way.
+                            value = value.split_whitespace().collect::<Vec<_>>().join("_");
+                        }
+                        list.push((an.to_string(), value));
                     }
                     // A bare anchor inside a list or table shell moves into the next item.
                     if tag == "span"
@@ -428,15 +557,14 @@ pub(crate) fn serialize_body(body: &Handle, capacity: usize, preserve_paths: boo
                     if tag == "img" && !preserve_paths {
                         let resolved = list
                             .iter()
-                            .find(|(k, v)| k == IMAGE_ATTR && !v.is_empty())
+                            .find(|(k, v)| k == IMAGE_ATTR && is_book_image(v))
                             .map(|(_, v)| v.clone());
                         let Some(src) = resolved else { continue };
                         // Keep the attribute where the reader wrote it; drop any stale `src`.
-                        list.retain(|(k, _)| k != "src");
-                        for (k, v) in list.iter_mut() {
+                        list.retain(|(k, v)| k != "src" && (k != IMAGE_ATTR || *v == src));
+                        for (k, _) in list.iter_mut() {
                             if k == IMAGE_ATTR {
                                 *k = "src".to_string();
-                                *v = src.clone();
                             }
                         }
                     }
