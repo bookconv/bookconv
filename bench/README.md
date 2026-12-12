@@ -67,3 +67,9 @@ One pass over 600 inputs on an Apple M4 running macOS 27.0, using bookconv 0.1.0
 The MOBI timing covers the 299 inputs both tools converted. Calibre's default EPUB output reported a `SplitError` on Project Gutenberg title 22167, and bookconv converted that input successfully. The bookconv binary and input checksums also match the separate EPUBCheck run, which reported zero errors and warnings for all 600 bookconv outputs. [Calibre failure log](kindle-performance/failures/1-pg22167-images-calibre.log) · [Bookconv conformance](KINDLE.md#conformance-rerun)
 
 [Per-input results](kindle-performance/results.csv) · [Run metadata](kindle-performance/run.json) · [Summary](kindle-performance/summary.json)
+
+## Markdown to EPUB
+
+Run `python3 bench/run.py --markdown --out-dir bench/runs/markdown` after restoring the pinned EPUB corpus and building Bookconv in release mode. The harness first derives one Markdown manuscript and its local images from each source EPUB. This preparation is outside the timed region. Both converters take the same Markdown files and receive the same companion assets. The report records SHA-256 and sizes for the derived files in `inputs.csv`.
+
+Calibre runs with Markdown formatting, paragraph detection disabled, and its footnotes, tables, TOC, fenced code and heading attribute extensions enabled. Both converters write EPUB 3. The run stores startup-inclusive wall time, peak RSS and successful output counts in the same format as the other benchmarks. Use `--limit 3` for a smoke run.

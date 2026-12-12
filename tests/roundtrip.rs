@@ -50,6 +50,45 @@ fn markdown_to_epub_and_back() {
 }
 
 #[test]
+fn markdown_chapters_share_references_and_footnotes() {
+    use std::io::Read;
+
+    let dir = tmp("chapter-references");
+    let source = dir.join("chapters.md");
+    let output = dir.join("chapters.epub");
+    std::fs::write(&source, include_str!("fixtures/cross-chapter.md")).unwrap();
+    convert_file(&source, &output, &Options::default()).unwrap();
+    let book = Book::open(&output).unwrap();
+    assert_eq!(book.title.as_deref(), Some("Opening chapter"));
+    assert_eq!(book.spine.len(), 2);
+
+    let mut zip = zip::ZipArchive::new(std::fs::File::open(output).unwrap()).unwrap();
+    let mut read = |name| {
+        let mut text = String::new();
+        zip.by_name(name).unwrap().read_to_string(&mut text).unwrap();
+        text
+    };
+    let first = read("OEBPS/ch0001.xhtml");
+    let second = read("OEBPS/ch0002.xhtml");
+    assert!(first.contains(r#"<a href="ch0002.xhtml#evidence">the evidence</a>"#));
+    assert!(first.contains(r#"<a href="ch0002.xhtml#r%C3%A9sum%C3%A9">appendix</a>"#));
+    assert!(first.contains(r#"<a href="ch0002.xhtml#first">1</a>"#));
+    assert!(first.contains(r#"<a href="ch0002.xhtml#second">2</a>"#));
+    assert!(first.contains("# A code sample"));
+    assert!(second.contains(r##"<a href="#second">2</a>"##));
+    assert!(second.contains(r##"<a href="#opening">opening</a>"##));
+    assert!(second.contains(r#"<h1 id="evidence">Evidence &amp; appendix</h1>"#));
+    let note = roxmltree::Document::parse_with_options(
+        &second,
+        roxmltree::ParsingOptions { allow_dtd: true, ..Default::default() },
+    ).unwrap();
+    for (id, number) in [("first", "1"), ("second", "2")] {
+        let target = note.descendants().find(|node| node.attribute("id") == Some(id)).unwrap();
+        assert_eq!(target.first_element_child().unwrap().text(), Some(number));
+    }
+}
+
+#[test]
 fn contributor_credits_round_trip_without_joining_names() {
     let dir = tmp("credits");
     let source = dir.join("credits.md");

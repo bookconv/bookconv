@@ -2,6 +2,14 @@
 
 The audit covers 300 EPUB-to-Markdown conversions, 300 legacy MOBI-to-EPUB conversions, and 300 AZW3-to-EPUB conversions. The corpus pins each input by SHA-256.
 
+## Markdown roundtrip links and footnotes
+
+The roundtrip audit exported the 300 pinned Gutenberg EPUBs to Markdown and converted those same manuscripts to EPUB with two Bookconv builds. The previous writer left **13,616 of 26,185 chapter fragment links unresolved**. The updated writer retained all **26,185**, with **zero unresolved targets**. The audit opens each output chapter, follows links with fragment identifiers to the named chapter, and checks that chapter for the referenced ID. It covers body links and their targets. [Per-book link audit](markdown-roundtrip/links.csv) · [Build and fixture details](markdown-roundtrip/run.json)
+
+The manuscript fixture exercises shared references, repeated footnote numbering, an encoded Unicode anchor inside a raw HTML table, Setext headings, and heading-like text in a code fence. EPUBCheck 5.4.0 reported **zero errors and warnings** for Bookconv's fixture output. For Calibre 9.20.0 with the [benchmark Markdown options](README.md#markdown-to-epub), it reported **three unresolved fragments and two navigation order warnings**. This conformance comparison uses one targeted fixture.
+
+To reproduce the link audit, use the updated build to run `bookconv batch corpus/books --to md --out <manuscripts>`. Convert that directory using both builds with `bookconv batch <manuscripts> --to epub --out <output>`, using a separate output directory for each build. Run `python3 bench/markdown_links.py <previous-output> <updated-output> links.csv`. The Rust test `markdown_chapters_share_references_and_footnotes` checks the fixture through the normal converter.
+
 ## EPUB background image follow-up
 
 Bookconv built from `2b4c170` exported the CSS drop-cap illustration in Gutenberg title 38352 with its original bytes. EPUB-to-Markdown image retention increased from 2,533 to **2,534 of 2,535** manifest images (99.961%). The remaining asset is a title border in Gutenberg title 24366 that appears only in the package manifest.

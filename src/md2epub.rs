@@ -1,9 +1,12 @@
 //! Markdown to EPUB 3 writer.
 
+use crate::mobi::xhtml::markdown_body_xhtml;
 use crate::util::{content_uuid, utc_now_iso, xml_escape};
 use anyhow::{Context, Result};
 use percent_encoding::percent_decode_str;
-use pulldown_cmark::{html, CowStr, Event, Options as MdOptions, Parser, Tag};
+use pulldown_cmark::{
+    html, CowStr, Event, HeadingLevel, Options as MdOptions, Parser, Tag, TagEnd,
+};
 use std::collections::HashMap;
 use std::fs::File;
 use std::io::Write;
@@ -31,7 +34,6 @@ table{border-collapse:collapse}td,th{border:1px solid #999;padding:.3em .6em}";
 
 struct Chapter {
     title: String,
-    body: String,
 }
 
 fn scalar(value: &str) -> String {
@@ -45,7 +47,10 @@ fn scalar(value: &str) -> String {
 /// Read the scalars and block sequences used in bookconv front matter.
 fn front_matter(md: &str) -> (HashMap<String, Vec<String>>, &str) {
     let mut map = HashMap::new();
-    let Some(rest) = md.strip_prefix("---\n").or_else(|| md.strip_prefix("---\r\n")) else {
+    let Some(rest) = md
+        .strip_prefix("---\n")
+        .or_else(|| md.strip_prefix("---\r\n"))
+    else {
         return (map, md);
     };
     let mut offset = 0;
@@ -61,77 +66,92 @@ fn front_matter(md: &str) -> (HashMap<String, Vec<String>>, &str) {
         } else if let Some((k, v)) = line.split_once(':') {
             let key = k.trim().to_lowercase();
             sequence = v.trim().is_empty().then(|| key.clone());
-            map.insert(key, if sequence.is_some() { Vec::new() } else { vec![scalar(v)] });
+            map.insert(
+                key,
+                if sequence.is_some() {
+                    Vec::new()
+                } else {
+                    vec![scalar(v)]
+                },
+            );
         }
         offset += line.len();
     }
     (HashMap::new(), md) // unterminated: treat as ordinary text
 }
 
-/// Count headings of the given level outside code fences.
-fn count_headings(md: &str, marker: &str) -> usize {
-    let mut fence: Option<&str> = None;
-    let mut n = 0;
-    for line in md.lines() {
-        let t = line.trim_start();
-        if let Some(f) = fence {
-            if t.starts_with(f) {
-                fence = None;
+/// Identify document-level headings using the same parse that renders the book.
+fn headings(events: &[Event<'_>]) -> Vec<(usize, HeadingLevel, String)> {
+    let mut headings = Vec::new();
+    let mut depth = 0;
+    for (index, event) in events.iter().enumerate() {
+        match event {
+            Event::Start(Tag::Heading { level, .. }) if depth == 0 => {
+                let title = events[index + 1..]
+                    .iter()
+                    .take_while(|event| !matches!(event, Event::End(TagEnd::Heading(_))))
+                    .filter_map(|event| match event {
+                        Event::Text(text) | Event::Code(text) => Some(text.as_ref()),
+                        Event::SoftBreak | Event::HardBreak => Some(" "),
+                        _ => None,
+                    })
+                    .collect::<String>();
+                headings.push((index, *level, title));
+                depth += 1;
             }
-        } else if t.starts_with("```") {
-            fence = Some("```");
-        } else if t.starts_with("~~~") {
-            fence = Some("~~~");
-        } else if line.starts_with(marker) {
-            n += 1;
+            Event::Start(_) => depth += 1,
+            Event::End(_) => depth -= 1,
+            _ => {}
         }
     }
-    n
+    headings
 }
 
-/// Start a new chapter at every chapter heading outside code fences. Chapters
-/// are `# ` headings, or `## ` headings when the book has fewer than two `# `.
-fn split_chapters(md: &str, book_title: &str) -> Vec<Chapter> {
-    let marker = if count_headings(md, "# ") < 2 && count_headings(md, "## ") >= 2 {
-        "## "
-    } else {
-        "# "
-    };
-    let mut chapters = Vec::new();
-    let mut title = book_title.to_string();
-    let mut body = String::new();
-    let mut fence: Option<&str> = None;
-    for line in md.lines() {
-        let t = line.trim_start();
-        if let Some(f) = fence {
-            if t.starts_with(f) {
-                fence = None;
+fn chapter_file(index: usize) -> String {
+    format!("ch{:04}.xhtml", index + 1)
+}
+
+/// Markdown fragments share a document. EPUB fragments are scoped to each XHTML file.
+fn relocate_fragments(bodies: &mut [String]) {
+    let mut targets = HashMap::new();
+    let mut links = Vec::new();
+    for (chapter, body) in bodies.iter_mut().enumerate() {
+        let wrapped = format!("<body>{body}</body>");
+        let repaired;
+        let doc = match roxmltree::Document::parse(&wrapped) {
+            Ok(doc) => doc,
+            Err(_) => {
+                *body = markdown_body_xhtml(body);
+                repaired = format!("<body>{body}</body>");
+                let Ok(doc) = roxmltree::Document::parse(&repaired) else {
+                    continue;
+                };
+                doc
             }
-        } else if t.starts_with("```") {
-            fence = Some("```");
-        } else if t.starts_with("~~~") {
-            fence = Some("~~~");
-        } else if line.starts_with(marker) {
-            if !body.trim().is_empty() {
-                chapters.push(Chapter {
-                    title: std::mem::take(&mut title),
-                    body: std::mem::take(&mut body),
-                });
+        };
+        for node in doc.descendants().filter(roxmltree::Node::is_element) {
+            if let Some(id) = node.attribute("id") {
+                targets.entry(id.to_owned()).or_insert(chapter);
             }
-            body.clear();
-            title = line[marker.len()..]
-                .trim()
-                .trim_end_matches('#')
-                .trim()
-                .to_string();
+            if let Some(attr) = node.attribute_node("href") {
+                if let Some(fragment) = attr.value().strip_prefix('#').filter(|id| !id.is_empty()) {
+                    let offset = attr.range_value().start - "<body>".len();
+                    let id = percent_decode_str(fragment)
+                        .decode_utf8_lossy()
+                        .into_owned();
+                    links.push((chapter, offset, id));
+                }
+            }
         }
-        body.push_str(line);
-        body.push('\n');
     }
-    if !body.trim().is_empty() {
-        chapters.push(Chapter { title, body });
+    // Insert only the chapter path so fragment escaping and the surrounding markup stay intact.
+    for (chapter, offset, id) in links.into_iter().rev() {
+        if let Some(&target) = targets.get(&id) {
+            if chapter != target {
+                bodies[chapter].insert_str(offset, &chapter_file(target));
+            }
+        }
     }
-    chapters
 }
 
 fn media_type(ext: &str) -> Option<&'static str> {
@@ -154,18 +174,29 @@ pub fn convert(
 ) -> Result<Stats> {
     let (fm, text) = front_matter(md);
     let value = |key| fm.get(key).and_then(|values| values.first()).cloned();
-    let first_h1 = text
-        .lines()
-        .find(|l| l.starts_with("# "))
-        .map(|l| l[2..].trim().to_string());
+    let md_opts = MdOptions::ENABLE_TABLES
+        | MdOptions::ENABLE_STRIKETHROUGH
+        | MdOptions::ENABLE_FOOTNOTES
+        | MdOptions::ENABLE_HEADING_ATTRIBUTES;
+    let events: Vec<_> = Parser::new_ext(text, md_opts).collect();
+    anyhow::ensure!(!events.is_empty(), "the Markdown file has no content");
+    let headings = headings(&events);
+    let first_h1 = headings
+        .iter()
+        .find(|(_, level, title)| *level == HeadingLevel::H1 && !title.is_empty())
+        .map(|(_, _, title)| title.clone());
     let title = opts
         .title
         .clone()
         .or_else(|| value("title"))
         .or(first_h1)
         .unwrap_or_else(|| fallback_title.to_string());
-    let authors = opts.author.as_ref().map(std::slice::from_ref)
-        .or_else(|| fm.get("author").map(Vec::as_slice)).unwrap_or_default();
+    let authors = opts
+        .author
+        .as_ref()
+        .map(std::slice::from_ref)
+        .or_else(|| fm.get("author").map(Vec::as_slice))
+        .unwrap_or_default();
     let lang = opts
         .language
         .clone()
@@ -173,69 +204,106 @@ pub fn convert(
         .or_else(|| value("lang"))
         .unwrap_or_else(|| "en".to_string());
 
-    let chapters = split_chapters(text, &title);
-    anyhow::ensure!(!chapters.is_empty(), "the Markdown file has no content");
+    let count = |level| {
+        headings
+            .iter()
+            .filter(|(_, found, _)| *found == level)
+            .count()
+    };
+    let chapter_level = if count(HeadingLevel::H1) < 2 && count(HeadingLevel::H2) >= 2 {
+        HeadingLevel::H2
+    } else {
+        HeadingLevel::H1
+    };
+    let mut starts = headings
+        .into_iter()
+        .filter(|(_, level, _)| *level == chapter_level)
+        .map(|(index, _, heading)| {
+            let title = if heading.is_empty() {
+                title.clone()
+            } else {
+                heading
+            };
+            (index, Chapter { title })
+        })
+        .peekable();
+    let mut chapters = Vec::new();
+    if !matches!(starts.peek(), Some((0, _))) {
+        chapters.push(Chapter {
+            title: title.clone(),
+        });
+    }
 
-    let mut md_opts = MdOptions::empty();
-    md_opts.insert(MdOptions::ENABLE_TABLES);
-    md_opts.insert(MdOptions::ENABLE_STRIKETHROUGH);
-    md_opts.insert(MdOptions::ENABLE_FOOTNOTES);
+    // One renderer keeps footnote numbers and reference definitions global.
+    // A marker outside all open blocks identifies each XHTML page break.
+    let mut marker = "<!--bookconv-chapter-break-->".to_owned();
+    while text.contains(&marker) {
+        marker.insert(marker.len() - 3, '-');
+    }
 
     // source path -> (name inside the book, media type, bytes)
     let mut images: Vec<(String, &'static str, Vec<u8>)> = Vec::new();
     let mut image_names: HashMap<String, String> = HashMap::new();
     let mut missing: Vec<String> = Vec::new();
 
-    let mut rendered: Vec<String> = Vec::with_capacity(chapters.len());
-    for ch in &chapters {
-        let parser = Parser::new_ext(&ch.body, md_opts).map(|ev| match ev {
-            Event::Start(Tag::Image {
-                link_type,
-                dest_url,
-                title,
-                id,
-            }) => {
-                let src = dest_url.to_string();
-                let remote = src.contains("://") || src.starts_with("data:");
-                let mut new_dest = dest_url;
-                if !remote {
-                    if let Some(name) = image_names.get(&src) {
-                        new_dest = CowStr::from(name.clone());
-                    } else {
-                        let decoded = percent_decode_str(&src).decode_utf8_lossy().to_string();
-                        let path = base_dir.join(&decoded);
-                        let ext = path
-                            .extension()
-                            .and_then(|e| e.to_str())
-                            .unwrap_or("")
-                            .to_lowercase();
-                        match (media_type(&ext), std::fs::read(&path)) {
-                            (Some(mt), Ok(bytes)) => {
-                                let name = format!("images/img{:04}.{}", images.len() + 1, ext);
-                                images.push((name.clone(), mt, bytes));
-                                image_names.insert(src.clone(), name.clone());
-                                new_dest = CowStr::from(name);
-                            }
-                            _ => missing.push(src.clone()),
+    let mut rendered = String::new();
+    let events = events.into_iter().enumerate().flat_map(|(index, event)| {
+        let mut separator = None;
+        if starts.peek().is_some_and(|(start, _)| *start == index) {
+            if !chapters.is_empty() {
+                separator = Some(Event::Html(CowStr::from(marker.as_str())));
+            }
+            chapters.push(starts.next().unwrap().1);
+        }
+        separator.into_iter().chain(std::iter::once(event))
+    });
+    let parser = events.map(|ev| match ev {
+        Event::Start(Tag::Image {
+            link_type,
+            dest_url,
+            title,
+            id,
+        }) => {
+            let src = dest_url.to_string();
+            let remote = src.contains("://") || src.starts_with("data:");
+            let mut new_dest = dest_url;
+            if !remote {
+                if let Some(name) = image_names.get(&src) {
+                    new_dest = CowStr::from(name.clone());
+                } else {
+                    let decoded = percent_decode_str(&src).decode_utf8_lossy().to_string();
+                    let path = base_dir.join(&decoded);
+                    let ext = path
+                        .extension()
+                        .and_then(|e| e.to_str())
+                        .unwrap_or("")
+                        .to_lowercase();
+                    match (media_type(&ext), std::fs::read(&path)) {
+                        (Some(mt), Ok(bytes)) => {
+                            let name = format!("images/img{:04}.{}", images.len() + 1, ext);
+                            images.push((name.clone(), mt, bytes));
+                            image_names.insert(src.clone(), name.clone());
+                            new_dest = CowStr::from(name);
                         }
+                        _ => missing.push(src.clone()),
                     }
                 }
-                Event::Start(Tag::Image {
-                    link_type,
-                    dest_url: new_dest,
-                    title,
-                    id,
-                })
             }
-            other => other,
-        });
-        let mut body = String::new();
-        html::push_html(&mut body, parser);
-        rendered.push(body);
-    }
+            Event::Start(Tag::Image {
+                link_type,
+                dest_url: new_dest,
+                title,
+                id,
+            })
+        }
+        other => other,
+    });
+    html::push_html(&mut rendered, parser);
+    let mut rendered: Vec<_> = rendered.split(&marker).map(str::to_owned).collect();
+    debug_assert_eq!(rendered.len(), chapters.len());
+    relocate_fragments(&mut rendered);
 
-    let file =
-        File::create(out).with_context(|| format!("cannot create {}", out.display()))?;
+    let file = File::create(out).with_context(|| format!("cannot create {}", out.display()))?;
     let mut zip = ZipWriter::new(file);
     let stored = SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
     let deflated = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
