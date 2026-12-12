@@ -1,0 +1,189 @@
+//! Regression tests for defects found by the complex-layout corpus
+//! (bench/complex): books that are not Project Gutenberg editions.
+
+use bookconv::{convert_file, md2epub::Options};
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
+
+fn tmp(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("bookconv-complex-{}-{}", std::process::id(), name));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+// Smallest valid PNG (1x1).
+const PNG: &[u8] = &[
+    0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52,
+    0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1F, 0x15, 0xC4,
+    0x89, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9C, 0x63, 0x00, 0x01, 0x00, 0x00,
+    0x05, 0x00, 0x01, 0x0D, 0x0A, 0x2D, 0xB4, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE,
+    0x42, 0x60, 0x82,
+];
+
+/// Write a minimal EPUB 3 from (file name, media type, bytes) entries. The
+/// spine follows entry order; entries under `img/` are resources only.
+fn write_epub(path: &Path, entries: &[(&str, &str, &[u8])]) {
+    let mut zip = zip::ZipWriter::new(std::fs::File::create(path).unwrap());
+    let options = zip::write::SimpleFileOptions::default();
+    zip.start_file("mimetype", options).unwrap();
+    zip.write_all(b"application/epub+zip").unwrap();
+    zip.start_file("META-INF/container.xml", options).unwrap();
+    zip.write_all(br#"<?xml version="1.0"?><container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>"#).unwrap();
+    let mut opf = String::from(r#"<?xml version="1.0"?><package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="id"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="id">urn:uuid:1</dc:identifier><dc:title>Complex</dc:title><dc:language>en</dc:language></metadata><manifest>"#);
+    for (i, (name, media_type, _)) in entries.iter().enumerate() {
+        opf.push_str(&format!(r#"<item id="i{i}" href="{name}" media-type="{media_type}"/>"#));
+    }
+    opf.push_str("</manifest><spine>");
+    for (i, (name, _, _)) in entries.iter().enumerate() {
+        if !name.starts_with("img/") {
+            opf.push_str(&format!(r#"<itemref idref="i{i}"/>"#));
+        }
+    }
+    opf.push_str("</spine></package>");
+    zip.start_file("OEBPS/content.opf", options).unwrap();
+    zip.write_all(opf.as_bytes()).unwrap();
+    for (name, _, bytes) in entries {
+        zip.start_file(format!("OEBPS/{name}"), options).unwrap();
+        zip.write_all(bytes).unwrap();
+    }
+    zip.finish().unwrap();
+}
+
+fn page(body: &str) -> String {
+    format!(r#"<?xml version="1.0" encoding="utf-8"?><html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><head><title>T</title><style>p {{ margin: 0 }}</style></head><body>{body}</body></html>"#)
+}
+
+/// (file name, content) of every chapter and the package document of an EPUB.
+fn read_epub(path: &Path) -> (Vec<(String, String)>, String) {
+    let mut zip = zip::ZipArchive::new(std::fs::File::open(path).unwrap()).unwrap();
+    let (mut pages, mut opf) = (Vec::new(), String::new());
+    for i in 0..zip.len() {
+        let mut file = zip.by_index(i).unwrap();
+        let name = file.name().trim_start_matches("OEBPS/").to_string();
+        if name.starts_with("ch") && name.ends_with(".xhtml") {
+            let mut content = String::new();
+            file.read_to_string(&mut content).unwrap();
+            pages.push((name, content));
+        } else if name.ends_with(".opf") {
+            file.read_to_string(&mut opf).unwrap();
+        }
+    }
+    (pages, opf)
+}
+
+/// Every chapter parses as XML, no ID repeats within a chapter, and every
+/// link into the book has a target.
+fn assert_sound(pages: &[(String, String)]) {
+    let options = roxmltree::ParsingOptions { allow_dtd: true, ..Default::default() };
+    let docs: Vec<(&str, roxmltree::Document)> = pages
+        .iter()
+        .map(|(name, content)| {
+            let doc = roxmltree::Document::parse_with_options(content, options)
+                .unwrap_or_else(|e| panic!("{name} is not well-formed: {e}\n{content}"));
+            (name.as_str(), doc)
+        })
+        .collect();
+    let ids = |doc: &roxmltree::Document| -> Vec<String> {
+        doc.descendants().filter_map(|n| n.attribute("id")).map(str::to_string).collect()
+    };
+    for (name, doc) in &docs {
+        let mut seen = std::collections::HashSet::new();
+        for id in ids(doc) {
+            assert!(seen.insert(id.clone()), "{name} defines #{id} twice");
+        }
+        for href in doc.descendants().filter(|n| n.has_tag_name("a")).filter_map(|n| n.attribute("href")) {
+            let Some((file, fragment)) = href.split_once('#') else { continue };
+            if file.contains(':') {
+                continue;
+            }
+            let target = if file.is_empty() { name } else { file };
+            let (_, target_doc) = docs.iter().find(|(n, _)| *n == target).unwrap_or_else(|| panic!("{href}: no such chapter"));
+            assert!(ids(target_doc).iter().any(|id| id == fragment), "{name}: {href} has no target");
+        }
+    }
+}
+
+#[test]
+fn complex_epub_layouts_survive_markdown_and_back() {
+    let dir = tmp("layouts");
+    let one = page(r##"<h1 id="tables">Tables</h1><style>.leak { color: red }</style><script>var leaked = 1;</script><script src="x.js"/>
+<p>After a self-closing script.</p>
+<table><thead><tr><th>Name</th><th>Qty</th></tr></thead><tbody><tr><td>Alpha</td><td>1</td></tr></tbody></table>
+<p>See <a href="two.xhtml#fn1">the note</a>, <a href="two.xhtml">chapter two</a> and <a href="#tables">this heading</a>.</p>"##);
+    let two = page(r##"<h1>Notes</h1><p>Claim.<a epub:type="noteref" href="#fn1" id="r1"><sup>1</sup></a> H<sub>2</sub>O, x<sup>2</sup>, &nbsp;<br>unclosed.</p>
+<aside epub:type="footnote" id="fn1"><p>Footnote text. <a href="#r1">back</a></p></aside>
+<pre class="snippet" data-language="javascript"><a class="permalink" id="c1" href="#c1"></a><span class="k">let</span> total = 0;
+  total &lt; 10;
+```not a fence
+~~~</pre>
+<p id="after">After the code. <a href="#c1">the listing</a></p>
+<p><svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"><style>.s{fill:#000}</style><image xlink:href="img/dot.png"/></svg></p>
+<p><a href="#after">up</a></p>"##);
+    let epub = dir.join("complex.epub");
+    write_epub(&epub, &[
+        ("one.xhtml", "application/xhtml+xml", one.as_bytes()),
+        ("plate.png", "image/png", PNG),
+        ("two.xhtml", "application/xhtml+xml", two.as_bytes()),
+        ("img/dot.png", "image/png", PNG),
+    ]);
+
+    let md = dir.join("complex.md");
+    convert_file(&epub, &md, &Options::default()).unwrap();
+    let text = std::fs::read_to_string(&md).unwrap();
+    println!("{text}");
+    // Style sheets and scripts are not book text, and a self-closing script hides nothing.
+    assert!(!text.contains("leak") && !text.contains("fill:#000") && !text.contains("margin"), "{text}");
+    assert!(text.contains("After a self-closing script."), "{text}");
+    // Links between chapters and footnotes resolve inside the one Markdown file.
+    assert!(text.contains("[the note](#fn1)") && text.contains("[this heading](#tables)"), "{text}");
+    assert!(text.contains("<a id=\"fn1\"></a>") && text.contains("[back](#r1)"), "{text}");
+    assert!(text.contains("H<sub>2</sub>O, x<sup>2</sup>"), "{text}");
+    // A <pre> with markup is a clean fenced block: no link syntax inside, the
+    // language kept, and code that starts with fence characters does not end it.
+    assert!(text.contains("````javascript\nlet total = 0;\n  total < 10;\n```not a fence\n~~~\n````"), "{text}");
+    // Anchors after the block stay after it; the one inside moves in front.
+    let (c1, fence, after) = (text.find("<a id=\"c1\"></a>").unwrap(), text.find("````javascript").unwrap(), text.find("<a id=\"after\"></a>").unwrap());
+    assert!(c1 < fence && fence < after, "{text}");
+    // A page that is only an image, and an image wrapped in SVG, are kept.
+    assert!(text.contains("![](complex_images/plate.png)") && text.contains("complex_images/dot.png"), "{text}");
+    assert!(text.find("plate.png").unwrap() < text.find("Notes").unwrap(), "{text}");
+
+    let back = dir.join("back.epub");
+    convert_file(&md, &back, &Options::default()).unwrap();
+    let (pages, _) = read_epub(&back);
+    assert_eq!(pages.len(), 2);
+    assert_sound(&pages);
+    assert!(pages[0].1.contains("href=\"ch0002.xhtml#fn1\"") && pages[1].1.contains("<title>Notes</title>"));
+}
+
+#[test]
+fn markdown_with_raw_html_becomes_valid_chapters() {
+    let dir = tmp("rawhtml");
+    // An extensionless image, as Wikisource exports name them.
+    std::fs::write(dir.join("Seal"), PNG).unwrap();
+    let md = "# <a id=\"one\"></a>One\n\n\
+See [two](#two) and [the row](#row).\n\n\
+<table><colgroup><col class=\"c1\"><col></colgroup><tbody><tr><td><span id=\"row\"><a id=\"row\"></a>cell</span><br>&nbsp;x</td></tr></tbody></table>\n\n\
+`<meta id=\"two\">` is only an example.\n\n\
+![seal](Seal)\n\n\
+# <a id=\"two\"></a>Two\n\n\
+<math xmlns=\"http://www.w3.org/1998/Math/MathML\"><mi>x</mi></math> and [back](#one).\n";
+    let src = dir.join("book.md");
+    std::fs::write(&src, md).unwrap();
+    let epub = dir.join("book.epub");
+    convert_file(&src, &epub, &Options::default()).unwrap();
+    let (pages, opf) = read_epub(&epub);
+    assert_eq!(pages.len(), 2);
+    // Unclosed tags and HTML entities are repaired, and the repeated ID is defined once.
+    assert_sound(&pages);
+    // The escaped `id="two"` in the code sample is text: the link goes to chapter two.
+    assert!(pages[0].1.contains("href=\"ch0002.xhtml#two\""), "{}", pages[0].1);
+    assert!(pages[0].1.contains("&lt;meta id=\"two\"&gt;") || pages[0].1.contains("&lt;meta id=&quot;two&quot;&gt;"), "{}", pages[0].1);
+    // Headings that carry an anchor still give plain chapter titles.
+    assert!(pages[0].1.contains("<title>One</title>") && pages[1].1.contains("<title>Two</title>"));
+    // The image is recognised by its content, and MathML is declared in the manifest.
+    assert!(opf.contains("media-type=\"image/png\""), "{opf}");
+    assert!(opf.contains("href=\"ch0002.xhtml\" media-type=\"application/xhtml+xml\" properties=\"mathml\""), "{opf}");
+    assert!(!opf.contains("href=\"ch0001.xhtml\" media-type=\"application/xhtml+xml\" properties"), "{opf}");
+}

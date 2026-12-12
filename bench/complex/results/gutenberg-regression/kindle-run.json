@@ -1,0 +1,10 @@
+{
+  "started_at_utc": "2026-12-12T21:36:34.247484+00:00",
+  "platform": "macOS-27.0-arm64-arm-64bit-Mach-O",
+  "bookconv": "bookconv 0.1.0",
+  "bookconv_sha256": "a7511297177e117fbdd95fd1042bbb98a2fbc45e324446192b1b8352c4212ead",
+  "epubcheck": "EPUBCheck v5.4.0",
+  "epubcheck_sha256": "2146665a124998dc6c908010ffe0d09dc4f4c8014f2c8fd6a1aa11f64c40ac93",
+  "title_manifest_sha256": "0430d8e9cc769ca541b400b50d48bbc0379765087e64a532bb8370d37bc30870",
+  "kindle_manifest_sha256": "6cfb50fb5930274b1ab85ffcd38d4cd6cf2e91480a1f8450ba4c16be3c8c2e68"
+}

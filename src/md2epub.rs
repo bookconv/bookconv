@@ -206,6 +206,25 @@ pub(crate) fn media_type(ext: &str) -> Option<&'static str> {
     })
 }
 
+/// Media type and extension of an image, judged from its first bytes.
+fn sniff_image(bytes: &[u8]) -> Option<(&'static str, String)> {
+    let head = &bytes[..bytes.len().min(512)];
+    let found = if head.starts_with(b"\x89PNG\r\n\x1a\n") {
+        ("image/png", "png")
+    } else if head.starts_with(b"\xff\xd8\xff") {
+        ("image/jpeg", "jpg")
+    } else if head.starts_with(b"GIF87a") || head.starts_with(b"GIF89a") {
+        ("image/gif", "gif")
+    } else if head.len() >= 12 && &head[..4] == b"RIFF" && &head[8..12] == b"WEBP" {
+        ("image/webp", "webp")
+    } else if String::from_utf8_lossy(head).contains("<svg") {
+        ("image/svg+xml", "svg")
+    } else {
+        return None;
+    };
+    Some((found.0, found.1.to_string()))
+}
+
 pub fn convert(
     md: &str,
     base_dir: &Path,
@@ -319,8 +338,16 @@ pub fn convert(
                         .and_then(|e| e.to_str())
                         .unwrap_or("")
                         .to_lowercase();
-                    match (media_type(&ext), std::fs::read(&path)) {
-                        (Some(mt), Ok(bytes)) => {
+                    let found = std::fs::read(&path).ok().and_then(|bytes| {
+                        // Trust the content when the name has no usable extension.
+                        let (mt, ext) = match media_type(&ext) {
+                            Some(mt) => (mt, ext.clone()),
+                            None => sniff_image(&bytes)?,
+                        };
+                        Some((mt, ext, bytes))
+                    });
+                    match found {
+                        Some((mt, ext, bytes)) => {
                             let name = format!("images/img{:04}.{}", images.len() + 1, ext);
                             images.push((name.clone(), mt, bytes));
                             image_names.insert(src.clone(), name.clone());
@@ -486,4 +513,19 @@ pub fn convert(
         images: images.len(),
         missing_images: missing,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn images_are_recognised_by_content() {
+        assert_eq!(sniff_image(b"\x89PNG\r\n\x1a\n....").unwrap().0, "image/png");
+        assert_eq!(sniff_image(b"\xff\xd8\xff\xe0").unwrap().0, "image/jpeg");
+        assert_eq!(sniff_image(b"GIF89a").unwrap().0, "image/gif");
+        assert_eq!(sniff_image(b"RIFF\0\0\0\0WEBPVP8 ").unwrap().0, "image/webp");
+        assert_eq!(sniff_image(b"<?xml version=\"1.0\"?><svg xmlns=\"x\"/>").unwrap().0, "image/svg+xml");
+        assert!(sniff_image(b"plain text").is_none() && sniff_image(b"").is_none());
+    }
 }

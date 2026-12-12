@@ -1,7 +1,7 @@
 //! KF8 (AZW3): rebuild the original XHTML files from skeletons and fragments,
 //! and turn `kindle:` links back into ordinary file links.
 
-use super::index::{read_index, toc_order};
+use super::index::{place_unlinked, read_index, toc_order};
 use super::{kf8_resources, metadata, raw_text, u32be, Container, Header, NONE};
 use crate::publication::{Part, Publication, Style, TocEntry};
 use crate::util::xml_escape;
@@ -165,6 +165,22 @@ mod assemble_tests {
     }
 }
 
+#[cfg(test)]
+mod head_tests {
+    use super::normalize_document;
+
+    #[test]
+    fn rewrites_content_type_declarations_to_the_permitted_value() {
+        let document = r#"<html xmlns="http://www.w3.org/1999/xhtml"><head><meta http-equiv="Content-Type" content="application/xml+xhtml; charset=UTF-8"/><meta name="generator" content="x"/><title>T</title></head><body><p>x</p></body></html>"#;
+        let xhtml = normalize_document(document, "Test");
+        assert!(xhtml.contains(r#"<meta http-equiv="Content-Type" content="text/html; charset=utf-8"/>"#));
+        assert!(xhtml.contains(r#"<meta name="generator" content="x"/>"#));
+
+        let valid = r#"<html xmlns="http://www.w3.org/1999/xhtml"><head><meta content='text/html; charset=UTF-8' http-equiv='content-type'/><title>T</title></head><body/></html>"#;
+        assert_eq!(normalize_document(valid, "Test"), valid);
+    }
+}
+
 /// KF8 can carry HTML or pre-HTML5 XHTML chapter headers. Make their document
 /// metadata EPUB-compatible without reserializing the body or its anchors.
 fn normalize_document(xhtml: &str, title: &str) -> String {
@@ -199,7 +215,24 @@ fn normalize_document(xhtml: &str, title: &str) -> String {
             .replace_all(contents.as_str(), |meta: &Captures| {
                 let tag = &meta[0];
                 let mut tag_out = tag.to_string();
-                if let Some(attribute) = ATTRIBUTES
+                let unquoted = |value: &str| value[1..value.len() - 1].trim().to_ascii_lowercase();
+                let declares_content_type = ATTRIBUTES.captures_iter(tag).any(|attribute| {
+                    attribute[1].eq_ignore_ascii_case("http-equiv")
+                        && unquoted(&attribute[2]) == "content-type"
+                });
+                if declares_content_type {
+                    // kindlegen output can declare other types such as application/xml+xhtml;
+                    // XHTML content documents only permit this exact value.
+                    if let Some(value) = ATTRIBUTES
+                        .captures_iter(tag)
+                        .find(|attribute| attribute[1].eq_ignore_ascii_case("content"))
+                        .and_then(|attribute| attribute.get(2))
+                    {
+                        if unquoted(value.as_str()) != "text/html; charset=utf-8" {
+                            tag_out.replace_range(value.range(), "\"text/html; charset=utf-8\"");
+                        }
+                    }
+                } else if let Some(attribute) = ATTRIBUTES
                     .captures_iter(tag)
                     .find(|attribute| attribute[1].eq_ignore_ascii_case("charset"))
                 {
@@ -803,7 +836,14 @@ pub(super) fn build(c: &Container, main: &Header, h: &Header) -> Result<Publicat
     let mut toc = Vec::new();
     if h.ncx_index != NONE {
         if let Ok(ncx) = read_index(c, h.start + h.ncx_index as usize) {
-            for (i, depth) in toc_order(&ncx.entries) {
+            // The target of the latest entry at each depth.
+            let mut trail: Vec<String> = Vec::new();
+            let positions: Vec<Option<(usize, usize)>> = ncx
+                .entries
+                .iter()
+                .map(|e| Some((e.tag(6, 0)?, e.tag(6, 1)?)))
+                .collect();
+            for (i, depth, position) in place_unlinked(&toc_order(&ncx.entries), &positions) {
                 let e = &ncx.entries[i];
                 let label = e
                     .tag(3, 0)
@@ -813,16 +853,40 @@ pub(super) fn build(c: &Container, main: &Header, h: &Header) -> Result<Publicat
                 if label.is_empty() {
                     continue;
                 }
-                let href = match (e.tag(6, 0), e.tag(6, 1)) {
-                    (Some(fid), Some(off)) => resolve(fid, off),
-                    _ => continue,
+                let href = match position {
+                    Some((fid, off)) => resolve(fid, off),
+                    // An unlinked label with nothing under it shares its parent's target.
+                    None if depth > 0 && trail.len() >= depth => trail[depth - 1].clone(),
+                    None => continue,
                 };
+                trail.truncate(depth);
+                while trail.len() < depth {
+                    trail.push(href.clone());
+                }
+                trail.push(href.clone());
                 toc.push(TocEntry {
                     label,
                     href,
                     depth,
                 });
             }
+        }
+    }
+
+    // Restore dropped namespace prefixes and remove references to files the book lacks.
+    let names: std::collections::HashSet<String> = out_parts
+        .iter()
+        .map(|part| part.name.clone())
+        .chain(styles.iter().map(|style| style.name.clone()))
+        .chain(res.items.iter().map(|resource| resource.name.clone()))
+        .collect();
+    let (mut out_parts, mut styles) = (out_parts, styles);
+    for part in &mut out_parts {
+        super::repair::repair_document(&mut part.xhtml, &|name| names.contains(name));
+    }
+    for style in styles.iter_mut().filter(|style| style.media_type == "text/css") {
+        if style.content.contains("url()") {
+            style.content = super::repair::repair_css(&style.content);
         }
     }
 

@@ -204,6 +204,12 @@ pub fn toc_order(entries: &[Entry]) -> Vec<(usize, usize)> {
     let n = entries.len();
     let mut seen = vec![false; n];
     let mut out = Vec::with_capacity(n);
+    let mut by_parent: Vec<Vec<usize>> = vec![Vec::new(); n];
+    for (i, entry) in entries.iter().enumerate() {
+        if let Some(parent) = entry.tag(21, 0).filter(|&parent| parent < n && parent != i) {
+            by_parent[parent].push(i);
+        }
+    }
     // Visit one subtree at a time with an explicit stack.
     let visit = |root: usize, seen: &mut Vec<bool>, out: &mut Vec<(usize, usize)>| {
         let mut stack = vec![(root, 0usize)];
@@ -213,9 +219,15 @@ pub fn toc_order(entries: &[Entry]) -> Vec<(usize, usize)> {
             }
             seen[i] = true;
             out.push((i, depth));
-            if let (Some(first), Some(last)) = (entries[i].tag(22, 0), entries[i].tag(23, 0)) {
-                if first <= last && last < n {
+            match (entries[i].tag(22, 0), entries[i].tag(23, 0)) {
+                (Some(first), Some(last)) if first <= last && last < n => {
                     for child in (first..=last).rev() {
+                        stack.push((child, depth + 1));
+                    }
+                }
+                // No usable child range (Calibre can write first > last): follow parent links.
+                _ => {
+                    for &child in by_parent[i].iter().rev() {
                         stack.push((child, depth + 1));
                     }
                 }
@@ -238,9 +250,82 @@ pub fn toc_order(entries: &[Entry]) -> Vec<(usize, usize)> {
     out
 }
 
+/// Give contents labels that have no target of their own a place in reading order.
+///
+/// `order` is `toc_order` output and `positions` each entry's stored position.
+/// Calibre stores an unlinked label as a nested entry at position zero, ahead of
+/// its linked siblings. Such a label takes the position of its first linked
+/// descendant, and siblings are put back in position order. A label without
+/// descendants gets `None`, meaning "same target as its parent".
+pub fn place_unlinked<P: Copy + Ord + Default>(
+    order: &[(usize, usize)],
+    positions: &[Option<P>],
+) -> Vec<(usize, usize, Option<P>)> {
+    let n = order.len();
+    let unlinked = |k: usize| order[k].1 > 0 && positions[order[k].0] == Some(P::default());
+    let mut placed: Vec<Option<P>> = order.iter().map(|&(i, _)| positions[i]).collect();
+    if !(0..n).any(unlinked) {
+        return order.iter().zip(placed).map(|(&(i, depth), p)| (i, depth, p)).collect();
+    }
+    for k in (0..n).rev() {
+        if unlinked(k) {
+            placed[k] = (k + 1 < n && order[k + 1].1 > order[k].1)
+                .then(|| placed[k + 1])
+                .flatten();
+        }
+    }
+    // Children of each entry (and of the root, slot n), then a stable sort by position.
+    let mut children: Vec<Vec<usize>> = vec![Vec::new(); n + 1];
+    let mut open: Vec<usize> = Vec::new();
+    for k in 0..n {
+        open.truncate(order[k].1.min(open.len()));
+        children[open.last().copied().unwrap_or(n)].push(k);
+        open.push(k);
+    }
+    for list in &mut children {
+        if list.iter().any(|&k| unlinked(k)) {
+            // Labels without a position stay where they were, ahead of their siblings.
+            list.sort_by_key(|&k| placed[k]);
+        }
+    }
+    let mut out = Vec::with_capacity(n);
+    let mut stack: Vec<usize> = children[n].iter().rev().copied().collect();
+    while let Some(k) = stack.pop() {
+        out.push((order[k].0, order[k].1, placed[k]));
+        stack.extend(children[k].iter().rev().copied());
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unlinked_labels_follow_parent_links_and_sort_into_reading_order() {
+        // Calibre: a section whose child range is unusable, two unlinked author labels
+        // stored first, one linked sibling, then the authors' chapters.
+        let entries = vec![
+            entry(&[(4, 0), (22, 3), (23, 2)]),
+            entry(&[(4, 1), (21, 0), (22, 4), (23, 4)]),
+            entry(&[(4, 1), (21, 0)]),
+            entry(&[(4, 1), (21, 0)]),
+            entry(&[(4, 2), (21, 1)]),
+        ];
+        let order = toc_order(&entries);
+        assert_eq!(order, vec![(0, 0), (1, 1), (4, 2), (2, 1), (3, 1)]);
+        let positions = [Some(7), Some(0), Some(0), Some(8), Some(12)];
+        assert_eq!(
+            place_unlinked(&order, &positions),
+            vec![(0, 0, Some(7)), (2, 1, None), (3, 1, Some(8)), (1, 1, Some(12)), (4, 2, Some(12))]
+        );
+        // Without unlinked labels nothing moves, even when positions go backwards.
+        let plain = [(0, 0), (1, 1), (2, 1)];
+        assert_eq!(
+            place_unlinked(&plain, &[Some(5), Some(9), Some(6)]),
+            vec![(0, 0, Some(5)), (1, 1, Some(9)), (2, 1, Some(6))]
+        );
+    }
 
     fn entry(tags: &[(u8, u64)]) -> Entry {
         Entry {

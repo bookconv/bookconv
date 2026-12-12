@@ -5,6 +5,7 @@ use crate::util::{content_uuid, utc_now_iso, xml_escape};
 use anyhow::{Context, Result};
 use std::fs::File;
 use std::io::Write;
+use std::collections::HashMap;
 use std::path::Path;
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipWriter};
@@ -12,7 +13,7 @@ use zip::{CompressionMethod, ZipWriter};
 pub(crate) fn content_properties(xhtml: &str) -> Vec<&'static str> {
     const MATHML: &str = "http://www.w3.org/1998/Math/MathML";
     const SVG: &str = "http://www.w3.org/2000/svg";
-    if !xhtml.contains(MATHML) && !xhtml.contains(SVG) {
+    if !xhtml.contains(MATHML) && !xhtml.contains(SVG) && !xhtml.contains("<script") {
         return Vec::new();
     }
     let Ok(document) = roxmltree::Document::parse_with_options(
@@ -26,16 +27,20 @@ pub(crate) fn content_properties(xhtml: &str) -> Vec<&'static str> {
     };
     let mut mathml = false;
     let mut svg = false;
+    let mut scripted = false;
     for node in document.descendants().filter(|node| node.is_element()) {
         match node.tag_name().namespace() {
             Some(MATHML) => mathml = true,
             Some(SVG) => svg = true,
-            _ => {}
+            _ => scripted |= node.tag_name().name() == "script",
         }
     }
     let mut properties = Vec::new();
     if mathml {
         properties.push("mathml");
+    }
+    if scripted {
+        properties.push("scripted");
     }
     if svg {
         properties.push("svg");
@@ -216,6 +221,7 @@ pub(crate) fn write_package(
 <docTitle><text>{etitle}</text></docTitle>\n<navMap>\n"
     );
     let mut open = 0;
+    let mut play_order: HashMap<&str, usize> = HashMap::new();
     for (i, entry) in toc.iter().enumerate() {
         // A missing parent in a damaged index cannot create an empty navigation node.
         let depth = entry.depth.min(open);
@@ -232,12 +238,16 @@ pub(crate) fn write_package(
         }
         let (l, h) = (xml_escape(&entry.label), xml_escape(&entry.href));
         nav.push_str(&format!("<li><a href=\"{h}\">{l}</a>"));
+        // NCX requires entries with the same target to share one playOrder.
+        let next = play_order.len() + 1;
+        let order = *play_order.entry(entry.href.as_str()).or_insert(next);
         ncx.push_str(&format!(
-            "<navPoint id=\"n{0}\" playOrder=\"{0}\"><navLabel><text>{1}</text></navLabel>\
+            "<navPoint id=\"n{0}\" playOrder=\"{3}\"><navLabel><text>{1}</text></navLabel>\
 <content src=\"{2}\"/>\n",
             i + 1,
             l,
-            h
+            h,
+            order
         ));
         open = depth + 1;
     }
@@ -281,4 +291,76 @@ pub(crate) fn write_package(
     }
     zip.finish()?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::publication::{Part, TocEntry};
+    use std::io::Read;
+
+    fn part(name: &str, body: &str) -> Part {
+        Part {
+            name: name.to_string(),
+            xhtml: format!(
+                "<html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title>T</title></head><body>{body}</body></html>"
+            ),
+        }
+    }
+
+    #[test]
+    fn declares_manifest_properties_and_shares_play_order_between_equal_targets() {
+        let entry = |label: &str, href: &str, depth| TocEntry {
+            label: label.to_string(),
+            href: href.to_string(),
+            depth,
+        };
+        let book = Publication {
+            title: "T".to_string(),
+            authors: Vec::new(),
+            language: "en".to_string(),
+            identifier: None,
+            metadata: Default::default(),
+            parts: vec![
+                part("part0000.xhtml", "<p>plain &lt;math&gt; in text</p>"),
+                part(
+                    "part0001.xhtml",
+                    "<p><math xmlns=\"http://www.w3.org/1998/Math/MathML\"><mi>x</mi></math><svg xmlns=\"http://www.w3.org/2000/svg\"/></p><script>1</script>",
+                ),
+            ],
+            styles: Vec::new(),
+            resources: Vec::new(),
+            // A group label and its first child point at the same place.
+            toc: vec![
+                entry("Group", "part0000.xhtml", 0),
+                entry("First", "part0000.xhtml", 1),
+                entry("Second", "part0001.xhtml", 1),
+            ],
+        };
+        let path = std::env::temp_dir().join(format!("bookconv-epubwrite-{}.epub", std::process::id()));
+        write(&book, &path).unwrap();
+        let mut zip = zip::ZipArchive::new(File::open(&path).unwrap()).unwrap();
+        let mut read = |suffix: &str| {
+            let name = zip.file_names().find(|n| n.ends_with(suffix)).unwrap().to_string();
+            let mut text = String::new();
+            zip.by_name(&name).unwrap().read_to_string(&mut text).unwrap();
+            text
+        };
+        let opf = read(".opf");
+        let item = |name: &str| {
+            let at = opf.find(&format!("href=\"{name}\"")).unwrap();
+            let start = opf[..at].rfind("<item").unwrap();
+            opf[start..start + opf[start..].find("/>").unwrap()].to_string()
+        };
+        assert!(!item("part0000.xhtml").contains("properties"), "{opf}");
+        assert!(item("part0001.xhtml").contains("properties=\"mathml scripted svg\""), "{opf}");
+        let ncx = read(".ncx");
+        let orders: Vec<&str> = ncx
+            .split("playOrder=\"")
+            .skip(1)
+            .map(|rest| &rest[..rest.find('"').unwrap()])
+            .collect();
+        assert_eq!(orders, ["1", "1", "2"], "{ncx}");
+        let _ = std::fs::remove_file(path);
+    }
 }

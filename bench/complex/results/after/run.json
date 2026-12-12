@@ -1,0 +1,11 @@
+{
+  "bookconv_sha256": "a7511297177e117fbdd95fd1042bbb98a2fbc45e324446192b1b8352c4212ead",
+  "commit": "6e04c41caadb58f1bed36d1ad97267642a3fa4a6",
+  "uncommitted_source_changes": false,
+  "epubcheck": "epubcheck-5.4.0",
+  "calibre": "ebook-convert (calibre 9.20.0)",
+  "manifest_sha256": "92dc99d5ef6fed4696d2c42dd7884b53da0e9db2981f2d9e1d4620c12caf8b69",
+  "workers": 6,
+  "source_tree": "b499a036e28d53821e72e1cf1e87252a7180230a",
+  "note": "Measured on a work-in-progress commit with this same src tree, before the history was tidied into the commits of this pull request."
+}
