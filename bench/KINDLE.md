@@ -46,3 +46,19 @@ Bookconv built from `d601f53` converted the same 600 pinned editions. Official E
 The legacy markup and TOC fixes brought the initial rerun to 597 clean EPUBs. The final three KF8 failures were `RSC-005` errors involving tables in paragraphs, a page-break marker directly inside a table row, and nested anchors. The targeted repairs preserve their text and link targets. A separate EPUBCheck pass also found zero errors or warnings in the four [libmobi fixture outputs](../tests/KINDLE.md).
 
 [Per-file results](kindle-conformance/results.csv) · [Run metadata](kindle-conformance/run.json) · [Summary](kindle-conformance/summary.json)
+
+## Fidelity rerun
+
+The conversion fixes were checked against the pinned inputs with bookconv built from `e48da57`.
+
+| Check | Result |
+| --- | --- |
+| KF8 cover pages | All 300 pages reference the original packaged JPEG directly. The new image bytes match the raster in each previous SVG wrapper. |
+| Legacy MOBI table anchors | The source-offset audit checked 29,723 anchors across all 300 books. It found zero misplaced anchors, down from 149 across 17 books. |
+| EPUB conformance | EPUBCheck 5.4.0 reported zero warnings or errors on all 600 Kindle conversions. |
+| EPUB to Markdown | All 300 books converted. Source comparison verified 297 author entries, including three books with multiple authors, plus 18 translator and 13 editor credits. |
+| Headerless tables | The Markdown corpus contains 358 HTML tables and zero synthetic empty pipe-table headers. Tables with a usable source header can still use pipe syntax. |
+
+The [Calibre timings](README.md) describe the earlier benchmark builds. The fidelity checks use the updated converter.
+
+[Per-file EPUBCheck results](kindle-fidelity/results.csv) · [Run metadata](kindle-fidelity/run.json) · [Summary](kindle-fidelity/summary.json)
