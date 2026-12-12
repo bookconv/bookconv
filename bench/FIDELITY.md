@@ -1,8 +1,24 @@
 # Content fidelity
 
-This run compares the Bookconv and Calibre executables used in the [performance benchmarks](README.md). It covers 300 EPUB-to-Markdown conversions, 300 legacy MOBI-to-EPUB conversions, and 300 AZW3-to-EPUB conversions. The binary hashes in the fidelity run match the performance run records. The corpus pins each input by SHA-256. [EPUB run](baseline/run.json) · [Kindle run](kindle-performance/run.json)
+The audit covers 300 EPUB-to-Markdown conversions, 300 legacy MOBI-to-EPUB conversions, and 300 AZW3-to-EPUB conversions. The corpus pins each input by SHA-256.
 
-## Results
+## Integrated build
+
+Bookconv built from `bc8f0f4` converted all 900 inputs and retained **100% of normalized text tokens and five-token phrases on each input**. The output token counts matched the reference counts. On EPUB-to-Markdown, the benchmark build had retained every five-token phrase in 198 of 300 books. The integrated build did so in all 300.
+
+| Conversion | Matched inputs | Five-token phrases retained, bookconv / Calibre | Byte-identical images, bookconv / Calibre |
+| --- | ---: | ---: | ---: |
+| EPUB → Markdown | 300 | 100% / 99.911% | 99.921% / 0% |
+| MOBI → EPUB | 299 | 100% / 100% | 100% / 89.407% |
+| AZW3 → EPUB | 300 | 100% / 100% | 90.431% / 80.861% |
+
+This run scored the integrated build against fresh EPUB and libmobi references. It reused the recorded Calibre results after matching the corpus and executable hashes and verifying the reference counts for each input. The prior Calibre failure on Gutenberg title 22167 leaves 299 matched MOBI inputs. [Per-input results](fidelity-integrated/results.csv) · [Summary](fidelity-integrated/summary.json) · [Run metadata](fidelity-integrated/run.json)
+
+The integrated build also passed EPUBCheck with zero warnings or errors on all 600 Kindle outputs. All 300 AZW3 cover pages reference the original packaged JPEG directly. The legacy MOBI audit found zero missing or misplaced anchors across 29,723 targets. [Conformance results](KINDLE.md#integrated-build)
+
+## Performance-build baseline
+
+The original fidelity run used the executables from the [performance benchmarks](README.md), verified by SHA-256. [EPUB run](baseline/run.json) · [Kindle run](kindle-performance/run.json)
 
 The audit scored all 900 inputs and found one conversion failure. Calibre again hit its MOBI splitting error on Gutenberg title 22167. Bookconv's successful result for that title is in the CSV. Route comparisons use the 899 inputs both converters finished. [Per-input results](fidelity-results/results.csv) · [Summary](fidelity-results/summary.json) · [Executable and input hashes](fidelity-results/run.json) · [Calibre failure log](kindle-performance/failures/1-pg22167-images-calibre.log)
 
@@ -48,3 +64,5 @@ python bench/fidelity.py \
 ```
 
 To score a single current build on all routes, leave out `--bookconv-epub` and point `--bookconv` at that build. Use `--limit 5` for a short run on five inputs per route. Conversions run in parallel because this harness measures retained content.
+
+To repeat the integrated-build method, add `--reuse-calibre bench/fidelity-results`. Supply the exact Calibre and libmobi binaries recorded for the baseline. The runner verifies their hashes, the input manifests, and the per-input reference counts before carrying Calibre scores forward.
