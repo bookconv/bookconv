@@ -1,0 +1,17 @@
+{
+  "writer_source": "def2d59",
+  "profile": "debug",
+  "writer_sha256": "722dbac8a1a027d39d3efc2257a89702de61602516b6e58d9d64db0131ca9a71",
+  "derived_inputs_sha256": "7942cc1cadb21e5d0202e20c4dab2b38adaba6f1033962b9acb6aa20a0923a28",
+  "books": 300,
+  "links": 26185,
+  "unresolved_links": 0,
+  "epubcheck": {
+    "version": "5.4.0",
+    "errors": 0,
+    "warnings": 0
+  },
+  "changes_to_whitespace_normalized_body_text": 0,
+  "changes_to_spine_length": 0,
+  "changes_to_packaged_image_sha256_sets": 0
+}
