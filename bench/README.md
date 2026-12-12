@@ -307,3 +307,39 @@ python3 bench/plain/export-audit.py corpus/books "$proof/fidelity.csv" --jobs 4 
 ```
 
 [Per-title fidelity](plain/body/fidelity.csv) · [Per-conversion timing](plain/body/results.csv) · [Run metadata](plain/body/run.json) · [Timing summary](plain/body/summary.json)
+
+### EPUB to HTMLZ
+
+Bookconv exports a linked HTMLZ package with a root `index.html`, a metadata sidecar, and each local EPUB manifest file under `book/`. The index lists the spine in reading order and reproduces available EPUB 3 navigation or EPUB 2 NCX entries. Calibre 9.20.0 generates a single HTML reading document and accompanying assets with the CSS settings below. [Calibre HTMLZ options](https://manual.calibre-ebook.com/generated/en/ebook-convert.html#htmlz-output-options)
+
+Bookconv 0.1.0 from commit `f0780ba` and Calibre 9.20.0 ran on an Apple M4 with macOS 27.0. Both completed all 300 inputs. The harness alternated tool order and measured one fresh process at a time, including startup and output writing.
+
+| Converter | Completed | Total wall time | Median peak RSS | Total archive size |
+| --- | ---: | ---: | ---: | ---: |
+| Bookconv | 300/300 | 5.458 s | 4.5 MiB | 202.4 MiB |
+| Calibre | 300/300 | 167.438 s | 160.5 MiB | 223.5 MiB |
+
+Bookconv finished **30.7× faster**, and its archives were **9.4% smaller** in total.
+
+Bookconv preserved all **7,138** local manifest files byte for byte, including all **2,535** per-book unique source images. The index reproduced the source order of all **3,650** spine entries, and all **15,628** generated local links and fragments resolved.
+
+The audit reads Bookconv's linked chapters in index order and Calibre's consolidated HTML document, then compares normalized body text. Bookconv retained all **21,293,104** source words and **21,291,904** five-word sequences. Calibre retained **21,293,103** words, **21,291,899** sequences, and **2,534** byte-identical source images.
+
+Gutenberg title 31479 also round-tripped through the Bookconv and Calibre HTMLZ importers with all 115,335 normalized source words retained. EPUBCheck 5.4.0 reported zero errors and warnings for the Bookconv reimport. Calibre's EPUB 3 reimport had four navigation warnings. Its default EPUB 2 reimport reported three validation errors for HTML5 elements. [Reimport validation results](htmlz-export/reimport.csv)
+
+```sh
+cargo build --release --locked
+python3 corpus/fetch.py
+python3 bench/run.py --htmlz-export --out-dir bench/runs/htmlz-export
+
+proof=bench/runs/htmlz-export-proof
+mkdir -p "$proof"/{bookconv,calibre}
+target/release/bookconv batch corpus/books --to htmlz --out "$proof/bookconv"
+tail -n +2 corpus/manifest.csv | while IFS=, read -r id filename rest; do
+  ebook-convert "corpus/books/$filename" "$proof/calibre/${filename%.epub}.htmlz" \
+    --htmlz-css-type class --htmlz-class-style external || exit
+done
+python3 bench/htmlz-export/audit.py corpus/books "$proof" "$proof/fidelity.csv" --jobs 4
+```
+
+[Per-conversion timing](htmlz-export/results.csv) · [Run metadata](htmlz-export/run.json) · [Summary](htmlz-export/summary.json) · [Per-title fidelity](htmlz-export/fidelity.csv)

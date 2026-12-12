@@ -22,7 +22,7 @@ Run these commands from the extracted folder. In Windows PowerShell, replace `./
 
 | Input | Output |
 | --- | --- |
-| EPUB | Markdown or plain text |
+| EPUB | Markdown, plain text, or HTMLZ |
 | Markdown (`.md`, `.markdown`) | EPUB |
 | Plain text (`.txt`) | EPUB |
 | Word (`.docx`) | EPUB |
@@ -31,7 +31,7 @@ Run these commands from the extracted folder. In Windows PowerShell, replace `./
 | Comic Book ZIP (`.cbz`) | Fixed-layout EPUB |
 | Compatible DRM-free Kindle MOBI, AZW, AZW3, and PRC | EPUB or Markdown |
 
-Plain-text conversion and DOCX, FictionBook, HTML, and CBZ import are available when [building the current source](DEVELOPMENT.md#build-from-source). Run `bookconv convert manuscript.docx manuscript.epub` or `bookconv convert novel.fb2.zip novel.epub`. For HTML, run `bookconv convert index.html book.epub`. For comics, run `bookconv convert comic.cbz comic.epub`. Use `bookconv convert book.epub book.txt` or `bookconv convert book.txt book.epub` for plain text. The v0.1.0 archives predate these routes. Add `--omit-image-descriptions` to EPUB-to-TXT conversions to keep body text and captions without image alternative text. The flag also works with `bookconv batch ./books --to txt`.
+Plain-text conversion and DOCX, FictionBook, HTML, and CBZ import are available when [building the current source](DEVELOPMENT.md#build-from-source). Run `bookconv convert manuscript.docx manuscript.epub` or `bookconv convert novel.fb2.zip novel.epub`. For HTML, run `bookconv convert index.html book.epub`. For comics, run `bookconv convert comic.cbz comic.epub`. Use `bookconv convert book.epub book.txt` or `bookconv convert book.txt book.epub` for plain text. Use `bookconv convert book.epub book.htmlz` to export a linked HTML archive. Extract it and open `index.html` to read the book. The v0.1.0 archives predate these routes. Add `--omit-image-descriptions` to EPUB-to-TXT conversions to keep body text and captions without image alternative text. The flag also works with `bookconv batch ./books --to txt`.
 
 `info` reads EPUB, TXT, DOCX, FictionBook, HTML, CBZ, and Kindle metadata. Markdown exports with illustrations use a companion image folder.
 
@@ -55,6 +55,7 @@ Open the address printed in your terminal, usually `http://127.0.0.1:4173/`. Kee
 - DOCX import preserves the main story, heading navigation, common inline styles, links, numbered and bulleted lists, accessible image descriptions, tables with merged cells, and linked notes. It produces reflowable EPUB. Page layout, page headers and footers, embedded fonts, equations, and decorative picture bullets are outside this route’s current coverage.
 - FictionBook 2 import preserves nested chapter navigation, linked notes, verse, tables, contributor metadata, and embedded raster images. Each ZIP must contain a single FB2 book. This route uses its own stylesheet and skips unsupported binary assets.
 - HTML import follows local HTML links within the input directory or HTMLZ archive. It preserves ordinary linked stylesheets and supported embedded or local raster images and fonts. HTMLZ is a ZIP containing a root `index.html` or a single HTML file, plus its resources. Use HTMLZ in the browser for books with multiple files. Scripts, remote resources, CSS imports, and SVG are outside this conversion route.
+- HTMLZ export keeps the original EPUB chapters, stylesheets, and local resources in their existing directory layout. The root index provides reading order and the source table of contents when available. Remote resources keep their source URLs. The export copies embedded font files as packaged.
 - CBZ import preserves JPEG, PNG, GIF, and WebP pages in natural filename order, keeping wide spreads on one canvas. A root `ComicInfo.xml` can supply credits, the cover, bookmarks, and right-to-left reading direction. The output includes page labels and preserves any bookmark text. Artwork descriptions require separate authoring. Other comic archive formats are outside this route.
 - TXT import accepts UTF-8, BOM-marked UTF-16, and Windows-1252. It keeps hard line breaks and indentation inside paragraphs, uses form feeds as section boundaries, and recognizes standalone numbered chapter headings. EPUB-to-TXT writes UTF-8 in spine order with image descriptions where available. It omits linked destinations, artwork, and ebook styling.
 - Markdown-to-EPUB generates chapters from headings and applies its own stylesheet. Scripted and interactive manuscripts are outside the supported conversion profile. Use the CLI to include supported local images referenced by a Markdown manuscript.
@@ -91,6 +92,8 @@ Both tools completed **36/36** conversions on each plain-text route across 12 Pr
 In the full 300-book EPUB-to-TXT audit, Bookconv preserved all **21,293,104 normalized source words** after fixing illustrated drop caps. Calibre retained more five-word sequences across the full corpus. [Full EPUB-to-TXT fidelity audit](bench/README.md#epub-to-txt-drop-caps)
 
 With image descriptions omitted, Bookconv matched the complete normalized body-text sequence in **300/300 EPUBs**. Calibre matched **295/300** with its plain-text export settings. Both tools completed all 300 attempts. Bookconv took **3.078 s** and used **6.4 MiB** median peak RSS. Calibre took **131.362 s** and used **104.6 MiB**, a **42.7×** wall-time ratio. [Body-text audit](bench/README.md#epub-to-txt-body-text)
+
+On **300 EPUB → HTMLZ** conversions, both tools finished every input. Bookconv took **5.458 s** versus **167.438 s** for Calibre and used **4.5 MiB** versus **160.5 MiB** median peak memory. Bookconv was **30.7× faster** on this corpus and kept all 7,138 local manifest files byte for byte. [HTMLZ export benchmark and fidelity audit](bench/README.md#epub-to-htmlz)
 
 ## Content fidelity
 
