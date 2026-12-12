@@ -137,7 +137,7 @@ def measure(command, log_path, timeout):
 
 
 def convert(tool, binary, book, input_path, scratch, run_dir, repeat, position, timeout, *,
-            plain_export=False, omit_image_descriptions=False, htmlz_export=False, mobi_export=False, azw3_export=False, keep_outputs=False):
+            plain_export=False, omit_image_descriptions=False, htmlz_export=False, mobi_export=False, azw3_export=False, docx_export=False, keep_outputs=False):
     edition = book.get("edition")
     markdown_output = {"bookconv": "output.md", "calibre": "output.txt"}
     markdown_input = input_path.suffix == ".md"
@@ -150,6 +150,8 @@ def convert(tool, binary, book, input_path, scratch, run_dir, repeat, position, 
         output = scratch / "output.mobi"
     elif azw3_export:
         output = scratch / "output.azw3"
+    elif docx_export:
+        output = scratch / "output.docx"
     else:
         output = scratch / ("output.txt" if plain_export else markdown_output[tool])
     if tool == "bookconv":
@@ -179,7 +181,7 @@ def convert(tool, binary, book, input_path, scratch, run_dir, repeat, position, 
             command.extend(["--no-process", "--epub-version", "3", "--no-default-epub-cover"])
         elif book_input:
             command.extend(["--epub-version", "3", "--no-default-epub-cover"])
-        elif not edition:
+        elif not (edition or docx_export):
             command.extend(["--txt-output-formatting", "markdown"])
     entry = Path(book["filename"]).stem if edition else book["id"]
     log_path = run_dir / "failures" / f"{repeat}-{entry}-{tool}.log"
@@ -285,6 +287,7 @@ def main():
     route = parser.add_mutually_exclusive_group()
     route.add_argument("--kindle", action="store_true", help="convert the pinned MOBI and AZW3 inputs to EPUB")
     route.add_argument("--markdown", action="store_true", help="derive Markdown from pinned EPUBs and time its conversion to EPUB")
+    route.add_argument("--docx-export", action="store_true", help="convert pinned EPUBs to Word DOCX")
     route.add_argument("--docx", action="store_true", help="convert the pinned DOCX fixtures to EPUB")
     route.add_argument("--fb2", action="store_true", help="convert the pinned FictionBook inputs to EPUB")
     route.add_argument("--html", action="store_true", help="convert the pinned HTMLZ inputs to EPUB")
@@ -397,6 +400,8 @@ def main():
         metadata.update(input_format="EPUB", output_format="MOBI 6")
     elif args.azw3_export:
         metadata.update(input_format="EPUB", output_format="AZW3")
+    elif args.docx_export:
+        metadata.update(input_format="EPUB", output_format="DOCX")
     elif manifest in named_inputs:
         metadata.update(input_format=route_label, output_format="EPUB")
     (run_dir / "run.json").write_text(json.dumps(metadata, indent=2) + "\n", encoding="utf-8")
@@ -423,6 +428,7 @@ def main():
                                       omit_image_descriptions=args.omit_image_descriptions,
                                       htmlz_export=args.htmlz_export, mobi_export=args.mobi_export,
                                       azw3_export=args.azw3_export,
+                                      docx_export=args.docx_export,
                                       keep_outputs=args.keep_outputs)
                     writer.writerow(row)
                     stream.flush()

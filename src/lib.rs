@@ -1,5 +1,6 @@
 pub mod cbz;
 pub mod docx;
+mod docxexport;
 pub mod epub;
 pub mod epubwrite;
 pub mod fb2;
@@ -78,7 +79,7 @@ pub fn convert_file(input: &Path, output: &Path, opts: &md2epub::Options) -> Res
     })?;
     let to = Format::from_path(output).with_context(|| {
         format!(
-            "unsupported output type: {} (supported: .epub, .md, .txt, .htmlz, .mobi, .azw3)",
+            "unsupported output type: {} (supported: .epub, .md, .txt, .htmlz, .mobi, .azw3, .docx)",
             output.display()
         )
     })?;
@@ -99,6 +100,7 @@ pub fn convert_file(input: &Path, output: &Path, opts: &md2epub::Options) -> Res
         {
             mobiexport::export_azw3(input, output)
         }
+        (Format::Epub, Format::Docx) => docxexport::export(input, output),
         (Format::Epub, Format::Htmlz) => htmlz::export(input, output),
         (Format::Epub, Format::Text) => plain::export(input, output, plain::ImageDescriptions::Include),
         (Format::Epub, Format::Markdown) => {

@@ -642,9 +642,9 @@ body.is-dragging .drop {
   top: 1px;
 }
 .seg {
-  display: inline-grid;
-  grid-auto-flow: column;
-  grid-auto-columns: auto;
+  display: inline-flex;
+  flex-wrap: wrap;
+  max-width: 100%;
   vertical-align: top;
   border-radius: var(--r-control);
   background: var(--well);
