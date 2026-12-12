@@ -62,6 +62,35 @@ test("TXT imports as EPUB and exports as UTF-8 text", async ({ page, tmp }) => {
   expect(plain.bytes.toString()).toBe(text);
 });
 
+test("TXT export can omit image descriptions and keep captions", async ({ page, tmp }) => {
+  const name = "illustrated.epub";
+  const members = [
+    ["META-INF/container.xml", '<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>'],
+    ["book.opf", '<package xmlns="http://www.idpf.org/2007/opf" version="3.0"><metadata/><manifest><item id="p" href="page.xhtml" media-type="application/xhtml+xml"/><item id="art" href="lake.svg" media-type="image/svg+xml"/></manifest><spine><itemref idref="p"/></spine></package>'],
+    ["page.xhtml", '<html xmlns="http://www.w3.org/1999/xhtml"><body><p>Story text.</p><figure><img src="lake.svg" alt="A wide lake"/><figcaption>The lake at dawn.</figcaption></figure></body></html>'],
+    ["lake.svg", '<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>'],
+  ];
+  const buffer = buildZip(members.map(([name, text]) => ({ name, data: Buffer.from(text) })));
+  await openApp(page);
+  await page.locator("#file-input").setInputFiles({ name, mimeType: "application/epub+zip", buffer });
+  const row = rowFor(page, name);
+  await expect(row).toHaveAttribute("data-status", "ready");
+  const descriptions = row.getByRole("checkbox", { name: "Include image descriptions" });
+  await expect(descriptions).toBeHidden();
+  await row.locator(".seg label", { hasText: "TXT" }).click();
+  await expect(descriptions).toBeChecked();
+  await convertRow(row);
+  const download = row.getByRole("link", { name: "Download illustrated.txt" });
+  const described = await saveDownload(page, tmp, () => download.click());
+  expect(described.bytes.toString()).toBe("Story text.\n\nA wide lake\n\nThe lake at dawn.\n");
+
+  await descriptions.uncheck();
+  await expect(download).toBeHidden();
+  await convertRow(row);
+  const body = await saveDownload(page, tmp, () => download.click());
+  expect(body.bytes.toString()).toBe("Story text.\n\nThe lake at dawn.\n");
+});
+
 test("DOCX upload shows metadata and downloads an EPUB", async ({ page, tmp }) => {
   const name = "field-journal.docx";
   await openApp(page);

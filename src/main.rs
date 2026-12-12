@@ -29,6 +29,9 @@ enum Cmd {
         /// Language code such as en or hi (Markdown, TXT, DOCX, FB2, HTML, or CBZ to EPUB)
         #[arg(long)]
         lang: Option<String>,
+        /// Exclude image alternative text when converting an EPUB to TXT
+        #[arg(long)]
+        omit_image_descriptions: bool,
     },
     /// Convert every matching file under a folder, in parallel
     Batch {
@@ -42,6 +45,9 @@ enum Cmd {
         /// Overwrite outputs that already exist
         #[arg(long)]
         force: bool,
+        /// Exclude image alternative text when converting to TXT
+        #[arg(long)]
+        omit_image_descriptions: bool,
     },
     /// Show metadata for an EPUB, DOCX, FB2, HTML, CBZ, or Kindle book
     Info { file: PathBuf },
@@ -70,6 +76,7 @@ fn run(cli: Cli) -> Result<()> {
             title,
             author,
             lang,
+            omit_image_descriptions,
         } => {
             let start = Instant::now();
             let opts = Options {
@@ -77,7 +84,16 @@ fn run(cli: Cli) -> Result<()> {
                 author,
                 language: lang,
             };
-            let summary = convert_file(&input, &output, &opts)?;
+            let summary = if omit_image_descriptions {
+                if (Format::from_path(&input), Format::from_path(&output))
+                    != (Some(Format::Epub), Some(Format::Text))
+                {
+                    bail!("--omit-image-descriptions requires EPUB input and TXT output");
+                }
+                plain::export(&input, &output, plain::ImageDescriptions::Omit)?
+            } else {
+                convert_file(&input, &output, &opts)?
+            };
             println!(
                 "{} -> {}  ({}, {:.0?})",
                 input.display(),
@@ -93,7 +109,8 @@ fn run(cli: Cli) -> Result<()> {
             to,
             out,
             force,
-        } => batch(&dir, to, out.as_deref(), force),
+            omit_image_descriptions,
+        } => batch(&dir, to, out.as_deref(), force, omit_image_descriptions),
     }
 }
 
@@ -213,7 +230,16 @@ fn collect(dir: &Path, want: &[Format], found: &mut Vec<PathBuf>) -> Result<()> 
     Ok(())
 }
 
-fn batch(dir: &Path, to: Target, out: Option<&Path>, force: bool) -> Result<()> {
+fn batch(
+    dir: &Path,
+    to: Target,
+    out: Option<&Path>,
+    force: bool,
+    omit_image_descriptions: bool,
+) -> Result<()> {
+    if omit_image_descriptions && !matches!(to, Target::Txt) {
+        bail!("--omit-image-descriptions requires --to txt");
+    }
     let (sources, target): (&[Format], Format) = match to {
         Target::Epub => (
             &[
@@ -259,7 +285,12 @@ fn batch(dir: &Path, to: Target, out: Option<&Path>, force: bool) -> Result<()> 
                 println!("skip  {} (output exists; use --force)", input.display());
                 return 1;
             }
-            match convert_file(input, &output, &opts) {
+            let result = if omit_image_descriptions {
+                plain::export(input, &output, plain::ImageDescriptions::Omit)
+            } else {
+                convert_file(input, &output, &opts)
+            };
+            match result {
                 Ok(summary) => {
                     println!("ok    {} ({})", input.display(), summary);
                     0

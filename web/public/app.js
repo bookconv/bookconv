@@ -635,6 +635,9 @@ async function convert(row) {
   updateChrome();
 
   const query = new URLSearchParams({ name: row.file.name, to: row.target });
+  if (row.target === "txt" && row.ui.imageDescriptions?.checked === false) {
+    query.set("omitImageDescriptions", "1");
+  }
   if (row.kind === "markdown" || row.kind === "txt") {
     for (const key of ["title", "author", "lang"]) {
       const value = row.opts[key].trim();
@@ -713,8 +716,19 @@ function buildRow(row) {
   remove.addEventListener("click", () => removeRows([row]));
   const root = el("li", { class: "row" }, id, controls, remove, out, opts);
   root.dataset.kind = row.kind;
-  row.ui = { root, id, target, action, opts, out, remove, targetKey: "", inputs: [], details: null };
+  row.ui = { root, id, target, action, opts, out, remove, targetKey: "", inputs: [], details: null, imageDescriptions: null };
   if (row.kind === "markdown" || row.kind === "txt") buildOptions(row);
+  if (row.kind === "epub") {
+    const input = el("input", { type: "checkbox", checked: true });
+    input.addEventListener("change", () => {
+      if (resetConversion(row)) {
+        renderRow(row);
+        updateChrome();
+      }
+    });
+    row.ui.imageDescriptions = input;
+    opts.append(el("label", { class: "text-option" }, input, "Include image descriptions"));
+  }
 }
 
 function buildOptions(row) {
@@ -880,6 +894,10 @@ function renderTarget(row, busy) {
     }
   }
   for (const input of ui.target.querySelectorAll("input")) input.disabled = busy || row.status === "blocked";
+  if (ui.imageDescriptions) {
+    ui.opts.hidden = row.target !== "txt";
+    ui.imageDescriptions.disabled = busy || row.status === "blocked";
+  }
 }
 
 /** Point a row at a target, from its own switch or from the one for all Kindle books. */
@@ -887,15 +905,15 @@ function setTarget(row, t) {
   if (row.target === t) return;
   row.target = t;
   for (const input of row.ui.target.querySelectorAll("input")) input.checked = input.value === t;
-  if (row.status === "done" || (row.status === "failed" && row.error?.phase === "convert")) {
-    dropResult(row);
-    row.error = null;
-    row.status = "ready";
-    renderRow(row);
-  } else if (row.status === "ready") {
-    // The Convert button's accessible name includes the target.
-    renderAction(row);
-  }
+  if (resetConversion(row) || row.status === "ready") renderRow(row);
+}
+
+function resetConversion(row) {
+  if (row.status !== "done" && !(row.status === "failed" && row.error?.phase === "convert")) return false;
+  dropResult(row);
+  row.error = null;
+  row.status = "ready";
+  return true;
 }
 
 /** A Kindle book whose target can still be chosen: not converted, not being converted, not blocked. */
