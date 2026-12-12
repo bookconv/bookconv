@@ -1,0 +1,20 @@
+{
+  "books": 300,
+  "reference_writer": "9e87636",
+  "candidate_writer_and_markdown_exporter": "b24206aab97e27b2761cbf562f3c2b5604e98902",
+  "reference_writer_sha256": "db69f6371cbce7b54ba3179e10432818e042610c3c98862ada9f1beed0f9d5c4",
+  "candidate_writer_sha256": "9a8e245e84916545badb1ecedb9f9f48661c0c15aa9966a100e1fa9826a3ccc2",
+  "fixture": {
+    "input": "tests/fixtures/cross-chapter.md",
+    "epubcheck_version": "5.4.0",
+    "calibre_version": "9.20.0",
+    "bookconv": {
+      "errors": 0,
+      "warnings": 0
+    },
+    "calibre": {
+      "errors": 3,
+      "warnings": 2
+    }
+  }
+}
