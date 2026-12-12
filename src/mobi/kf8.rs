@@ -2,7 +2,7 @@
 //! and turn `kindle:` links back into ordinary file links.
 
 use super::index::{read_index, toc_order};
-use super::{first_resource, metadata, raw_text, resources, u32be, Container, Header, NONE};
+use super::{kf8_resources, metadata, raw_text, u32be, Container, Header, NONE};
 use crate::publication::{Part, Publication, Style, TocEntry};
 use anyhow::Result;
 use regex::{bytes, Captures, Regex};
@@ -123,8 +123,7 @@ pub(super) fn build(c: &Container, main: &Header, h: &Header) -> Result<Publicat
         }
     };
 
-    let cover = h.exth_u32(201).or_else(|| main.exth_u32(201));
-    let res = resources(c, first_resource(c, main, Some(h)), cover);
+    let res = kf8_resources(c, main, h);
 
     let b32 = |s: &str| usize::from_str_radix(s, 32).unwrap_or(usize::MAX);
     let flow_re = Regex::new(r#"kindle:flow:([0-9A-Va-v]+)(?:\?mime=([^"')\s?&;]*)[^"')\s]*)?"#)
@@ -165,6 +164,29 @@ pub(super) fn build(c: &Container, main: &Header, h: &Header) -> Result<Publicat
     // A <meta> with only a content attribute is invalid and carries nothing.
     let bare_meta_re = Regex::new(r#"<meta\s+content=(?:"[^"]*"|'[^']*')\s*/?>"#).unwrap();
     let aid_re = Regex::new(r#"\s+(?:aid|cid)=(?:"[^"]*"|'[^']*')"#).unwrap();
+    // Page shells vary by producer; make each one a valid XHTML5 document.
+    let shell_title = crate::util::xml_escape(if h.title.is_empty() { &main.title } else { &h.title });
+    let shell_title = if shell_title.is_empty() { "Untitled".to_string() } else { shell_title };
+    let doctype_re = Regex::new(r"(?i)<!doctype[^>]*>").unwrap();
+    let html_re = Regex::new(r"<html\b([^>]*)>").unwrap();
+    let charset_re =
+        Regex::new(r#"(?i)(<meta\b[^>]*?charset\s*=\s*["']?)[a-z0-9_.:-]+"#).unwrap();
+    let empty_title_re = Regex::new(r"(?i)<title\s*/>|<title>\s*</title>").unwrap();
+    let empty_img_re = Regex::new(r#"<img\b[^>]*\bsrc=""[^>]*>"#).unwrap();
+    let normalize_shell = |t: &str| -> String {
+        let t = doctype_re.replace(t, "<!DOCTYPE html>");
+        let t = html_re.replace(&t, |m: &Captures| {
+            if m[1].contains("xmlns=") {
+                m[0].to_string()
+            } else {
+                format!("<html xmlns=\"http://www.w3.org/1999/xhtml\"{}>", &m[1])
+            }
+        });
+        let t = charset_re.replace_all(&t, "${1}utf-8");
+        let t = empty_title_re.replace(&t, format!("<title>{shell_title}</title>").as_str());
+        empty_img_re.replace_all(&t, "").into_owned()
+    };
+
     let rewrite = |text: &str, strip_aid: bool| -> String {
         let t = pos_re.replace_all(text, |m: &Captures| resolve(b32(&m[1]), b32(&m[2])));
         let t = embed_re.replace_all(&t, |m: &Captures| {
@@ -176,7 +198,7 @@ pub(super) fn build(c: &Container, main: &Header, h: &Header) -> Result<Publicat
         let t = flow_re.replace_all(&t, |m: &Captures| flow_name(b32(&m[1])).unwrap_or_default());
         if strip_aid {
             let t = aid_re.replace_all(&t, "");
-            bare_meta_re.replace_all(&t, "").into_owned()
+            normalize_shell(&bare_meta_re.replace_all(&t, ""))
         } else {
             t.into_owned()
         }

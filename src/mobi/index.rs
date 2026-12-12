@@ -204,7 +204,7 @@ pub fn toc_order(entries: &[Entry]) -> Vec<(usize, usize)> {
     let mut seen = vec![false; n];
     let mut out = Vec::with_capacity(n);
     // Visit one subtree at a time with an explicit stack.
-    let mut visit = |root: usize, seen: &mut Vec<bool>, out: &mut Vec<(usize, usize)>| {
+    let visit = |root: usize, seen: &mut Vec<bool>, out: &mut Vec<(usize, usize)>| {
         let mut stack = vec![(root, 0usize)];
         while let Some((i, depth)) = stack.pop() {
             if i >= n || seen[i] {

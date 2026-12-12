@@ -40,7 +40,7 @@ impl Container {
             bail!("not a Kindle book (file is too small)");
         }
         let ident = &data[60..68];
-        if ident != b"BOOKMOBI" {
+        if ident != b"BOOKMOBI" && ident != b"TEXtREAd" {
             if data.starts_with(b"\xeaDRMION") || data.starts_with(b"CONT") {
                 bail!("this is a KFX book; KFX is not supported yet");
             }
@@ -62,6 +62,19 @@ impl Container {
             bail!("Kindle book is corrupt (record table is out of order)");
         }
         Ok(Container { data, offsets })
+    }
+
+    /// The database name from the file header, with underscores as spaces.
+    fn name(&self) -> String {
+        let raw = &self.data[..32];
+        let end = raw.iter().position(|&b| b == 0).unwrap_or(32);
+        decode(&raw[..end], 1252).replace('_', " ").trim().to_string()
+    }
+
+    /// True for plain PalmDoc text files, which have no MOBI header at all.
+    fn is_plain_text(&self) -> bool {
+        self.record(0).map_or(false, |r| r.get(16..20) != Some(b"MOBI"))
+            && &self.data[60..68] == b"TEXtREAd"
     }
 
     pub(crate) fn count(&self) -> usize {
@@ -310,6 +323,29 @@ fn sniff(data: &[u8]) -> Option<(&'static str, &'static str)> {
     }
 }
 
+/// Embedded audio or video: an AUDI/VIDE record is a short header followed by the media file.
+fn media(rec: &[u8], number: usize) -> Option<Resource> {
+    let video = rec.starts_with(b"VIDE");
+    if !video && !rec.starts_with(b"AUDI") {
+        return None;
+    }
+    let start = u32be(rec, 4).ok()? as usize;
+    let data = rec.get(start..)?;
+    let (ext, media_type) = if data.get(4..8) == Some(b"ftyp") {
+        if video { ("mp4", "video/mp4") } else { ("m4a", "audio/mp4") }
+    } else if data.starts_with(b"ID3") || (data.len() > 2 && data[0] == 0xff && data[1] & 0xe0 == 0xe0) {
+        ("mp3", "audio/mpeg")
+    } else {
+        return None;
+    };
+    Some(Resource {
+        name: format!("media/media{number:04}.{ext}"),
+        media_type,
+        data: data.to_vec(),
+        cover: false,
+    })
+}
+
 /// Image and font resources, indexed by offset from the first resource record.
 pub(crate) struct Resources {
     /// `names[i]` is the file name for resource record `first + i`, when it is a supported resource.
@@ -317,29 +353,57 @@ pub(crate) struct Resources {
     pub items: Vec<Resource>,
 }
 
-pub(crate) fn resources(c: &Container, first: usize, cover_offset: Option<u32>) -> Resources {
+/// Collect resources from one or more record ranges, numbered continuously.
+/// Each range stops early at a BOUNDARY record. `cover` is a record number.
+pub(crate) fn resources_in(c: &Container, ranges: &[(usize, usize)], cover: Option<usize>) -> Resources {
     let mut names = Vec::new();
     let mut items = Vec::new();
-    for i in first..c.count() {
-        let Ok(rec) = c.record(i) else { break };
-        if rec.starts_with(b"BOUNDARY") {
-            break;
+    for &(first, end) in ranges {
+        for i in first..end.min(c.count()) {
+            let Ok(rec) = c.record(i) else { break };
+            if rec.starts_with(b"BOUNDARY") {
+                break;
+            }
+            let number = names.len() + 1;
+            let resource = if let Some((ext, media_type)) = sniff(rec) {
+                Some(Resource {
+                    name: format!("images/img{number:04}.{ext}"),
+                    media_type,
+                    data: rec.to_vec(),
+                    cover: cover == Some(i),
+                })
+            } else if let Some(media) = media(rec, number) {
+                Some(media)
+            } else {
+                font::read(rec, number)
+            };
+            names.push(resource.as_ref().map(|item| item.name.clone()));
+            items.extend(resource);
         }
-        let offset = i - first;
-        let resource = if let Some((ext, media_type)) = sniff(rec) {
-            Some(Resource {
-                name: format!("images/img{:04}.{ext}", offset + 1),
-                media_type,
-                data: rec.to_vec(),
-                cover: cover_offset == Some(offset as u32),
-            })
-        } else {
-            font::read(rec, offset + 1)
-        };
-        names.push(resource.as_ref().map(|item| item.name.clone()));
-        items.extend(resource);
     }
     Resources { names, items }
+}
+
+pub(crate) fn resources(c: &Container, first: usize, cover_offset: Option<u32>) -> Resources {
+    resources_in(c, &[(first, c.count())], cover_offset.map(|o| first + o as usize))
+}
+
+/// Resources for a KF8 book. In a combo file the numbering used by
+/// `kindle:embed` links starts at the old MOBI's resources and continues
+/// with the KF8 section's own, so both ranges are listed in that order.
+pub(crate) fn kf8_resources(c: &Container, main: &Header, h: &Header) -> Resources {
+    let cover_offset = h.exth_u32(201).or_else(|| main.exth_u32(201)).map(|o| o as usize);
+    if h.start == 0 || main.first_resource == NONE {
+        let first = first_resource(c, main, Some(h));
+        return resources_in(c, &[(first, c.count())], cover_offset.map(|o| first + o));
+    }
+    let shared = main.first_resource as usize;
+    let own = if h.first_resource == NONE { c.count() } else { h.start + h.first_resource as usize };
+    let is_image = |i: usize| c.record(i).map_or(false, |r| sniff(r).is_some());
+    let cover = cover_offset.and_then(|o| {
+        [own + o, shared + o].into_iter().find(|&i| is_image(i))
+    });
+    resources_in(c, &[(shared, h.start.saturating_sub(1)), (own, c.count())], cover)
 }
 
 struct Opened {
@@ -385,8 +449,102 @@ fn check_drm(path: &Path, o: &Opened) -> Result<()> {
     Ok(())
 }
 
+/// Old PalmDoc files have no MOBI header; describe them with a minimal one.
+fn palmdoc_header(c: &Container) -> Result<Header> {
+    let rec0 = c.record(0)?;
+    let text_records = u16be(rec0, 8)? as usize;
+    Ok(Header {
+        start: 0,
+        compression: u16be(rec0, 0)?,
+        text_records,
+        encryption: u16be(rec0, 12)?,
+        codepage: 1252,
+        version: 1,
+        language_code: NONE,
+        first_resource: (text_records + 1) as u32,
+        huff_offset: NONE,
+        huff_count: 0,
+        extra_flags: 0,
+        ncx_index: NONE,
+        fdst: NONE,
+        fragment_index: NONE,
+        skeleton_index: NONE,
+        title: c.name(),
+        exth: Vec::new(),
+    })
+}
+
+/// PalmDoc: either old Mobipocket HTML or text with no markup at all.
+fn palmdoc(c: &Container, path: &Path) -> Result<Publication> {
+    let h = palmdoc_header(c)?;
+    if h.encryption != 0 {
+        bail!(
+            "{} is DRM-protected; bookconv does not remove DRM",
+            path.display()
+        );
+    }
+    let raw = raw_text(c, &h)?;
+    let head = String::from_utf8_lossy(&raw[..raw.len().min(65536)]).to_ascii_lowercase();
+    if ["<html", "<body", "<p>", "<p ", "<br", "<div"].iter().any(|t| head.contains(t)) {
+        return mobi6::build(c, &h);
+    }
+    // No markup: each line becomes a paragraph.
+    let text = match String::from_utf8(raw) {
+        Ok(s) => s,
+        Err(e) => decode(e.as_bytes(), 1252),
+    };
+    let paragraphs: Vec<String> = text
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .map(|l| {
+            let clean: String = l.chars().filter(|c| !c.is_control()).collect();
+            format!("<p>{}</p>", crate::util::xml_escape(&clean))
+        })
+        .collect();
+    if paragraphs.is_empty() {
+        bail!("{} contains no text", path.display());
+    }
+    let parts = paragraphs
+        .chunks(400)
+        .enumerate()
+        .map(|(i, chunk)| crate::publication::Part {
+            name: format!("part{:04}.xhtml", i + 1),
+            xhtml: xhtml::wrap(&h.title, "en", &chunk.join("\n"), None),
+        })
+        .collect();
+    Ok(Publication {
+        title: h.title,
+        authors: Vec::new(),
+        language: "en".to_string(),
+        identifier: None,
+        parts,
+        styles: Vec::new(),
+        resources: Vec::new(),
+        toc: Vec::new(),
+    })
+}
+
+fn load(path: &Path) -> Result<Container> {
+    let data = std::fs::read(path).with_context(|| format!("cannot open {}", path.display()))?;
+    Container::parse(data).with_context(|| path.display().to_string())
+}
+
 /// Read a Kindle book into the format-neutral model.
 pub fn read(path: &Path) -> Result<Publication> {
+    let c = load(path)?;
+    if c.is_plain_text() {
+        let mut book = palmdoc(&c, path)?;
+        if book.title.is_empty() {
+            book.title = path
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or("Untitled")
+                .to_string();
+        }
+        return Ok(book);
+    }
+    drop(c);
     let o = open(path)?;
     check_drm(path, &o)?;
     let mut book = match &o.kf8 {
@@ -415,6 +573,25 @@ pub struct Info {
 }
 
 pub fn info(path: &Path) -> Result<Info> {
+    let c = load(path)?;
+    if c.is_plain_text() {
+        let rec0 = c.record(0)?;
+        return Ok(Info {
+            title: c.name(),
+            authors: Vec::new(),
+            language: "en".to_string(),
+            kind: "PalmDoc (old Mobipocket)",
+            compression: match u16be(rec0, 0)? {
+                1 => "none",
+                2 => "PalmDOC",
+                _ => "unknown",
+            },
+            drm: u16be(rec0, 12)? != 0,
+            text_records: u16be(rec0, 8)? as usize,
+            images: 0,
+        });
+    }
+    drop(c);
     let o = open(path)?;
     let h = o.kf8.as_ref().unwrap_or(&o.main);
     let first = first_resource(&o.container, &o.main, o.kf8.as_ref());
