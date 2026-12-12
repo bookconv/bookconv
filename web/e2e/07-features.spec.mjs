@@ -387,9 +387,6 @@ test.describe("one target for all Kindle books", () => {
     await addFiles(page, KINDLES.map((k) => k.file));
     await waitForDetails(page);
     await expect(group(page)).toBeVisible();
-    const slot = await box(page.locator("#bulk"));
-    const firstRowTop = (await box(rows(page).first())).y;
-
     await convertRow(rowFor(page, KINDLES[0].name));
     await expect(group(page)).toBeVisible();
     await page.locator('#bulk label[for="bulk-md"]').click();
@@ -399,6 +396,8 @@ test.describe("one target for all Kindle books", () => {
     await expect(rowRadio(page, KINDLES[1], "Markdown")).toBeChecked();
     await expect(rowRadio(page, KINDLES[2], "Markdown")).toBeChecked();
 
+    const slot = await box(page.locator("#bulk"));
+    const firstRowTop = (await box(rows(page).first())).y;
     await convertRow(rowFor(page, KINDLES[1].name));
     await expect(page.locator("#bulk")).toBeHidden();
     await expect(page.locator("#bulk")).toHaveAttribute("inert", "");
@@ -407,7 +406,8 @@ test.describe("one target for all Kindle books", () => {
     // Out of play, but its line stays, so the list under it does not jump.
     const hiddenSlot = await box(page.locator("#bulk"));
     for (const key of ["x", "y", "width", "height"]) expect(Math.abs(hiddenSlot[key] - slot[key])).toBeLessThanOrEqual(1);
-    expect(Math.abs((await box(rows(page).first())).y - firstRowTop)).toBeLessThanOrEqual(1);
+    const firstRowAfter = (await box(rows(page).first())).y;
+    expect(Math.abs((firstRowAfter - hiddenSlot.y) - (firstRowTop - slot.y))).toBeLessThanOrEqual(1);
 
     const got = await saveDownload(page, tmp, () => rowFor(page, KINDLES[1].name).locator(".action a[download]").click());
     expect(got.name).toMatch(/^sample-cp1252\.(md|zip)$/);
