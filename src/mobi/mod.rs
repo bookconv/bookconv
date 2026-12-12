@@ -542,6 +542,7 @@ fn palmdoc(c: &Container, path: &Path) -> Result<Publication> {
         })
         .collect();
     Ok(Publication {
+        metadata: Default::default(),
         title: h.title,
         authors: Vec::new(),
         language: "en".to_string(),

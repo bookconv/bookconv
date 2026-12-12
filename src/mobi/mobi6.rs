@@ -235,6 +235,7 @@ pub(super) fn build(c: &Container, h: &Header) -> Result<Publication> {
         .collect();
 
     Ok(Publication {
+        metadata: Default::default(),
         title,
         authors,
         language,

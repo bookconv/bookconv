@@ -82,6 +82,24 @@ pub fn write(book: &Publication, out: &Path) -> Result<()> {
     if let Some(id) = &book.identifier {
         opf.push_str(&format!("<dc:identifier>{}</dc:identifier>\n", xml_escape(id)));
     }
+    for (i, name) in book.metadata.translators.iter().enumerate() {
+        let name = xml_escape(name);
+        let id = format!("translator-{}", i + 1);
+        opf.push_str(&format!(
+            "<dc:contributor id=\"{id}\">{name}</dc:contributor>\n<meta refines=\"#{id}\" property=\"role\" scheme=\"marc:relators\">trl</meta>\n"
+        ));
+    }
+    for (tag, value) in [
+        ("publisher", book.metadata.publisher.as_deref()),
+        ("description", book.metadata.description.as_deref()),
+    ] {
+        if let Some(value) = value {
+            opf.push_str(&format!("<dc:{tag}>{}</dc:{tag}>\n", xml_escape(value)));
+        }
+    }
+    for subject in &book.metadata.subjects {
+        opf.push_str(&format!("<dc:subject>{}</dc:subject>\n", xml_escape(subject)));
+    }
     opf.push_str(&format!(
         "<meta property=\"dcterms:modified\">{}</meta>\n</metadata>\n<manifest>\n\
 <item id=\"nav\" href=\"nav.xhtml\" media-type=\"application/xhtml+xml\" properties=\"nav\"/>\n\

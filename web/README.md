@@ -4,6 +4,8 @@ A local browser interface for Bookconv. The server uses Node built-ins and liste
 
 ## Run from a release
 
+The current source build also converts FictionBook 2 books (`.fb2` and `.fb2.zip`) to EPUB. Each ZIP must contain one FB2 book.
+
 Install Node.js 24 or later. Open a terminal in the extracted Bookconv release folder and start the local server.
 
 ```sh

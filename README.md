@@ -25,11 +25,12 @@ Run these commands from the extracted folder. In Windows PowerShell, replace `./
 | EPUB | Markdown |
 | Markdown (`.md`, `.markdown`) | EPUB |
 | Word (`.docx`) | EPUB |
+| FictionBook 2 (`.fb2`, `.fb2.zip`) | EPUB |
 | Compatible DRM-free Kindle MOBI, AZW, AZW3, and PRC | EPUB or Markdown |
 
-DOCX import is available when [building the current source](DEVELOPMENT.md#build-from-source). Run `bookconv convert manuscript.docx manuscript.epub` with that build. The v0.1.0 archives predate DOCX support.
+DOCX and FictionBook import are available when [building the current source](DEVELOPMENT.md#build-from-source). Run `bookconv convert manuscript.docx manuscript.epub` or `bookconv convert novel.fb2.zip novel.epub`. The v0.1.0 archives predate both routes.
 
-`info` reads EPUB, DOCX, and Kindle metadata. Markdown exports with illustrations use a companion image folder.
+`info` reads EPUB, DOCX, FictionBook, and Kindle metadata. Markdown exports with illustrations use a companion image folder.
 
 ## Browser interface
 
@@ -45,10 +46,11 @@ Open the address printed in your terminal, usually `http://127.0.0.1:4173/`. Kee
 
 ## Limitations
 
-- KFX, AZW4, and PDF are unsupported. Bookconv cannot convert DRM-protected books or write Kindle or DOCX files.
+- KFX, AZW4, and PDF are unsupported. Bookconv cannot convert DRM-protected books or write Kindle, DOCX, or FictionBook files.
 - Markdown exports drop ebook styles, embedded fonts, scripting, and complex layouts. CSS background images, standalone SVG artwork, media overlays, and interactive elements can be lost. Chapter navigation becomes document links and anchors, with missing destinations sometimes falling back to the start of a chapter.
 - Kindle-to-EPUB conversion rebuilds the EPUB. Legacy MOBI styling and pagination can change, and only recognized resource types are carried over. Some old PalmDoc inputs with legacy attributes or BMP images can still produce EPUBCheck errors.
 - DOCX import preserves the main story, heading navigation, common inline styles, links, numbered and bulleted lists, accessible image descriptions, tables with merged cells, and linked notes. It produces reflowable EPUB. Page layout, page headers and footers, embedded fonts, equations, and decorative picture bullets are outside this route’s current coverage.
+- FictionBook 2 import preserves nested chapter navigation, linked notes, verse, tables, contributor metadata, and embedded raster images. Each ZIP must contain a single FB2 book. This route uses its own stylesheet and skips unsupported binary assets.
 - Markdown-to-EPUB generates chapters from headings and applies its own stylesheet. Scripted and interactive manuscripts are outside the supported conversion profile. Use the CLI to include supported local images referenced by a Markdown manuscript.
 
 ## Verified benchmarks against Calibre

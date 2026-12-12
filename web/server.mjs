@@ -51,13 +51,15 @@ const INPUT_FORMATS = new Map([
   ["md", "markdown"],
   ["markdown", "markdown"],
   ["docx", "docx"],
+  ["fb2", "fb2"],
+  ["fb2.zip", "fb2"],
   ["mobi", "kindle"],
   ["azw", "kindle"],
   ["azw3", "kindle"],
   ["prc", "kindle"],
 ]);
-const TARGETS = { epub: ["md"], markdown: ["epub"], docx: ["epub"], kindle: ["epub", "md"] };
-const FORMAT_LABEL = { epub: "EPUB", markdown: "Markdown", docx: "DOCX", kindle: "Kindle" };
+const TARGETS = { epub: ["md"], markdown: ["epub"], docx: ["epub"], fb2: ["epub"], kindle: ["epub", "md"] };
+const FORMAT_LABEL = { epub: "EPUB", markdown: "Markdown", docx: "DOCX", fb2: "FictionBook", kindle: "Kindle" };
 const TARGET_LABEL = { epub: "EPUB", md: "Markdown" };
 
 const CONTENT_TYPES = {
@@ -116,6 +118,7 @@ class ClientAbort extends Error {}
 /** Lower-case extension of an untrusted file name, without the dot ("" if none). */
 function extensionOf(name) {
   const base = name.split(/[\\/]/).pop() ?? "";
+  if (base.length > 8 && base.toLowerCase().endsWith(".fb2.zip")) return "fb2.zip";
   const dot = base.lastIndexOf(".");
   if (dot <= 0) return "";
   return base.slice(dot + 1).toLowerCase();
@@ -124,8 +127,8 @@ function extensionOf(name) {
 /** A file-system-safe base name (no extension) derived from an untrusted name. */
 export function safeBaseName(name) {
   let base = String(name).normalize("NFC").split(/[\\/]/).pop() ?? "";
-  const dot = base.lastIndexOf(".");
-  if (dot > 0) base = base.slice(0, dot);
+  const ext = extensionOf(base);
+  if (ext) base = base.slice(0, -(ext.length + 1));
   base = base
     .replace(/[\p{C}\p{Zl}\p{Zp}]/gu, "") // control, format, unassigned, surrogates, line separators
     .replace(/[<>:"/\\|?*]/g, "_")
@@ -570,7 +573,7 @@ function parseUpload(query) {
     throw new HttpError(
       415,
       `Unsupported file type${ext ? ` ".${ext.slice(0, 20).replace(/[^\p{L}\p{N}]/gu, "")}"` : ""}. ` +
-        "Supported: .epub, .md, .markdown, .docx, .mobi, .azw, .azw3, .prc.",
+        "Supported: .epub, .md, .markdown, .docx, .fb2, .fb2.zip, .mobi, .azw, .azw3, .prc.",
     );
   }
   const base = safeBaseName(name);
@@ -669,7 +672,7 @@ async function apiConvert(req, res, query, signal) {
     const outPath = path.join(outDir, outName);
     // Absolute paths never look like flags; option values follow their flag as separate argv entries.
     const args = ["convert", inPath, outPath];
-    if (upload.format === "markdown" || upload.format === "docx") {
+    if (["markdown", "docx", "fb2"].includes(upload.format)) {
       for (const [flag, value] of options) if (value !== null) args.push(flag, value);
     }
     const result = await runBinary(args, { dir, signal });

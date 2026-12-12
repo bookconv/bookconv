@@ -27,11 +27,20 @@ pub struct TocEntry {
     pub depth: usize,
 }
 
+#[derive(Default)]
+pub struct PublicationMetadata {
+    pub translators: Vec<String>,
+    pub publisher: Option<String>,
+    pub description: Option<String>,
+    pub subjects: Vec<String>,
+}
+
 pub struct Publication {
     pub title: String,
     pub authors: Vec<String>,
     pub language: String,
     pub identifier: Option<String>,
+    pub metadata: PublicationMetadata,
     pub parts: Vec<Part>,
     pub styles: Vec<Style>,
     pub resources: Vec<Resource>,

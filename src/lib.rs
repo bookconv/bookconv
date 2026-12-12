@@ -1,6 +1,7 @@
 pub mod docx;
 pub mod epub;
 pub mod epubwrite;
+pub mod fb2;
 pub mod md2epub;
 pub mod mdexport;
 pub mod mobi;
@@ -15,13 +16,23 @@ pub enum Format {
     Epub,
     Markdown,
     Docx,
+    Fb2,
     /// Kindle: MOBI, AZW, AZW3 (read only)
     Kindle,
 }
 
 impl Format {
     pub fn from_path(p: &Path) -> Option<Format> {
-        match p.extension()?.to_str()?.to_lowercase().as_str() {
+        let extension = p.extension()?.to_str()?.to_ascii_lowercase();
+        match extension.as_str() {
+            "zip"
+                if p.file_stem()
+                    .and_then(|stem| Path::new(stem).extension())
+                    .is_some_and(|extension| extension.eq_ignore_ascii_case("fb2")) =>
+            {
+                Some(Format::Fb2)
+            }
+            "fb2" => Some(Format::Fb2),
             "docx" => Some(Format::Docx),
             "epub" => Some(Format::Epub),
             "md" | "markdown" => Some(Format::Markdown),
@@ -32,6 +43,7 @@ impl Format {
     pub fn extension(self) -> &'static str {
         match self {
             Format::Docx => "docx",
+            Format::Fb2 => "fb2",
             Format::Epub => "epub",
             Format::Markdown => "md",
             Format::Kindle => "azw3",
@@ -43,7 +55,7 @@ impl Format {
 pub fn convert_file(input: &Path, output: &Path, opts: &md2epub::Options) -> Result<String> {
     let from = Format::from_path(input).with_context(|| {
         format!(
-            "unsupported input type: {} (supported: .epub, .md, .docx, .mobi, .azw, .azw3, .prc)",
+            "unsupported input type: {} (supported: .epub, .md, .docx, .fb2, .fb2.zip, .mobi, .azw, .azw3, .prc)",
             input.display()
         )
     })?;
@@ -99,11 +111,11 @@ pub fn convert_file(input: &Path, output: &Path, opts: &md2epub::Options) -> Res
             }
             Ok(s)
         }
-        (Format::Kindle | Format::Docx, Format::Epub) => {
-            let book = if from == Format::Docx {
-                docx::read(input, opts)?
-            } else {
-                mobi::read(input)?
+        (Format::Kindle | Format::Docx | Format::Fb2, Format::Epub) => {
+            let book = match from {
+                Format::Docx => docx::read(input, opts)?,
+                Format::Fb2 => fb2::read(input, opts)?,
+                _ => mobi::read(input)?,
             };
             epubwrite::write(&book, output)?;
             Ok(format!(
@@ -132,6 +144,8 @@ pub fn convert_file(input: &Path, output: &Path, opts: &md2epub::Options) -> Res
             let _ = std::fs::remove_file(&tmp);
             result
         }
+        (_, Format::Fb2) => bail!("writing FictionBook is not supported yet"),
+        (Format::Fb2, Format::Markdown) => bail!("FB2 input currently supports EPUB output"),
         (_, Format::Docx) => bail!("writing DOCX is not supported yet"),
         (Format::Docx, Format::Markdown) => bail!("DOCX input currently supports EPUB output"),
         (_, Format::Kindle) => bail!("writing Kindle formats is not supported yet"),
