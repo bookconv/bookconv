@@ -1,0 +1,35 @@
+{
+  "epubs": 49,
+  "source_epubs_with_errors": 8,
+  "markdown": {
+    "ok": 49
+  },
+  "roundtrip": {
+    "clean": 41,
+    "only_source_errors": 1,
+    "convert_error": 4,
+    "errors_not_in_source": 3
+  },
+  "kindle": {
+    "calibre / AZW3 (KF8)": {
+      "errors_not_in_source": 33,
+      "clean": 5
+    },
+    "calibre / MOBI (old format)": {
+      "clean": 38
+    },
+    "calibre / MOBI + KF8 (combo)": {
+      "errors_not_in_source": 33,
+      "clean": 5
+    },
+    "publisher / MOBI (old format)": {
+      "clean": 1
+    },
+    "publisher / MOBI + KF8 (combo)": {
+      "errors_not_in_source": 1
+    }
+  },
+  "kindle_to_markdown": {
+    "ok": 116
+  }
+}
