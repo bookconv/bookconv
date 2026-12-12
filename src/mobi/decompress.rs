@@ -43,12 +43,29 @@ pub fn palmdoc(data: &[u8], out: &mut Vec<u8>) {
 
 /// No dictionary phrase legitimately expands beyond this.
 const MAX_PHRASE: usize = 1 << 20;
+/// Total memory the expanded dictionary may use. Real dictionaries expand to
+/// well under a megabyte.
+const MAX_DICTIONARY: usize = 64 << 20;
+
+/// One dictionary phrase. Phrases point into the CDIC records instead of
+/// copying them, so a table of many offsets to the same bytes costs nothing.
+enum Phrase {
+    /// Literal text: bytes `start..end` of CDIC record `cdic`.
+    Literal { cdic: usize, start: usize, end: usize },
+    /// Compressed text at the same kind of location, not yet expanded.
+    Packed { cdic: usize, start: usize, end: usize },
+    /// Being expanded right now (seeing it again means the dictionary loops).
+    Expanding,
+    Expanded(Vec<u8>),
+}
 
 pub struct HuffCdic {
     dict1: Vec<(u32, bool, u64)>,
     mincode: [u64; 33],
     maxcode: [u64; 33],
-    dictionary: Vec<(Vec<u8>, bool)>,
+    cdics: Vec<Vec<u8>>,
+    dictionary: Vec<Phrase>,
+    expanded_total: usize,
 }
 
 impl HuffCdic {
@@ -81,7 +98,9 @@ impl HuffCdic {
             dict1,
             mincode,
             maxcode,
+            cdics: Vec::new(),
             dictionary: Vec::new(),
+            expanded_total: 0,
         })
     }
 
@@ -100,12 +119,24 @@ impl HuffCdic {
             let blen = u16be(cdic, 16 + off)? as usize;
             let start = 18 + off;
             let end = start + (blen & 0x7fff);
-            let Some(slice) = cdic.get(start..end) else {
+            if end > cdic.len() {
                 bail!("compressed text dictionary (CDIC) is corrupt");
-            };
-            self.dictionary.push((slice.to_vec(), blen & 0x8000 != 0));
+            }
+            let cdic = self.cdics.len();
+            self.dictionary.push(if blen & 0x8000 != 0 {
+                Phrase::Literal { cdic, start, end }
+            } else {
+                Phrase::Packed { cdic, start, end }
+            });
         }
+        self.cdics.push(cdic.to_vec());
         Ok(())
+    }
+
+    /// Bytes held for the dictionary: the CDIC records plus expanded phrases.
+    #[cfg(test)]
+    fn retained_bytes(&self) -> usize {
+        self.cdics.iter().map(Vec::len).sum::<usize>() + self.expanded_total
     }
 
     /// Decompress one text record, appending to `out`. `limit` is the most
@@ -165,13 +196,25 @@ impl HuffCdic {
             if r >= self.dictionary.len() {
                 bail!("compressed text is corrupt");
             }
-            if !self.dictionary[r].1 {
-                let raw = std::mem::take(&mut self.dictionary[r].0);
+            if let Phrase::Packed { cdic, start, end } = self.dictionary[r] {
+                let raw = self.cdics[cdic][start..end].to_vec();
+                self.dictionary[r] = Phrase::Expanding;
                 let mut expanded = Vec::new();
                 self.unpack_depth(&raw, &mut expanded, depth + 1, MAX_PHRASE)?;
-                self.dictionary[r] = (expanded, true);
+                self.expanded_total += expanded.len();
+                if self.expanded_total > MAX_DICTIONARY {
+                    bail!("compressed text dictionary is corrupt (it expands without limit)");
+                }
+                self.dictionary[r] = Phrase::Expanded(expanded);
             }
-            out.extend_from_slice(&self.dictionary[r].0);
+            match &self.dictionary[r] {
+                Phrase::Literal { cdic, start, end } => {
+                    out.extend_from_slice(&self.cdics[*cdic][*start..*end])
+                }
+                Phrase::Expanded(bytes) => out.extend_from_slice(bytes),
+                Phrase::Expanding => bail!("compressed text is corrupt (dictionary loop)"),
+                Phrase::Packed { .. } => unreachable!("packed phrases are expanded above"),
+            }
             if out.len() - start_len > limit {
                 bail!("compressed text is corrupt (it expands beyond what the format allows)");
             }
@@ -181,7 +224,7 @@ impl HuffCdic {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     #[test]
@@ -196,6 +239,11 @@ mod tests {
     /// A HUFF table where every byte is a terminal 8-bit code and code value v
     /// selects dictionary phrase 255 - v.
     fn byte_coded_reader() -> HuffCdic {
+        HuffCdic::new(&byte_coded_huff()).unwrap()
+    }
+
+    /// The HUFF record for `byte_coded_reader`.
+    pub(crate) fn byte_coded_huff() -> Vec<u8> {
         let mut huff = Vec::new();
         huff.extend_from_slice(b"HUFF\x00\x00\x00\x18");
         huff.extend_from_slice(&24u32.to_be_bytes());
@@ -208,11 +256,11 @@ mod tests {
             huff.extend_from_slice(&0u32.to_be_bytes());
             huff.extend_from_slice(&0xffff_ffffu32.to_be_bytes());
         }
-        HuffCdic::new(&huff).unwrap()
+        huff
     }
 
     /// Phrases given as (bytes, is_literal); a non-literal phrase is itself compressed.
-    fn cdic(phrases: &[(Vec<u8>, bool)]) -> Vec<u8> {
+    pub(crate) fn cdic(phrases: &[(Vec<u8>, bool)]) -> Vec<u8> {
         let mut out = Vec::new();
         out.extend_from_slice(b"CDIC\x00\x00\x00\x10");
         out.extend_from_slice(&(phrases.len() as u32).to_be_bytes());
@@ -270,6 +318,43 @@ mod tests {
         let mut out = Vec::new();
         reader.unpack(&[255u8], &mut out, 1 << 20).unwrap();
         assert_eq!(out.len(), 960_000);
+    }
+
+    /// A table of thousands of offsets that all point at the same phrase must
+    /// not be copied thousands of times.
+    #[test]
+    fn many_offsets_to_one_phrase_cost_no_extra_memory() {
+        let n = 30_000usize;
+        let phrase_len = 5_000usize;
+        let mut record = Vec::new();
+        record.extend_from_slice(b"CDIC\x00\x00\x00\x10");
+        record.extend_from_slice(&(n as u32).to_be_bytes());
+        record.extend_from_slice(&15u32.to_be_bytes());
+        let offset = (2 * n) as u16; // every entry points just past the table
+        for _ in 0..n {
+            record.extend_from_slice(&offset.to_be_bytes());
+        }
+        record.extend_from_slice(&(0x8000u16 | phrase_len as u16).to_be_bytes());
+        record.extend_from_slice(&vec![b'z'; phrase_len]);
+
+        let mut reader = byte_coded_reader();
+        reader.add_cdic(&record).unwrap();
+        assert_eq!(reader.dictionary.len(), n);
+        // One copy of the record, not 30,000 copies of the phrase (150 MB).
+        assert!(reader.retained_bytes() < 2 * record.len(), "{}", reader.retained_bytes());
+        let mut out = Vec::new();
+        reader.unpack(&[255u8], &mut out, 1 << 16).unwrap();
+        assert_eq!(out.len(), phrase_len);
+    }
+
+    #[test]
+    fn a_phrase_that_refers_to_itself_is_refused() {
+        // Phrase 0 is compressed and decodes to a reference to phrase 0.
+        let mut reader = byte_coded_reader();
+        reader.add_cdic(&cdic(&[(vec![255u8], false)])).unwrap();
+        let mut out = Vec::new();
+        let err = reader.unpack(&[255u8], &mut out, 1 << 16).unwrap_err();
+        assert!(err.to_string().contains("loop"), "{err}");
     }
 
     #[test]

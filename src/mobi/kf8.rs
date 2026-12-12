@@ -52,13 +52,18 @@ fn find(hay: &[u8], needle: u8, from: usize) -> Option<usize> {
 /// position is in the coordinates of the file as assembled so far. Fragments
 /// almost always arrive in increasing order, which lets the file be built in
 /// one pass; the first one that does not switches to inserting in place.
-fn assemble(skel: &[u8], fragments: &[(usize, &[u8])]) -> Vec<u8> {
+///
+/// Inserting in place moves the rest of the buffer each time. `work` is the
+/// number of bytes that may still be moved that way; `None` means it ran out,
+/// which only a crafted fragment table can cause.
+fn assemble(skel: &[u8], fragments: &[(usize, &[u8])], work: &mut u64) -> Option<Vec<u8>> {
     let mut built: Vec<u8> = Vec::with_capacity(skel.len());
     let mut consumed = 0usize; // skeleton bytes already copied into `built`
     let mut in_place: Option<Vec<u8>> = None;
     for &(position, slice) in fragments {
         if let Some(buf) = &mut in_place {
             let at = position.min(buf.len());
+            *work = work.checked_sub((buf.len() - at + slice.len()) as u64)?;
             buf.splice(at..at, slice.iter().copied());
             continue;
         }
@@ -77,13 +82,13 @@ fn assemble(skel: &[u8], fragments: &[(usize, &[u8])]) -> Vec<u8> {
             in_place = Some(buf);
         }
     }
-    match in_place {
+    Some(match in_place {
         Some(buf) => buf,
         None => {
             built.extend_from_slice(&skel[consumed..]);
             built
         }
-    }
+    })
 }
 
 #[cfg(test)]
@@ -130,7 +135,7 @@ mod assemble_tests {
                 })
                 .collect();
             assert_eq!(
-                assemble(&skel, &fragments),
+                assemble(&skel, &fragments, &mut u64::MAX.clone()).unwrap(),
                 reference(&skel, &fragments),
                 "case {case}: skel {:?} fragments {:?}",
                 String::from_utf8_lossy(&skel),
@@ -144,7 +149,19 @@ mod assemble_tests {
         // The second fragment lands inside what is already built, forcing the
         // in-place path; the third must still go where it says, not at offset 0.
         let fragments: Vec<(usize, &[u8])> = vec![(4, b"XX"), (1, b"YY"), (9, b"ZZ")];
-        assert_eq!(assemble(b"abcdefgh", &fragments), b"aYYbcdXXeZZfgh");
+        assert_eq!(assemble(b"abcdefgh", &fragments, &mut u64::MAX.clone()).unwrap(), b"aYYbcdXXeZZfgh");
+    }
+
+    #[test]
+    fn in_place_insertion_stops_when_its_work_budget_runs_out() {
+        // Every fragment goes to the front, so each one moves the whole buffer.
+        let skel = vec![b's'; 1000];
+        let fragments: Vec<(usize, &[u8])> = (0..100).map(|_| (0usize, &b"f"[..])).collect();
+        assert!(assemble(&skel, &fragments, &mut 10_000).is_none());
+        assert!(assemble(&skel, &fragments, &mut 10_000_000).is_some());
+        // In-order fragments never touch the budget.
+        let ordered: Vec<(usize, &[u8])> = (0..100).map(|i| (i * 3, &b"f"[..])).collect();
+        assert!(assemble(&skel, &ordered, &mut 0).is_some());
     }
 }
 
@@ -442,6 +459,9 @@ pub(super) fn build(c: &Container, main: &Header, h: &Header) -> Result<Publicat
         .flatten();
     if let (Some(skel), Some(frag)) = (&skel, &frag) {
         let mut fragptr = 0;
+        let mut assembled = 0usize;
+        // Bytes that out-of-order fragments may move: enough for any real book.
+        let mut work: u64 = (text.len() as u64).saturating_mul(64).saturating_add(1 << 26);
         for e in &skel.entries {
             let fragcnt = e.tag(1, 0).unwrap_or(0);
             let skelpos = e.tag(6, 0).unwrap_or(0).min(text.len());
@@ -462,7 +482,16 @@ pub(super) fn build(c: &Container, main: &Header, h: &Header) -> Result<Publicat
                 baseptr = end;
                 fragptr += 1;
             }
-            let skeleton = assemble(skel, &fragments);
+            let Some(skeleton) = assemble(skel, &fragments, &mut work) else {
+                anyhow::bail!("Kindle book is corrupt (fragment table is out of order throughout)");
+            };
+            // Skeletons and fragments are disjoint slices of the text, so the files
+            // together cannot be larger than it. Overlapping entries are how a small
+            // file would otherwise turn into gigabytes of output.
+            assembled += skeleton.len();
+            if assembled > text.len().saturating_mul(2).saturating_add(1 << 20) {
+                anyhow::bail!("Kindle book is corrupt (skeleton entries overlap)");
+            }
             spans.push((skelpos, baseptr));
             parts.push(skeleton);
         }

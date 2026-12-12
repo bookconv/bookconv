@@ -77,6 +77,11 @@ impl Container {
             && &self.data[60..68] == b"TEXtREAd"
     }
 
+    /// Size of the whole file in bytes.
+    pub(crate) fn len(&self) -> usize {
+        self.data.len()
+    }
+
     pub(crate) fn count(&self) -> usize {
         self.offsets.len() - 1
     }
@@ -293,25 +298,29 @@ pub(crate) fn raw_text(c: &Container, h: &Header) -> Result<Vec<u8>> {
         }
         other => bail!("unknown text compression type {other}"),
     };
-    // The format stores text in records of a fixed uncompressed size (4096
-    // bytes in practice), so a book's text cannot legitimately exceed
-    // records x record size. Allow generous slack, then refuse: this is what
-    // stops a small crafted file from expanding into gigabytes.
-    let record_size = (u16be(c.record(h.start)?, 10).unwrap_or(4096) as usize).max(4096);
-    let record_limit = record_size * 16;
-    let budget = h.text_records * record_size * 2 + (1 << 20);
-    let mut out = Vec::with_capacity((h.text_records * 4096).min(64 << 20));
+    // How much text is plausible depends on the compression:
+    // - none and PalmDOC cannot expand beyond about 5x the bytes in the file,
+    //   so they need no budget (and odd but valid record sizes must not be refused);
+    // - HUFF/CDIC can map one input byte to a whole dictionary phrase, so it is
+    //   bounded both per record and for the whole book. Nothing here trusts a
+    //   size stored in the file: real HUFF records hold 4096 bytes of text, and
+    //   real books compress about 3x, so 4x per record and 64x overall is generous.
+    const HUFF_RECORD_LIMIT: usize = 4 * 4096;
+    let huff_budget = c.len().saturating_mul(64).saturating_add(1 << 20);
+    let mut out = Vec::with_capacity((h.text_records * 4096).min(c.len().saturating_mul(8)).min(64 << 20));
     for i in 1..=h.text_records {
         let rec = c.record(h.start + i)?;
         let body = &rec[..rec.len() - trailing_size(rec, h.extra_flags)];
         match (h.compression, huff.as_mut()) {
             (1, _) => out.extend_from_slice(body),
             (2, _) => decompress::palmdoc(body, &mut out),
-            (_, Some(reader)) => reader.unpack(body, &mut out, record_limit)?,
+            (_, Some(reader)) => {
+                reader.unpack(body, &mut out, HUFF_RECORD_LIMIT)?;
+                if out.len() > huff_budget {
+                    bail!("compressed text expands far beyond the size of the file (corrupt or crafted)");
+                }
+            }
             _ => unreachable!(),
-        }
-        if out.len() > budget {
-            bail!("book text is larger than the format allows (file is corrupt or crafted)");
         }
     }
     Ok(out)
@@ -366,6 +375,8 @@ pub(crate) struct Resources {
 /// Collect resources from one or more record ranges, numbered continuously.
 /// Each range stops early at a BOUNDARY record. `cover` is a record number.
 pub(crate) fn resources_in(c: &Container, ranges: &[(usize, usize)], cover: Option<usize>) -> Resources {
+    const MAX_FONT_BYTES: usize = 256 << 20;
+    let mut font_bytes = 0usize;
     let mut names = Vec::new();
     let mut items = Vec::new();
     for &(first, end) in ranges {
@@ -384,8 +395,13 @@ pub(crate) fn resources_in(c: &Container, ranges: &[(usize, usize)], cover: Opti
                 })
             } else if let Some(media) = media(rec, number) {
                 Some(media)
+            } else if font_bytes < MAX_FONT_BYTES {
+                // Fonts are stored compressed, so their total size is capped.
+                let font = font::read(rec, number);
+                font_bytes += font.as_ref().map_or(0, |f| f.data.len());
+                font
             } else {
-                font::read(rec, number)
+                None
             };
             names.push(resource.as_ref().map(|item| item.name.clone()));
             items.extend(resource);
@@ -813,6 +829,54 @@ mod resource_tests {
         let names: Vec<Option<&str>> = res.names.iter().map(|n| n.as_deref()).collect();
         assert_eq!(names, vec![Some("images/img0001.jpg"), None, Some("images/img0003.jpg")]);
         assert!(res.items[1].cover && !res.items[0].cover);
+    }
+
+    fn huff_book(records: usize, phrases: &[(Vec<u8>, bool)]) -> (Container, Header) {
+        use super::decompress::tests::{byte_coded_huff, cdic};
+        let huff = byte_coded_huff();
+        let dictionary = cdic(phrases);
+        let rec0 = [0u8; 16];
+        let mut all: Vec<&[u8]> = vec![&rec0];
+        for _ in 0..records {
+            all.push(&[255u8]); // one byte: the code for phrase 0
+        }
+        all.push(&huff);
+        all.push(&dictionary);
+        let mut h = header(0, NONE, None);
+        h.compression = 17480;
+        h.text_records = records;
+        h.huff_offset = (records + 1) as u32;
+        h.huff_count = 2;
+        (container(&all), h)
+    }
+
+    #[test]
+    fn huffman_text_is_bounded_per_record_and_per_book() {
+        // An ordinary book: 10 records of 4,000 bytes each.
+        let (c, h) = huff_book(10, &[(vec![b'a'; 4000], true)]);
+        assert_eq!(raw_text(&c, &h).unwrap().len(), 40_000);
+
+        // One record that expands to 960,000 bytes: over the per-record limit.
+        let (c, h) = huff_book(1, &[(vec![254u8; 30], false), (vec![b'x'; 32_000], true)]);
+        assert!(raw_text(&c, &h).is_err());
+
+        // 3,000 one-byte records of 16,000 bytes each (48 MB) from a file of about
+        // 60 KB: each record is within its limit, the book as a whole is not.
+        let (c, h) = huff_book(3000, &[(vec![b'a'; 16_000], true)]);
+        assert!(c.len() < 100_000);
+        let err = raw_text(&c, &h).unwrap_err().to_string();
+        assert!(err.contains("far beyond the size of the file"), "{err}");
+    }
+
+    #[test]
+    fn large_uncompressed_records_are_not_refused() {
+        // A valid file whose text records are far larger than the usual 4096 bytes.
+        let big = vec![b'p'; 60_000];
+        let rec0 = [0u8; 16];
+        let c = container(&[&rec0, &big, &big, &big]);
+        let mut h = header(0, NONE, None);
+        h.text_records = 3;
+        assert_eq!(raw_text(&c, &h).unwrap().len(), 180_000);
     }
 
     #[test]
