@@ -2,7 +2,7 @@
 //! and turn `kindle:` links back into ordinary file links.
 
 use super::index::{read_index, toc_order};
-use super::{first_resource, metadata, raw_text, resources, u32be, Container, Header, NONE};
+use super::{kf8_resources, metadata, raw_text, u32be, Container, Header, NONE};
 use crate::publication::{Part, Publication, Style, TocEntry};
 use crate::util::xml_escape;
 use anyhow::Result;
@@ -115,9 +115,15 @@ fn normalize_document(xhtml: &str, title: &str) -> String {
     document
 }
 
-/// Repair narrowly scoped, well-formed XML imported from malformed HTML.
-/// Keep the original markup around these edits so links, styles and IDs survive.
+/// Repair well-formed XML whose nesting the XHTML content model forbids:
+/// nested anchors, non-cell children of table rows, and tables inside
+/// paragraphs or spans. Every repair renames or inserts tags in place and
+/// leaves the surrounding markup alone, so text, links, styles and IDs survive.
 fn repair_structure(document: &mut String, start: usize) {
+    const XHTML: &str = "http://www.w3.org/1999/xhtml";
+    static ID: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r#"\s+id\s*=\s*("[^"]*"|'[^']*')"#).unwrap());
+
     let source = &document[start..];
     if !source.contains("<table") && !source.contains("</a>") {
         return;
@@ -125,66 +131,88 @@ fn repair_structure(document: &mut String, start: usize) {
     let Ok(tree) = roxmltree::Document::parse(source) else {
         return;
     };
-    const XHTML: &str = "http://www.w3.org/1999/xhtml";
-    let mut edits: Vec<(Range<usize>, &str)> = Vec::new();
-    for node in tree.descendants().filter(|node| node.is_element()) {
-        let tag = node.tag_name();
-        if tag.namespace() != Some(XHTML) {
-            continue;
-        }
-        let rename = match tag.name() {
-            "p" if node
-                .children()
-                .any(|child| child.has_tag_name((XHTML, "table"))) =>
-            {
-                "div"
-            }
-            "a" if node.attribute("href").is_none()
-                && node.attribute("id").is_some()
-                && node
-                    .ancestors()
-                    .skip(1)
-                    .any(|parent| parent.has_tag_name((XHTML, "a"))) =>
-            {
-                "span"
-            }
-            "div"
-                if node
-                    .attribute("id")
-                    .is_some_and(|id| id.starts_with("calibre_pb_"))
-                    && node
-                        .parent_element()
-                        .is_some_and(|parent| parent.has_tag_name((XHTML, "tr")))
-                    && node.children().all(|child| {
-                        child.is_text() && child.text().unwrap_or("").trim().is_empty()
-                    }) =>
-            {
-                let range = node.range();
-                edits.push((range.start..range.start, "<td>"));
-                edits.push((range.end..range.end, "</td>"));
-                continue;
-            }
-            _ => continue,
-        };
-
-        let range = node.range();
+    let is = |node: roxmltree::Node, name: &str| node.has_tag_name((XHTML, name));
+    let blank = |node: roxmltree::Node| {
+        node.is_comment() || (node.is_text() && node.text().unwrap_or("").trim().is_empty())
+    };
+    let mut edits: Vec<(Range<usize>, String)> = Vec::new();
+    // Rename an element's start and end tags, keeping its attributes.
+    // Only the generated unprefixed XHTML spelling is rewritten.
+    let rename = |edits: &mut Vec<(Range<usize>, String)>, node: roxmltree::Node, to: &str| {
+        let (range, name) = (node.range(), node.tag_name().name());
         let markup = &source[range.clone()];
-        // Only rewrite the generated unprefixed XHTML spelling.
         if markup
             .strip_prefix('<')
-            .and_then(|text| text.strip_prefix(tag.name()))
+            .and_then(|text| text.strip_prefix(name))
             .is_some_and(|rest| rest.starts_with([' ', '>', '/', '\n', '\t', '\r']))
         {
-            edits.push((range.start + 1..range.start + 1 + tag.name().len(), rename));
-            if let Some(closing) = markup.rfind("</") {
-                let from = range.start + closing + 2;
-                edits.push((from..from + tag.name().len(), rename));
+            edits.push((range.start + 1..range.start + 1 + name.len(), to.to_string()));
+            if !markup.ends_with("/>") {
+                if let Some(closing) = markup.rfind("</") {
+                    let from = range.start + closing + 2;
+                    edits.push((from..from + name.len(), to.to_string()));
+                }
+            }
+        }
+    };
+
+    for node in tree.descendants().filter(|node| node.is_element()) {
+        if is(node, "table") {
+            // A table is flow content. Turn the paragraphs and spans that
+            // hold it into divs, looking through transparent elements.
+            for parent in node.ancestors().skip(1) {
+                if is(parent, "p") || is(parent, "span") {
+                    rename(&mut edits, parent, "div");
+                } else if !["a", "ins", "del"].iter().any(|name| is(parent, name)) {
+                    break;
+                }
+            }
+        } else if is(node, "tr") {
+            // A row holds cells only: give anything else a cell of its own.
+            for child in node.children().filter(|child| child.is_element()) {
+                if !["td", "th", "script", "template"]
+                    .iter()
+                    .any(|name| is(child, name))
+                {
+                    let range = child.range();
+                    edits.push((range.start..range.start, "<td>".to_string()));
+                    edits.push((range.end..range.end, "</td>".to_string()));
+                }
+            }
+        } else if is(node, "a") {
+            let Some(outer) = node.ancestors().skip(1).find(|parent| is(*parent, "a")) else {
+                continue;
+            };
+            if node.attribute("href").is_none() {
+                // A link target inside a link: a span carries the id as well.
+                rename(&mut edits, node, "span");
+            } else if outer.attribute("href").is_none() {
+                rename(&mut edits, outer, "span");
+            } else if node.parent() == Some(outer) {
+                // A link directly inside a link: end the outer link before
+                // it, and resume the outer link afterwards if content remains.
+                let (inner, whole) = (node.range(), outer.range());
+                let Some(first) = outer.first_child() else {
+                    continue;
+                };
+                let Some(closing) = source[whole.clone()].rfind("</") else {
+                    continue;
+                };
+                edits.push((inner.start..inner.start, "</a>".to_string()));
+                if node.next_siblings().skip(1).all(blank) {
+                    edits.push((whole.start + closing..whole.end, String::new()));
+                } else {
+                    let open = &source[whole.start..first.range().start];
+                    edits.push((inner.end..inner.end, ID.replace(open, "").into_owned()));
+                }
             }
         }
     }
+    // Stable, so insertions at one offset keep document order.
     edits.sort_by_key(|(range, _)| (range.start, range.end));
+    edits.dedup();
     for (range, replacement) in edits.into_iter().rev() {
-        document.replace_range(start + range.start..start + range.end, replacement);
+        document.replace_range(start + range.start..start + range.end, &replacement);
     }
 }
 
@@ -192,18 +220,86 @@ fn repair_structure(document: &mut String, start: usize) {
 mod tests {
     use super::normalize_document;
 
+    fn repaired(body: &str) -> String {
+        let document = format!(
+            r#"<html xmlns="http://www.w3.org/1999/xhtml"><head><title>Test</title></head><body>{body}</body></html>"#
+        );
+        let xhtml = normalize_document(&document, "Test");
+        let text = |source: &str| -> String {
+            let tree = roxmltree::Document::parse(source).expect("well-formed XHTML");
+            let body = tree.descendants().find(|node| node.has_tag_name("body"));
+            let nodes = body.unwrap().descendants();
+            nodes.filter_map(|node| node.text().filter(|_| node.is_text())).collect()
+        };
+        assert_eq!(text(&xhtml), text(&document), "repairs must keep all text");
+        let body = xhtml.split_once("<body>").unwrap().1;
+        body.strip_suffix("</body></html>").unwrap().to_string()
+    }
+
     #[test]
     fn repairs_invalid_table_and_anchor_structure() {
-        let document = r##"<html xmlns="http://www.w3.org/1999/xhtml"><head><title>Test</title></head><body>
-<p id="note">Text<table><tbody><tr><td>Cell</td></tr><tr><div class="break" id="calibre_pb_1"></div></tr></tbody></table></p>
-<p><a href="#note">Note<span><a id="page1"></a></span></a></p></body></html>"##;
-        let xhtml = normalize_document(document, "Test");
+        let xhtml = repaired(concat!(
+            r##"<p id="note">Text<table><tbody><tr><td>Cell</td></tr><tr><div class="break" id="calibre_pb_1"></div></tr></tbody></table></p>"##,
+            "\n",
+            r##"<p><a href="#note">Note<span><a id="page1"></a></span></a></p>"##
+        ));
         assert!(xhtml.contains(r#"<div id="note">Text<table>"#));
         assert!(xhtml.contains(r#"<tr><td><div class="break" id="calibre_pb_1"></div></td></tr>"#));
         assert!(
             xhtml.contains(r##"<a href="#note">Note<span><span id="page1"></span></span></a>"##)
         );
-        assert!(roxmltree::Document::parse(&xhtml).is_ok());
+    }
+
+    #[test]
+    fn nested_anchors_keep_targets_links_and_text() {
+        // A target inside a link, self-closing or not, becomes a span.
+        assert_eq!(
+            repaired(r##"<p><a class="fn" href="n.xhtml#f1">[1]<span title="2"><a id="Page_2" title="2"/></span><a id="x" class="c">y</a></a></p>"##),
+            r##"<p><a class="fn" href="n.xhtml#f1">[1]<span title="2"><span id="Page_2" title="2"/></span><span id="x" class="c">y</span></a></p>"##
+        );
+        // A target wrapped around a link becomes a span.
+        assert_eq!(
+            repaired(r##"<p><a id="top">See <b><a href="#n1">one</a></b></a></p>"##),
+            r##"<p><span id="top">See <b><a href="#n1">one</a></b></span></p>"##
+        );
+        // A link directly inside a link splits the outer link around it.
+        assert_eq!(
+            repaired(r##"<p><a id="o" class="k" href="#a">A <a href="#b">B</a> C <a href="#c"><i>D</i></a> </a>E</p>"##),
+            r##"<p><a id="o" class="k" href="#a">A </a><a href="#b">B</a><a class="k" href="#a"> C </a><a href="#c"><i>D</i></a> E</p>"##
+        );
+        // Sibling and unnested anchors are left alone.
+        let valid = r##"<p><a id="a"></a><a href="#a">A</a><span><a href="#b">B</a></span></p>"##;
+        assert_eq!(repaired(valid), valid);
+    }
+
+    #[test]
+    fn table_rows_wrap_stray_blocks_in_cells() {
+        assert_eq!(
+            repaired(r##"<table><tbody><tr class="r"><div class="pb" id="calibre_pb_3"></div>
+</tr><tr><th>H</th><p id="p1">Loose <a href="#x">text</a></p><img src="i.png" alt=""/><td>Cell</td></tr></tbody></table>"##),
+            r##"<table><tbody><tr class="r"><td><div class="pb" id="calibre_pb_3"></div></td>
+</tr><tr><th>H</th><td><p id="p1">Loose <a href="#x">text</a></p></td><td><img src="i.png" alt=""/></td><td>Cell</td></tr></tbody></table>"##
+        );
+        let valid = r##"<table><tr><td><div id="d">x</div></td><th>y</th></tr></table>"##;
+        assert_eq!(repaired(valid), valid);
+    }
+
+    #[test]
+    fn tables_in_phrasing_parents_become_flow_content() {
+        // The paragraph keeps its attributes, text and inline children.
+        assert_eq!(
+            repaired(r##"<p class="c1" id="n81"><b>Note 81:</b> Chiffre exact.
+<table class="t"><tr><td>1830</td></tr></table> Suite.</p>"##),
+            r##"<div class="c1" id="n81"><b>Note 81:</b> Chiffre exact.
+<table class="t"><tr><td>1830</td></tr></table> Suite.</div>"##
+        );
+        // Every paragraph or span up to the nearest flow container changes.
+        assert_eq!(
+            repaired(r##"<div><p id="p"><span class="s"><a href="#p"><table><tr><td><p><span>in</span></p></td></tr></table></a></span><span>after</span></p></div>"##),
+            r##"<div><div id="p"><div class="s"><a href="#p"><table><tr><td><p><span>in</span></p></td></tr></table></a></div><span>after</span></div></div>"##
+        );
+        let valid = r##"<div><table><tr><td><p>x</p></td></tr></table><p><span>y</span></p></div>"##;
+        assert_eq!(repaired(valid), valid);
     }
 }
 
@@ -249,7 +345,14 @@ pub(super) fn build(c: &Container, main: &Header, h: &Header) -> Result<Publicat
             let skelpos = e.tag(6, 0).unwrap_or(0).min(text.len());
             let skellen = e.tag(6, 1).unwrap_or(0);
             let mut baseptr = skelpos.saturating_add(skellen).min(text.len());
-            let mut skeleton = text[skelpos..baseptr].to_vec();
+            // The file is the skeleton with each fragment inserted at a position
+            // given in the coordinates of the file as assembled so far. Fragments
+            // almost always arrive in increasing order, which lets the file be
+            // built in one pass; anything else falls back to inserting in place.
+            let skel = &text[skelpos..baseptr];
+            let mut built: Vec<u8> = Vec::with_capacity(skel.len());
+            let mut consumed = 0usize; // skeleton bytes already copied into `built`
+            let mut in_place: Option<Vec<u8>> = None;
             for _ in 0..fragcnt {
                 let Some(f) = frag.entries.get(fragptr) else { break };
                 let insertpos: usize = std::str::from_utf8(&f.text)
@@ -258,12 +361,39 @@ pub(super) fn build(c: &Container, main: &Header, h: &Header) -> Result<Publicat
                     .unwrap_or(skelpos);
                 let length = f.tag(6, 1).unwrap_or(0);
                 let end = baseptr.saturating_add(length).min(text.len());
-                let at = insertpos.saturating_sub(skelpos).min(skeleton.len());
-                skeleton.splice(at..at, text[baseptr..end].iter().copied());
+                let slice = &text[baseptr..end];
+                let total = built.len() + (skel.len() - consumed);
+                let at = insertpos.saturating_sub(skelpos).min(total);
+                match &mut in_place {
+                    Some(buf) => {
+                        let at = at.min(buf.len());
+                        buf.splice(at..at, slice.iter().copied());
+                    }
+                    None if at >= built.len() => {
+                        let upto = consumed + (at - built.len());
+                        built.extend_from_slice(&skel[consumed..upto]);
+                        built.extend_from_slice(slice);
+                        consumed = upto;
+                    }
+                    None => {
+                        let mut buf = std::mem::take(&mut built);
+                        buf.extend_from_slice(&skel[consumed..]);
+                        consumed = skel.len();
+                        buf.splice(at..at, slice.iter().copied());
+                        in_place = Some(buf);
+                    }
+                }
                 frag_rows.push((insertpos, parts.len()));
                 baseptr = end;
                 fragptr += 1;
             }
+            let skeleton = match in_place {
+                Some(buf) => buf,
+                None => {
+                    built.extend_from_slice(&skel[consumed..]);
+                    built
+                }
+            };
             spans.push((skelpos, baseptr));
             parts.push(skeleton);
         }
@@ -316,8 +446,7 @@ pub(super) fn build(c: &Container, main: &Header, h: &Header) -> Result<Publicat
         }
     };
 
-    let cover = h.exth_u32(201).or_else(|| main.exth_u32(201));
-    let res = resources(c, first_resource(c, main, Some(h)), cover);
+    let res = kf8_resources(c, main, h);
 
     let b32 = |s: &str| usize::from_str_radix(s, 32).unwrap_or(usize::MAX);
     let flow_re = Regex::new(r#"kindle:flow:([0-9A-Va-v]+)(?:\?mime=([^"')\s?&;]*)[^"')\s]*)?"#)
@@ -358,6 +487,11 @@ pub(super) fn build(c: &Container, main: &Header, h: &Header) -> Result<Publicat
     // A <meta> with only a content attribute is invalid and carries nothing.
     let bare_meta_re = Regex::new(r#"<meta\s+content=(?:"[^"]*"|'[^']*')\s*/?>"#).unwrap();
     let aid_re = Regex::new(r#"\s+(?:aid|cid)=(?:"[^"]*"|'[^']*')"#).unwrap();
+    // An image whose resource could not be found has no valid form; drop the tag.
+    // (normalize_document handles the rest of each page's head.)
+    let empty_img_re = Regex::new(r#"<img\b[^>]*\bsrc=""[^>]*>"#).unwrap();
+    let normalize_shell = |t: &str| -> String { empty_img_re.replace_all(t, "").into_owned() };
+
     let rewrite = |text: &str, strip_aid: bool| -> String {
         let t = pos_re.replace_all(text, |m: &Captures| resolve(b32(&m[1]), b32(&m[2])));
         let t = embed_re.replace_all(&t, |m: &Captures| {
@@ -369,7 +503,7 @@ pub(super) fn build(c: &Container, main: &Header, h: &Header) -> Result<Publicat
         let t = flow_re.replace_all(&t, |m: &Captures| flow_name(b32(&m[1])).unwrap_or_default());
         if strip_aid {
             let t = aid_re.replace_all(&t, "");
-            bare_meta_re.replace_all(&t, "").into_owned()
+            normalize_shell(&bare_meta_re.replace_all(&t, ""))
         } else {
             t.into_owned()
         }

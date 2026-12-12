@@ -1,6 +1,6 @@
 # Conversion benchmarks
 
-See [Kindle corpus and EPUBCheck](KINDLE.md) for the paired Gutenberg Kindle editions and output conformance results.
+See [content fidelity](FIDELITY.md) for the text and image retention comparison and [Kindle corpus and EPUBCheck](KINDLE.md) for the paired Gutenberg Kindle editions and output conformance results.
 
 Run from the repository root with Python 3.10 or later on macOS or Linux. Build bookconv in release mode and install [Calibre](https://calibre-ebook.com/download) for its `ebook-convert` CLI.
 

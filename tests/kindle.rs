@@ -164,3 +164,105 @@ fn drm_and_garbage_are_refused_clearly() {
     let err = format!("{:#}", convert_file(&dir.join("a.epub"), &dir.join("a.azw3"), &Options::default()).err().unwrap());
     assert!(err.contains("not supported yet"), "{err}");
 }
+
+/// An old PalmDoc file: no MOBI header, just a 16-byte text header and text records.
+fn build_palmdoc(text: &[u8], encryption: u16) -> Vec<u8> {
+    let mut rec0 = vec![0u8; 16];
+    put16(&mut rec0, 0, 1); // no compression
+    put32(&mut rec0, 4, text.len() as u32);
+    put16(&mut rec0, 8, 1);
+    put16(&mut rec0, 10, 4096);
+    put16(&mut rec0, 12, encryption);
+    let records: Vec<&[u8]> = vec![&rec0, text];
+    let mut out = vec![0u8; 78];
+    out[..8].copy_from_slice(b"Old_Text");
+    out[60..68].copy_from_slice(b"TEXtREAd");
+    put16(&mut out, 76, records.len() as u16);
+    let mut offset = 78 + 8 * records.len();
+    for (i, r) in records.iter().enumerate() {
+        out.extend_from_slice(&(offset as u32).to_be_bytes());
+        out.extend_from_slice(&[0, 0, 0, i as u8]);
+        offset += r.len();
+    }
+    for r in records {
+        out.extend_from_slice(r);
+    }
+    out
+}
+
+#[test]
+fn palmdoc_text_converts_and_its_drm_variant_is_refused() {
+    let dir = tmp("palmdoc");
+    let src = dir.join("old.prc");
+    std::fs::write(&src, build_palmdoc(b"First line & more\r\n\r\nSecond <line>\n", 0)).unwrap();
+    let info = mobi::info(&src).unwrap();
+    assert_eq!(info.title, "Old Text");
+    assert_eq!(info.kind, "PalmDoc (old Mobipocket)");
+    assert!(!info.drm);
+
+    let epub = dir.join("old.epub");
+    convert_file(&src, &epub, &Options::default()).unwrap();
+    let page = read_zip(&epub, "OEBPS/part0001.xhtml");
+    assert!(page.contains("<p>First line &amp; more</p>"), "{page}");
+    assert!(page.contains("<p>Second &lt;line&gt;</p>"), "{page}");
+
+    let locked = dir.join("locked.prc");
+    std::fs::write(&locked, build_palmdoc(b"\x99\xa0 scrambled", 1)).unwrap();
+    assert!(mobi::info(&locked).unwrap().drm);
+    let err = format!("{:#}", mobi::read(&locked).err().unwrap());
+    assert!(err.contains("DRM-protected"), "{err}");
+}
+
+#[test]
+fn legacy_markup_becomes_valid_modern_markup() {
+    let dir = tmp("legacy");
+    let text = b"<html><body><metadata><dc-metadata>junk</dc-metadata></metadata>\
+<center>Mid</center><p align=\"right\" width=\"2em\" onclick=\"x()\">P</p>\
+<ul><li value=\"3\">item</li></ul><a href=\"missing.html\">gone</a>\
+<blink>kept text</blink></body></html>";
+    let src = dir.join("legacy.mobi");
+    std::fs::write(&src, build_mobi(text, 0)).unwrap();
+    let epub = dir.join("legacy.epub");
+    convert_file(&src, &epub, &Options::default()).unwrap();
+    let p = read_zip(&epub, "OEBPS/part0001.xhtml");
+    assert!(!p.contains("junk") && !p.contains("metadata>"), "{p}");
+    assert!(p.contains("<div style=\"text-align:center\">Mid</div>"), "{p}");
+    assert!(p.contains("<p style=\"text-align:right;text-indent:2em\">P</p>"), "{p}");
+    assert!(p.contains("<li>item</li>"), "{p}");
+    assert!(p.contains("<a>gone</a>") && !p.contains("missing.html"), "{p}");
+    assert!(p.contains("kept text") && !p.contains("<blink"), "{p}");
+}
+
+/// A permanent stress test: thousands of damaged copies of a valid book must
+/// each give a clean error or a book, never a panic.
+#[test]
+fn damaged_files_never_panic() {
+    let dir = tmp("stress");
+    let good = build_mobi(&sample_text(), 0);
+    let edges = [0u32, 1, 0x7f, 0xff, 0x7fff, 0xffff, 0x10000, 0x7fff_ffff, 0x8000_0000, 0xffff_ffff];
+    let mut state = 0x2545_f491_4f6c_dd1du64;
+    let mut next = || {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        state
+    };
+    let path = dir.join("m.mobi");
+    for _ in 0..3000 {
+        let mut m = good.clone();
+        for _ in 0..(1 + next() % 4) {
+            let at = (next() as usize) % (m.len() - 4);
+            match next() % 3 {
+                0 => m[at] = next() as u8,
+                1 => m[at..at + 4].copy_from_slice(&edges[(next() % 10) as usize].to_be_bytes()),
+                _ => m.truncate(at.max(1)),
+            }
+            if m.len() < 8 {
+                break;
+            }
+        }
+        std::fs::write(&path, &m).unwrap();
+        let _ = mobi::read(&path);
+        let _ = mobi::info(&path);
+    }
+}

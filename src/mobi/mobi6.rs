@@ -173,6 +173,26 @@ pub(super) fn build(c: &Container, h: &Header) -> Result<Publication> {
         }
     }
 
+    // Dictionaries and similar files break the page after every entry, which
+    // would mean thousands of tiny files. Group them, keeping each break as CSS.
+    if bodies.len() > 500 {
+        let mut grouped: Vec<String> = Vec::new();
+        let mut current = String::new();
+        for b in bodies {
+            if !current.is_empty() {
+                current.push_str("\n<div style=\"page-break-before:always\"></div>\n");
+            }
+            current.push_str(&b);
+            if current.len() >= 48 * 1024 {
+                grouped.push(std::mem::take(&mut current));
+            }
+        }
+        if !current.is_empty() {
+            grouped.push(current);
+        }
+        bodies = grouped;
+    }
+
     // Point each link at the page that now holds its anchor.
     let part_name = |i: usize| format!("part{:04}.xhtml", i + 1);
     let id_re = Regex::new(r#"<span id="filepos(\d+)""#).unwrap();
@@ -182,6 +202,13 @@ pub(super) fn build(c: &Container, h: &Header) -> Result<Publication> {
             home.entry(m[1].to_string()).or_insert(i);
         }
     }
+    // Links and images that point at files the book does not contain are removed.
+    let local = |v: &str| {
+        let part = v.strip_prefix("part").map_or(false, |r| r.starts_with(|c: char| c.is_ascii_digit()));
+        part || v.starts_with('#') || v.starts_with("images/") || v.contains(':')
+    };
+    let dead_img_re = Regex::new(r#"<img\b[^>]*\bsrc="([^"]*)"[^>]*/>"#).unwrap();
+    let dead_href_re = Regex::new(r##"\shref="([^"#][^"]*)""##).unwrap();
     let href_re = Regex::new(r##"href="#filepos(\d+)""##).unwrap();
     let parts: Vec<Part> = bodies
         .iter()
@@ -190,6 +217,12 @@ pub(super) fn build(c: &Container, h: &Header) -> Result<Publication> {
             let b = href_re.replace_all(b, |m: &Captures| match home.get(&m[1]) {
                 Some(&p) => format!("href=\"{}#filepos{}\"", part_name(p), &m[1]),
                 None => format!("href=\"{}\"", part_name(0)),
+            });
+            let b = dead_img_re.replace_all(&b, |m: &Captures| {
+                if m[1].starts_with("images/") { m[0].to_string() } else { String::new() }
+            });
+            let b = dead_href_re.replace_all(&b, |m: &Captures| {
+                if local(&m[1]) { m[0].to_string() } else { String::new() }
             });
             Part {
                 name: part_name(i),

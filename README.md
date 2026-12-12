@@ -35,6 +35,8 @@ The Gutenberg Kindle corpus uses PalmDOC. The separate libmobi fixtures exercise
 
 The [fidelity rerun](bench/KINDLE.md#fidelity-rerun) verified cover images on all 300 KF8 outputs, table anchor placement in all 300 legacy MOBI outputs, and contributor credits and headerless tables in the Markdown corpus.
 
+The [integrated content fidelity audit](bench/FIDELITY.md#integrated-build) measured 100% retention of normalized text tokens and five-token phrases on all 900 inputs. It also records byte-identical image retention and the comparison with Calibre.
+
 ## Build and use
 
 ```sh

@@ -1,0 +1,182 @@
+{
+  "EPUB": {
+    "bookconv": {
+      "attempts": 300,
+      "matched": 300,
+      "failures": 0,
+      "words": {
+        "eligible": 300,
+        "median_recall": 1.0,
+        "micro_recall": 1.0,
+        "full_retention": 300,
+        "below_99_percent": 0,
+        "worst_recall": 1.0
+      },
+      "phrases": {
+        "eligible": 300,
+        "median_recall": 1.0,
+        "micro_recall": 1.0,
+        "full_retention": 300,
+        "below_99_percent": 0,
+        "worst_recall": 1.0
+      },
+      "images": {
+        "eligible": 300,
+        "median_recall": 1.0,
+        "micro_recall": 0.9992110453648915,
+        "full_retention": 298,
+        "below_99_percent": 2,
+        "worst_recall": 0.6666666666666666
+      }
+    },
+    "calibre": {
+      "attempts": 300,
+      "matched": 300,
+      "failures": 0,
+      "words": {
+        "eligible": 300,
+        "median_recall": 1.0,
+        "micro_recall": 0.9997615659980809,
+        "full_retention": 194,
+        "below_99_percent": 2,
+        "worst_recall": 0.9790597794544399
+      },
+      "phrases": {
+        "eligible": 300,
+        "median_recall": 1.0,
+        "micro_recall": 0.9991053876628412,
+        "full_retention": 193,
+        "below_99_percent": 9,
+        "worst_recall": 0.9282897095733238
+      },
+      "images": {
+        "eligible": 300,
+        "median_recall": 0.0,
+        "micro_recall": 0.0,
+        "full_retention": 0,
+        "below_99_percent": 300,
+        "worst_recall": 0.0
+      }
+    }
+  },
+  "MOBI": {
+    "bookconv": {
+      "attempts": 300,
+      "matched": 299,
+      "failures": 0,
+      "words": {
+        "eligible": 299,
+        "median_recall": 1.0,
+        "micro_recall": 1.0,
+        "full_retention": 299,
+        "below_99_percent": 0,
+        "worst_recall": 1.0
+      },
+      "phrases": {
+        "eligible": 299,
+        "median_recall": 1.0,
+        "micro_recall": 1.0,
+        "full_retention": 299,
+        "below_99_percent": 0,
+        "worst_recall": 1.0
+      },
+      "images": {
+        "eligible": 299,
+        "median_recall": 1.0,
+        "micro_recall": 1.0,
+        "full_retention": 299,
+        "below_99_percent": 0,
+        "worst_recall": 1.0
+      }
+    },
+    "calibre": {
+      "attempts": 300,
+      "matched": 299,
+      "failures": 1,
+      "words": {
+        "eligible": 299,
+        "median_recall": 1.0,
+        "micro_recall": 1.0,
+        "full_retention": 299,
+        "below_99_percent": 0,
+        "worst_recall": 1.0
+      },
+      "phrases": {
+        "eligible": 299,
+        "median_recall": 1.0,
+        "micro_recall": 1.0,
+        "full_retention": 299,
+        "below_99_percent": 0,
+        "worst_recall": 1.0
+      },
+      "images": {
+        "eligible": 299,
+        "median_recall": 0.5,
+        "micro_recall": 0.8940677966101694,
+        "full_retention": 0,
+        "below_99_percent": 293,
+        "worst_recall": 0.5
+      }
+    }
+  },
+  "AZW3": {
+    "bookconv": {
+      "attempts": 300,
+      "matched": 300,
+      "failures": 0,
+      "words": {
+        "eligible": 300,
+        "median_recall": 1.0,
+        "micro_recall": 1.0,
+        "full_retention": 300,
+        "below_99_percent": 0,
+        "worst_recall": 1.0
+      },
+      "phrases": {
+        "eligible": 300,
+        "median_recall": 1.0,
+        "micro_recall": 1.0,
+        "full_retention": 300,
+        "below_99_percent": 0,
+        "worst_recall": 1.0
+      },
+      "images": {
+        "eligible": 300,
+        "median_recall": 0.6666666666666666,
+        "micro_recall": 0.9043062200956937,
+        "full_retention": 0,
+        "below_99_percent": 294,
+        "worst_recall": 0.6666666666666666
+      }
+    },
+    "calibre": {
+      "attempts": 300,
+      "matched": 300,
+      "failures": 0,
+      "words": {
+        "eligible": 300,
+        "median_recall": 1.0,
+        "micro_recall": 1.0,
+        "full_retention": 300,
+        "below_99_percent": 0,
+        "worst_recall": 1.0
+      },
+      "phrases": {
+        "eligible": 300,
+        "median_recall": 1.0,
+        "micro_recall": 1.0,
+        "full_retention": 300,
+        "below_99_percent": 0,
+        "worst_recall": 1.0
+      },
+      "images": {
+        "eligible": 300,
+        "median_recall": 0.3333333333333333,
+        "micro_recall": 0.8086124401913876,
+        "full_retention": 0,
+        "below_99_percent": 297,
+        "worst_recall": 0.3333333333333333
+      }
+    }
+  }
+}

@@ -9,7 +9,23 @@ const VOID: &[&str] = &[
     "track", "wbr",
 ];
 /// Elements dropped together with everything inside them.
-const DROP: &[&str] = &["guide", "reference", "title", "meta", "link", "base", "script"];
+const DROP: &[&str] = &[
+    "guide", "reference", "title", "meta", "link", "base", "script", "metadata", "dc-metadata",
+    "x-metadata", "package", "manifest", "spine", "tours", "output", "embeddedcover", "object",
+    "embed", "iframe", "applet", "noscript", "template", "canvas", "dialog", "style",
+];
+/// The only elements written out. Anything else is unwrapped: its content is
+/// kept and the unknown tag itself is dropped, so the page stays valid XHTML5.
+const ALLOWED: &[&str] = &[
+    "a", "abbr", "address", "article", "aside", "b", "bdi", "bdo", "blockquote", "br", "caption",
+    "cite", "code", "col", "colgroup", "dd", "del", "dfn", "div", "dl", "dt", "em", "figcaption",
+    "figure", "footer", "h1", "h2", "h3", "h4", "h5", "h6", "header", "hr", "i", "img", "ins",
+    "kbd", "li", "mark", "nav", "ol", "p", "pre", "q", "rp", "rt", "ruby", "s", "samp", "section",
+    "small", "span", "strong", "sub", "sup", "table", "tbody", "td", "tfoot", "th",
+    "thead", "time", "tr", "u", "ul", "var", "wbr",
+    // Legacy tags that open_tag rewrites into modern ones.
+    "font", "big", "tt", "nobr", "center", "strike", "acronym", "dir", "menu",
+];
 
 const BLOCK: &[&str] = &[
     "address", "blockquote", "center", "dd", "div", "dl", "dt", "form", "h1", "h2", "h3", "h4",
@@ -201,6 +217,8 @@ fn open_tag(out: &mut String, tag: &str, node: &Handle, attrs: &[(String, String
                     "li" | "input" | "option" | "button" | "param" | "data" | "meter" | "progress"
                 ) => {}
             "type" if matches!(tag, "ul" | "li") => {}
+            // Script event handlers (onclick and friends) do nothing in a converted book.
+            k if k.len() > 2 && k.starts_with("on") => {}
             k if OBSOLETE.contains(&k) => {}
             _ => kept.push((k, v.to_string())),
         }
@@ -326,7 +344,7 @@ pub fn body_xhtml(html: &str) -> String {
                 if DROP.contains(&tag) {
                     continue;
                 }
-                let keep = valid_name(tag);
+                let keep = valid_name(tag) && ALLOWED.contains(&tag);
                 let void = VOID.contains(&tag);
                 if keep {
                     let mut list: Vec<(String, String)> = Vec::new();

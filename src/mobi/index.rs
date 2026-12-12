@@ -103,7 +103,8 @@ pub fn read_index(c: &Container, idx: usize) -> Result<Index> {
         let data = c.record(i)?;
         let h = indx_header(data)?;
         let idxt = h.start;
-        let mut positions = Vec::with_capacity(h.count + 1);
+        // The count comes from the file, so never reserve more than the record could hold.
+        let mut positions = Vec::with_capacity(h.count.min(data.len() / 2) + 1);
         for j in 0..h.count {
             positions.push(u16be(data, idxt + 4 + 2 * j)? as usize);
         }
