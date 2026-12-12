@@ -75,3 +75,22 @@ Run `python3 bench/run.py --markdown --out-dir bench/runs/markdown` after restor
 Calibre runs with Markdown formatting, paragraph detection disabled, and its footnotes, tables, TOC, fenced code and heading attribute extensions enabled. Both converters write EPUB 3. The run stores startup-inclusive wall time, peak RSS and successful output counts in the same format as the other benchmarks. Use `--limit 3` for a smoke run.
 
 The recorded Apple M4 run used Bookconv `b24206a` and Calibre 9.20.0. Each converted all 300 manuscripts. Bookconv used 12.06 s of total wall time and 6.3 MiB median peak RSS. Calibre used 1,219.44 s and 175.3 MiB. Other conversion and validation workloads ran on the host during parts of the benchmark. The 101.1× wall-time ratio describes this run under variable load. [Per-book results](markdown-performance/results.csv) · [Summary](markdown-performance/summary.json) · [Input fingerprints](markdown-performance/inputs.csv) · [Run metadata](markdown-performance/run.json)
+
+## DOCX to EPUB
+
+The comparison uses the repository’s authored [field journal fixture](../tests/fixtures/field-journal.docx) and the [DOCX demo distributed by Calibre](https://manual.calibre-ebook.com/conversion.html#convert-microsoft-word-documents). The files are pinned by byte count and SHA-256. The authored fixture can be regenerated with `python3 tests/docx_fixture.py <path>`. Both converters write EPUB 3. Calibre runs with its generated cover disabled so the comparison focuses on the supplied document.
+
+```sh
+mkdir -p bench/runs/docx-inputs
+cp tests/fixtures/field-journal.docx bench/runs/docx-inputs/
+curl --fail --location https://calibre-ebook.com/downloads/demos/demo.docx \
+  --output bench/runs/docx-inputs/calibre-demo.docx
+python3 bench/run.py --docx --books-dir bench/runs/docx-inputs \
+  --repeats 5 --out-dir bench/runs/docx-performance
+```
+
+The repetitions compare startup-inclusive wall time and process peak memory on these two inputs. They do not measure coverage across Word document collections.
+
+The recorded release build from `2a1b024` and Calibre 9.20.0 each finished 10 of 10 conversions. On the Apple M4 host, total wall time was 0.108 s for Bookconv and 22.762 s for Calibre. Median peak RSS was 4.7 MiB and 133.4 MiB, respectively. Other workloads shared the host. [Inputs](docx/inputs.csv) · [Per-attempt results](docx/results.csv) · [Summary](docx/summary.json) · [Run metadata](docx/run.json)
+
+[EPUBCheck and fixture results](docx/CONFORMANCE.md)

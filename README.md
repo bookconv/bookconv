@@ -16,7 +16,6 @@ Run these commands from the extracted folder. In Windows PowerShell, replace `./
 ./bookconv convert book.epub book.md
 ./bookconv convert book.azw3 book.epub
 ./bookconv convert draft.md draft.epub --title "My Book"
-./bookconv convert manuscript.docx manuscript.epub
 ./bookconv info book.mobi
 ./bookconv batch ./books --to epub --out ./converted
 ```
@@ -27,6 +26,8 @@ Run these commands from the extracted folder. In Windows PowerShell, replace `./
 | Markdown (`.md`, `.markdown`) | EPUB |
 | Word (`.docx`) | EPUB |
 | Compatible DRM-free Kindle MOBI, AZW, AZW3, and PRC | EPUB or Markdown |
+
+DOCX import is available when [building the current source](DEVELOPMENT.md#build-from-source). Run `bookconv convert manuscript.docx manuscript.epub` with that build. The v0.1.0 archives predate DOCX support.
 
 `info` reads EPUB, DOCX, and Kindle metadata. Markdown exports with illustrations use a companion image folder.
 
@@ -68,6 +69,8 @@ Calibre's default EPUB conversion hit a reproducible splitting error on Gutenber
 The timed paths use bookconv's own readers and exporters. EPUB chapters are read in spine order and rendered to Markdown with local image exports. The Kindle reader decodes MOBI or KF8 records into a publication, which the EPUB writer packages directly. Calibre runs only as the comparison tool. [EPUB reader](src/epub.rs) · [Kindle reader](src/mobi/mod.rs) · [EPUB writer](src/epubwrite.rs)
 
 [EPUB per-book results](bench/baseline/results.csv) · [Kindle per-book results](bench/kindle-performance/results.csv) · [Kindle summary](bench/kindle-performance/summary.json) · [Markdown per-book results](bench/markdown-performance/results.csv) · [Markdown run conditions](bench/markdown-performance/run.json)
+
+A separate DOCX-to-EPUB benchmark ran five conversions per tool on each of two documents. Both finished 10/10. Bookconv used **0.108 s** total wall time and **4.7 MiB** median peak RSS. Calibre used **22.762 s** and **133.4 MiB**. The 210.7× wall-time ratio describes those two files on a host with variable background load. [DOCX run and reproduction](bench/README.md#docx-to-epub) · [Raw DOCX measurements](bench/docx/results.csv)
 
 ## Content fidelity
 
