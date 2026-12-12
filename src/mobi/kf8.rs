@@ -3,7 +3,7 @@
 
 use super::index::read_index;
 use super::{first_resource, metadata, raw_text, resources, u32be, Container, Header, NONE};
-use crate::publication::{Part, Publication, Style};
+use crate::publication::{Part, Publication, Style, TocEntry};
 use anyhow::Result;
 use regex::{bytes, Captures, Regex};
 
@@ -221,7 +221,11 @@ pub(super) fn build(c: &Container, main: &Header, h: &Header) -> Result<Publicat
                     (Some(fid), Some(off)) => resolve(fid, off),
                     _ => continue,
                 };
-                toc.push((label, href));
+                toc.push(TocEntry {
+                    label,
+                    href,
+                    depth: e.tag(4, 0).unwrap_or(0),
+                });
             }
         }
     }

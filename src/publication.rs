@@ -20,6 +20,13 @@ pub struct Resource {
     pub cover: bool,
 }
 
+pub struct TocEntry {
+    pub label: String,
+    pub href: String,
+    /// Zero for top-level entries, increasing by one for each nested level.
+    pub depth: usize,
+}
+
 pub struct Publication {
     pub title: String,
     pub authors: Vec<String>,
@@ -28,6 +35,6 @@ pub struct Publication {
     pub parts: Vec<Part>,
     pub styles: Vec<Style>,
     pub resources: Vec<Resource>,
-    /// (label, href) pairs in reading order.
-    pub toc: Vec<(String, String)>,
+    /// Entries in reading order.
+    pub toc: Vec<TocEntry>,
 }
