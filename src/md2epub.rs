@@ -195,7 +195,7 @@ fn relocate_fragments(bodies: &mut [String]) {
     }
 }
 
-fn media_type(ext: &str) -> Option<&'static str> {
+pub(crate) fn media_type(ext: &str) -> Option<&'static str> {
     Some(match ext {
         "png" => "image/png",
         "jpg" | "jpeg" => "image/jpeg",

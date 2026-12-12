@@ -1,6 +1,6 @@
 # Bookconv
 
-Convert EPUB, Markdown, and DRM-free Kindle ebooks on your computer. The CLI supports single books and parallel folder conversion.
+Convert EPUB, Markdown, Word documents, and DRM-free Kindle ebooks on your computer. The CLI supports single books and parallel folder conversion.
 
 ## Download and install
 
@@ -16,6 +16,7 @@ Run these commands with `bookconv` on your PATH. For a source build, use the exe
 bookconv convert book.epub book.md
 bookconv convert book.azw3 book.epub
 bookconv convert draft.md draft.epub --title "My Book"
+bookconv convert manuscript.docx manuscript.epub
 bookconv info book.mobi
 bookconv batch ./books --to epub --out ./converted
 ```
@@ -24,9 +25,10 @@ bookconv batch ./books --to epub --out ./converted
 | --- | --- |
 | EPUB | Markdown |
 | Markdown (`.md`, `.markdown`) | EPUB |
+| Word (`.docx`) | EPUB |
 | Compatible DRM-free Kindle MOBI, AZW, AZW3, and PRC | EPUB or Markdown |
 
-`info` reads EPUB and Kindle metadata. Markdown exports with illustrations use a companion image folder.
+`info` reads EPUB, DOCX, and Kindle metadata. Markdown exports with illustrations use a companion image folder.
 
 ## Browser interface
 
@@ -42,9 +44,10 @@ Open the address printed in your terminal. [Browser interface guide](web/README.
 
 ## Limitations
 
-- KFX, AZW4, PDF, and DOCX are unsupported. Bookconv cannot convert DRM-protected books or write Kindle formats.
+- KFX, AZW4, and PDF are unsupported. Bookconv cannot convert DRM-protected books or write Kindle or DOCX files.
 - Markdown exports drop ebook styles, embedded fonts, scripting, and complex layouts. CSS background images, standalone SVG artwork, media overlays, and interactive elements can be lost. Chapter navigation becomes document links and anchors, with missing destinations sometimes falling back to the start of a chapter.
 - Kindle-to-EPUB conversion rebuilds the EPUB. Legacy MOBI styling and pagination can change, and only recognized resource types are carried over.
+- DOCX import preserves the main story, heading navigation, common inline styles, links, numbered and bulleted lists, accessible image descriptions, tables with merged cells, and linked notes. It produces reflowable EPUB. Page layout, page headers and footers, embedded fonts, equations, and decorative picture bullets are outside this route’s current coverage.
 - Markdown-to-EPUB generates chapters from headings and applies its own stylesheet. Use the CLI to include supported local images referenced by a Markdown manuscript.
 
 ## Verified benchmarks against Calibre

@@ -5,6 +5,7 @@ const KIND_BY_EXT = {
   epub: "epub",
   md: "markdown",
   markdown: "markdown",
+  docx: "docx",
   mobi: "kindle",
   azw: "kindle",
   azw3: "kindle",

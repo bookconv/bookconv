@@ -50,13 +50,14 @@ const INPUT_FORMATS = new Map([
   ["epub", "epub"],
   ["md", "markdown"],
   ["markdown", "markdown"],
+  ["docx", "docx"],
   ["mobi", "kindle"],
   ["azw", "kindle"],
   ["azw3", "kindle"],
   ["prc", "kindle"],
 ]);
-const TARGETS = { epub: ["md"], markdown: ["epub"], kindle: ["epub", "md"] };
-const FORMAT_LABEL = { epub: "EPUB", markdown: "Markdown", kindle: "Kindle" };
+const TARGETS = { epub: ["md"], markdown: ["epub"], docx: ["epub"], kindle: ["epub", "md"] };
+const FORMAT_LABEL = { epub: "EPUB", markdown: "Markdown", docx: "DOCX", kindle: "Kindle" };
 const TARGET_LABEL = { epub: "EPUB", md: "Markdown" };
 
 const CONTENT_TYPES = {
@@ -569,7 +570,7 @@ function parseUpload(query) {
     throw new HttpError(
       415,
       `Unsupported file type${ext ? ` ".${ext.slice(0, 20).replace(/[^\p{L}\p{N}]/gu, "")}"` : ""}. ` +
-        "Supported: .epub, .md, .markdown, .mobi, .azw, .azw3, .prc.",
+        "Supported: .epub, .md, .markdown, .docx, .mobi, .azw, .azw3, .prc.",
     );
   }
   const base = safeBaseName(name);
@@ -668,7 +669,7 @@ async function apiConvert(req, res, query, signal) {
     const outPath = path.join(outDir, outName);
     // Absolute paths never look like flags; option values follow their flag as separate argv entries.
     const args = ["convert", inPath, outPath];
-    if (upload.format === "markdown") {
+    if (upload.format === "markdown" || upload.format === "docx") {
       for (const [flag, value] of options) if (value !== null) args.push(flag, value);
     }
     const result = await runBinary(args, { dir, signal });
