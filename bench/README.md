@@ -1,4 +1,4 @@
-# EPUB conversion benchmark
+# Conversion benchmarks
 
 See [Kindle corpus and EPUBCheck](KINDLE.md) for the paired Gutenberg Kindle editions and output conformance results.
 
@@ -42,3 +42,28 @@ One pass over all 300 EPUBs on an Apple M4 with macOS 27.0, using the original b
 | Calibre | 300 | 0 | 322.01 s | 920.4 ms | 103.4 MiB |
 
 [Per-book results](baseline/results.csv) · [Run metadata](baseline/run.json) · [Summary](baseline/summary.json)
+
+## MOBI and AZW3 to EPUB
+
+```sh
+mkdir -p bench/runs
+python3 corpus/fetch_kindle.py bench/runs/kindle-inputs.csv --expect bench/kindle-baseline/inputs.csv
+python3 bench/run.py --kindle
+```
+
+The runner verifies all 600 files against the pinned [Kindle input checksums](kindle-baseline/inputs.csv). Gutenberg uses the `.mobi` extension for both downloads. The file headers identify 300 as legacy MOBI and 300 as standalone KF8/AZW3. Both tools receive the original files and write EPUB using their default settings. Tool order alternates within each format.
+
+The Kindle summary reports each format separately. It calculates the speed ratio by dividing Calibre's summed wall time by bookconv's for the same successful input and repeat pairs. The conversion status measures exit code and output size. See the [separate EPUBCheck run](KINDLE.md#conformance-rerun) for bookconv output conformance.
+
+### Kindle baseline
+
+One pass over 600 inputs on an Apple M4 running macOS 27.0, using bookconv 0.1.0 built from `5448444` and Calibre 9.20.0. Other workloads on the Mac varied during the run. The figures describe this run under shared load.
+
+| Input | Converted (bookconv / Calibre) | Matched total time (bookconv / Calibre) | Calibre / bookconv time | Median peak RSS (bookconv / Calibre) |
+| --- | ---: | ---: | ---: | ---: |
+| MOBI | 300/300 · 299/300 | 14.24 s · 725.43 s | 51.0× | 9.8 MiB · 149.5 MiB |
+| AZW3 | 300/300 · 300/300 | 12.32 s · 691.02 s | 56.1× | 8.9 MiB · 132.4 MiB |
+
+The MOBI timing covers the 299 inputs both tools converted. Calibre's default EPUB output reported a `SplitError` on Project Gutenberg title 22167, and bookconv converted that input successfully. The bookconv binary and input checksums also match the separate EPUBCheck run, which reported zero errors and warnings for all 600 bookconv outputs. [Calibre failure log](kindle-performance/failures/1-pg22167-images-calibre.log) · [Bookconv conformance](KINDLE.md#conformance-rerun)
+
+[Per-input results](kindle-performance/results.csv) · [Run metadata](kindle-performance/run.json) · [Summary](kindle-performance/summary.json)

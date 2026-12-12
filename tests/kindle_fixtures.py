@@ -80,6 +80,21 @@ def body_parts(book):
     return [book.read(name).split(b"<body", 1)[1] for name in names]
 
 
+def check_xhtml_documents(book):
+    namespace = "{http://www.w3.org/1999/xhtml}"
+    for name in book.namelist():
+        if not re.fullmatch(r"OEBPS/part\d+\.xhtml", name):
+            continue
+        data = book.read(name)
+        doctype = re.search(br"<!doctype[^>]*>", data, re.I)
+        if doctype:
+            assert doctype[0] == b"<!DOCTYPE html>", (name, doctype[0])
+        root = ET.fromstring(data)
+        assert root.tag == f"{namespace}html", (name, root.tag)
+        title = root.findtext(f"{namespace}head/{namespace}title")
+        assert title and title.strip(), (name, "empty chapter title")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("samples", type=Path, help="libmobi tests/samples directory")
@@ -105,6 +120,7 @@ def main():
             expected = ncx_tree(ncx_entries(original))
             assert len(expected) == 2 and len(expected[1][1]) == 2
             check_navigation(converted, expected)
+            check_xhtml_documents(converted)
             combo_parts = body_parts(converted)
             assert len(combo_parts) == 3
         print("Nested TOC and combo: hierarchy matches the embedded original EPUB and targets resolve")
@@ -113,6 +129,17 @@ def main():
         assert infos["sample-unicode-uncompressed"]["Compression"] == "none"
         with ZipFile(outputs["sample-unicode-huffdic"]) as huff, ZipFile(outputs["sample-unicode-uncompressed"]) as raw:
             assert body_parts(huff) == body_parts(raw)
+            check_xhtml_documents(huff)
+            check_xhtml_documents(raw)
+            images = []
+            for edition in (huff, raw):
+                first = ET.fromstring(edition.read("OEBPS/part0001.xhtml"))
+                image = first.find(".//{http://www.w3.org/1999/xhtml}img")
+                assert image is not None and image.get("src"), "embedded combo image is missing"
+                images.append(edition.read(f"OEBPS/{image.attrib['src']}"))
+                charset = first.find(".//{http://www.w3.org/1999/xhtml}meta[@charset]")
+                assert charset is not None and charset.attrib["charset"].lower() == "utf-8"
+            assert images[0].startswith(b"\xff\xd8") and images[0] == images[1]
         print("HUFF/CDIC: both XHTML bodies match the uncompressed edition byte for byte")
 
         assert infos["sample-obfuscated-fonts"]["Format"] == "AZW3 (KF8)"
@@ -146,6 +173,10 @@ def main():
             subprocess.run([mobitool, "-s", "-o", work, sample], check=True)
             reference = Path(work) / "sample-obfuscated-fonts_markup/resource00000.otf"
             assert reference.read_bytes() == font
+            sample = args.samples / "sample-unicode-huffdic.mobi"
+            subprocess.run([mobitool, "-s", "-o", work, sample], check=True)
+            reference_image = Path(work) / "sample-unicode-huffdic_markup/resource00000.jpg"
+            assert reference_image.read_bytes() == images[0]
             print("libmobi comparison: both split sections preserve navigation, combo selects KF8, and font bytes match")
 
 

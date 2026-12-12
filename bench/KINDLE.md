@@ -2,6 +2,8 @@
 
 The Kindle corpus uses both editions that Project Gutenberg publishes for each of the [300 pinned titles](../corpus/manifest.csv). It attempts 300 older-Kindle downloads and 300 KF8 downloads. The edition label tracks the download link. The conversion results record the actual container and compression that bookconv detected.
 
+For a wall-time and memory comparison with Calibre on these inputs, see the [MOBI and AZW3 to EPUB benchmark](README.md#mobi-and-azw3-to-epub).
+
 Run from the repository root with Python 3.10+, Java 17+ and the [official EPUBCheck distribution](https://www.w3.org/publishing/epubcheck/docs/installation/). Extract the complete distribution so its `lib` folder sits next to `epubcheck.jar`.
 
 ```sh
@@ -31,3 +33,16 @@ The run used bookconv 0.1.0 built from `1fbae64` and EPUBCheck 5.4.0 on macOS ar
 EPUBCheck reported no fatal errors. It flagged XHTML parsing or schema errors (`RSC-005`) in all 300 legacy MOBI EPUBs and 52 KF8 EPUBs. Legacy markup in the MOBI outputs included obsolete `align`, `height`, and `width` attributes. Fragment-reference errors (`RSC-012`) occurred in 36 KF8 EPUBs. Some KF8 outputs had both errors.
 
 [Input checksums](kindle-baseline/inputs.csv) · [Per-file results](kindle-baseline/results.csv) · [Run metadata](kindle-baseline/run.json) · [Summary](kindle-baseline/summary.json)
+
+## Conformance rerun
+
+Bookconv built from `d601f53` converted the same 600 pinned editions. Official EPUBCheck 5.4.0 reported zero errors and zero warnings on all 600 EPUBs.
+
+| Edition | Converted | Clean | Warnings only | Errors |
+| --- | ---: | ---: | ---: | ---: |
+| Older Kindle (MOBI) | 300 / 300 | 300 | 0 | 0 |
+| Kindle KF8 (AZW3) | 300 / 300 | 300 | 0 | 0 |
+
+The legacy markup and TOC fixes brought the initial rerun to 597 clean EPUBs. The final three KF8 failures were `RSC-005` errors involving tables in paragraphs, a page-break marker directly inside a table row, and nested anchors. The targeted repairs preserve their text and link targets. A separate EPUBCheck pass also found zero errors or warnings in the four [libmobi fixture outputs](../tests/KINDLE.md).
+
+[Per-file results](kindle-conformance/results.csv) · [Run metadata](kindle-conformance/run.json) · [Summary](kindle-conformance/summary.json)

@@ -4,14 +4,178 @@
 use super::index::{read_index, toc_order};
 use super::{kf8_resources, metadata, raw_text, u32be, Container, Header, NONE};
 use crate::publication::{Part, Publication, Style, TocEntry};
+use crate::util::xml_escape;
 use anyhow::Result;
 use regex::{bytes, Captures, Regex};
+use std::ops::Range;
+use std::sync::LazyLock;
 
 fn find(hay: &[u8], needle: u8, from: usize) -> Option<usize> {
     hay.get(from..)?
         .iter()
         .position(|&b| b == needle)
         .map(|p| p + from)
+}
+
+/// KF8 can carry HTML or pre-HTML5 XHTML chapter headers. Make their document
+/// metadata EPUB-compatible without reserializing the body or its anchors.
+fn normalize_document(xhtml: &str, title: &str) -> String {
+    static DOCTYPE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r#"(?is)^(\u{feff}?\s*(?:<\?xml\s[^?]*\?>\s*)?(?:<!--.*?-->\s*)*)<!doctype\s+html\b(?:[^>"'\[]|"[^"]*"|'[^']*')*>"#).unwrap()
+    });
+    static HTML: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r#"(?is)<html(?:\s(?:[^>"']|"[^"]*"|'[^']*')*)?>"#).unwrap());
+    static ATTRIBUTES: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r#"\s+([^\s"'=<>/]+)\s*=\s*("[^"]*"|'[^']*')"#).unwrap());
+    static HEAD: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"(?is)(<head(?:\s[^>]*)?>)(.*?)(</head\s*>)").unwrap());
+    static META: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r#"(?is)<meta\b(?:[^>"']|"[^"]*"|'[^']*')*>"#).unwrap());
+    static TITLE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?is)<title(?:\s[^>]*?)?>(.*?)</title\s*>|<title\s*/>").unwrap()
+    });
+
+    let mut document = DOCTYPE.replace(xhtml, "${1}<!DOCTYPE html>").into_owned();
+    let html_start = HTML.find(&document).map(|root| root.start());
+    if let Some(root) = HTML.find(&document) {
+        if !ATTRIBUTES
+            .captures_iter(root.as_str())
+            .any(|attribute| &attribute[1] == "xmlns")
+        {
+            document.insert_str(root.end() - 1, " xmlns=\"http://www.w3.org/1999/xhtml\"");
+        }
+    }
+    if let Some(head) = HEAD.captures(&document) {
+        let contents = head.get(2).unwrap();
+        let mut normalized = META
+            .replace_all(contents.as_str(), |meta: &Captures| {
+                let tag = &meta[0];
+                let mut tag_out = tag.to_string();
+                if let Some(attribute) = ATTRIBUTES
+                    .captures_iter(tag)
+                    .find(|attribute| attribute[1].eq_ignore_ascii_case("charset"))
+                {
+                    let value = attribute.get(2).unwrap();
+                    let quoted = value.as_str();
+                    if !quoted[1..quoted.len() - 1].eq_ignore_ascii_case("utf-8") {
+                        tag_out.replace_range(value.range(), "\"utf-8\"");
+                    }
+                }
+                tag_out
+            })
+            .into_owned();
+        let range = match TITLE.captures(&normalized) {
+            Some(found)
+                if found
+                    .get(1)
+                    .is_some_and(|value| !value.as_str().trim().is_empty()) =>
+            {
+                None
+            }
+            Some(found) => Some(found.get(0).unwrap().range()),
+            None => Some(0..0),
+        };
+        if let Some(range) = range {
+            normalized.replace_range(range, &format!("<title>{}</title>", xml_escape(title)));
+        }
+        document.replace_range(contents.range(), &normalized);
+    }
+    if let Some(start) = html_start {
+        repair_structure(&mut document, start);
+    }
+    document
+}
+
+/// Repair narrowly scoped, well-formed XML imported from malformed HTML.
+/// Keep the original markup around these edits so links, styles and IDs survive.
+fn repair_structure(document: &mut String, start: usize) {
+    let source = &document[start..];
+    if !source.contains("<table") && !source.contains("</a>") {
+        return;
+    }
+    let Ok(tree) = roxmltree::Document::parse(source) else {
+        return;
+    };
+    const XHTML: &str = "http://www.w3.org/1999/xhtml";
+    let mut edits: Vec<(Range<usize>, &str)> = Vec::new();
+    for node in tree.descendants().filter(|node| node.is_element()) {
+        let tag = node.tag_name();
+        if tag.namespace() != Some(XHTML) {
+            continue;
+        }
+        let rename = match tag.name() {
+            "p" if node
+                .children()
+                .any(|child| child.has_tag_name((XHTML, "table"))) =>
+            {
+                "div"
+            }
+            "a" if node.attribute("href").is_none()
+                && node.attribute("id").is_some()
+                && node
+                    .ancestors()
+                    .skip(1)
+                    .any(|parent| parent.has_tag_name((XHTML, "a"))) =>
+            {
+                "span"
+            }
+            "div"
+                if node
+                    .attribute("id")
+                    .is_some_and(|id| id.starts_with("calibre_pb_"))
+                    && node
+                        .parent_element()
+                        .is_some_and(|parent| parent.has_tag_name((XHTML, "tr")))
+                    && node.children().all(|child| {
+                        child.is_text() && child.text().unwrap_or("").trim().is_empty()
+                    }) =>
+            {
+                let range = node.range();
+                edits.push((range.start..range.start, "<td>"));
+                edits.push((range.end..range.end, "</td>"));
+                continue;
+            }
+            _ => continue,
+        };
+
+        let range = node.range();
+        let markup = &source[range.clone()];
+        // Only rewrite the generated unprefixed XHTML spelling.
+        if markup
+            .strip_prefix('<')
+            .and_then(|text| text.strip_prefix(tag.name()))
+            .is_some_and(|rest| rest.starts_with([' ', '>', '/', '\n', '\t', '\r']))
+        {
+            edits.push((range.start + 1..range.start + 1 + tag.name().len(), rename));
+            if let Some(closing) = markup.rfind("</") {
+                let from = range.start + closing + 2;
+                edits.push((from..from + tag.name().len(), rename));
+            }
+        }
+    }
+    edits.sort_by_key(|(range, _)| (range.start, range.end));
+    for (range, replacement) in edits.into_iter().rev() {
+        document.replace_range(start + range.start..start + range.end, replacement);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::normalize_document;
+
+    #[test]
+    fn repairs_invalid_table_and_anchor_structure() {
+        let document = r##"<html xmlns="http://www.w3.org/1999/xhtml"><head><title>Test</title></head><body>
+<p id="note">Text<table><tbody><tr><td>Cell</td></tr><tr><div class="break" id="calibre_pb_1"></div></tr></tbody></table></p>
+<p><a href="#note">Note<span><a id="page1"></a></span></a></p></body></html>"##;
+        let xhtml = normalize_document(document, "Test");
+        assert!(xhtml.contains(r#"<div id="note">Text<table>"#));
+        assert!(xhtml.contains(r#"<tr><td><div class="break" id="calibre_pb_1"></div></td></tr>"#));
+        assert!(
+            xhtml.contains(r##"<a href="#note">Note<span><span id="page1"></span></span></a>"##)
+        );
+        assert!(roxmltree::Document::parse(&xhtml).is_ok());
+    }
 }
 
 pub(super) fn build(c: &Container, main: &Header, h: &Header) -> Result<Publication> {
@@ -204,12 +368,14 @@ pub(super) fn build(c: &Container, main: &Header, h: &Header) -> Result<Publicat
         }
     };
 
+    let (title, authors, language, identifier) = metadata(main, h);
+    let chapter_title = if title.is_empty() { "Untitled" } else { &title };
     let out_parts: Vec<Part> = decoded_parts
         .iter()
         .enumerate()
         .map(|(i, p)| Part {
             name: part_name(i),
-            xhtml: rewrite(p, true),
+            xhtml: normalize_document(&rewrite(p, true), chapter_title),
         })
         .collect();
     let styles: Vec<Style> = decoded_flows
@@ -253,7 +419,6 @@ pub(super) fn build(c: &Container, main: &Header, h: &Header) -> Result<Publicat
         }
     }
 
-    let (title, authors, language, identifier) = metadata(main, h);
     Ok(Publication {
         title,
         authors,
