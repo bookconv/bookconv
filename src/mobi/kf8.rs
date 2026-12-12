@@ -81,9 +81,9 @@ pub(super) fn build(c: &Container, main: &Header, h: &Header) -> Result<Publicat
     }
     let part_name = |i: usize| format!("part{:04}.xhtml", i + 1);
 
-    // Every id/name attribute in each part, by the position where it ends.
+    // Every id attribute in each part, by the position where it ends.
     let anchor_re =
-        bytes::Regex::new(r#"<[^<>]*\s(?:id|name)\s*=\s*["']([^"']*)["']"#).unwrap();
+        bytes::Regex::new(r#"<[^<>]*\sid\s*=\s*["']([^"']*)["']"#).unwrap();
     let anchors: Vec<Vec<(usize, String)>> = parts
         .iter()
         .map(|p| {
@@ -162,6 +162,8 @@ pub(super) fn build(c: &Container, main: &Header, h: &Header) -> Result<Publicat
     let pos_re = Regex::new(r"kindle:pos:fid:([0-9A-Va-v]+):off:([0-9A-Va-v]+)").unwrap();
     let embed_re =
         Regex::new(r#"kindle:embed:([0-9A-Va-v]+)(?:\?mime=[^"')\s]*)?"#).unwrap();
+    // A <meta> with only a content attribute is invalid and carries nothing.
+    let bare_meta_re = Regex::new(r#"<meta\s+content=(?:"[^"]*"|'[^']*')\s*/?>"#).unwrap();
     let aid_re = Regex::new(r#"\s+(?:aid|cid)=(?:"[^"]*"|'[^']*')"#).unwrap();
     let rewrite = |text: &str, strip_aid: bool| -> String {
         let t = pos_re.replace_all(text, |m: &Captures| resolve(b32(&m[1]), b32(&m[2])));
@@ -173,7 +175,8 @@ pub(super) fn build(c: &Container, main: &Header, h: &Header) -> Result<Publicat
         });
         let t = flow_re.replace_all(&t, |m: &Captures| flow_name(b32(&m[1])).unwrap_or_default());
         if strip_aid {
-            aid_re.replace_all(&t, "").into_owned()
+            let t = aid_re.replace_all(&t, "");
+            bare_meta_re.replace_all(&t, "").into_owned()
         } else {
             t.into_owned()
         }

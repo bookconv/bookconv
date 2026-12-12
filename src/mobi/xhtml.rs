@@ -312,6 +312,10 @@ pub fn body_xhtml(html: &str) -> String {
                             list.push((an.to_string(), a.value.to_string()));
                         }
                     }
+                    // An anchor with no attributes and no content is leftover debris.
+                    if tag == "a" && list.is_empty() && node.children.borrow().is_empty() {
+                        continue;
+                    }
                     let new_tag = open_tag(&mut out, tag, &node, &list);
                     if void {
                         out.push_str("/>");
