@@ -1,0 +1,10 @@
+fixture,epubcheck_version,fatals,errors,warnings,codes
+sample-cp1252,5.4.0,0,0,0,
+sample-dict-fileversion4,5.4.0,0,0,0,
+sample-dict-infl2,5.4.0,0,0,0,
+sample-multimedia,5.4.0,0,0,0,
+sample-ncx,5.4.0,0,0,0,
+sample-obfuscated-fonts,5.4.0,0,0,0,
+sample-textread,5.4.0,0,0,0,
+sample-unicode-huffdic,5.4.0,0,0,0,
+sample-unicode-uncompressed,5.4.0,0,0,0,

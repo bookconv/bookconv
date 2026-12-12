@@ -106,6 +106,7 @@ After integrating the Kindle reader changes, all 600 corpus outputs again passed
 | HUFF/CDIC | The XHTML bodies from a real compressed MOBI fixture match those from its uncompressed counterpart byte for byte. [Fixture verification](tests/KINDLE.md) |
 | MOBI/KF8 combo files | The combo fixture's XHTML matches the standalone KF8 rendition. Both split renditions preserve the original navigation hierarchy. [Fixture verification](tests/KINDLE.md) |
 | Embedded fonts | A font extracted from a DRM-free AZW3 matches libmobi's decoded bytes. The EPUB manifest identifies the font and the stylesheet references the packaged file. [Fixture verification](tests/KINDLE.md) |
+| Embedded bitmap artwork | The real libmobi fixture retains all decoded pixels as PNG and passes EPUBCheck. The Calibre 9.20.0 output on the same fixture requires a fallback for its BMP. [Artwork and conformance audit](bench/KINDLE.md#embedded-bitmap-artwork) |
 
 The Gutenberg Kindle corpus uses PalmDOC. The separate libmobi fixtures exercise HUFF/CDIC, combo packaging, nested navigation, and embedded fonts.
 
