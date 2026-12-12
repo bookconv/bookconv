@@ -34,20 +34,34 @@ struct Chapter {
     body: String,
 }
 
-/// Split leading `---` front matter into simple key/value pairs.
-fn front_matter(md: &str) -> (HashMap<String, String>, &str) {
+fn scalar(value: &str) -> String {
+    let value = value.trim();
+    match value.strip_prefix('"').and_then(|v| v.strip_suffix('"')) {
+        Some(inner) => inner.replace("\\\"", "\"").replace("\\\\", "\\"),
+        None => value.trim_matches('"').trim_matches('\'').to_string(),
+    }
+}
+
+/// Read the scalars and block sequences used in bookconv front matter.
+fn front_matter(md: &str) -> (HashMap<String, Vec<String>>, &str) {
     let mut map = HashMap::new();
     let Some(rest) = md.strip_prefix("---\n").or_else(|| md.strip_prefix("---\r\n")) else {
         return (map, md);
     };
     let mut offset = 0;
+    let mut sequence = None;
     for line in rest.split_inclusive('\n') {
         if line.trim_end() == "---" {
             return (map, &rest[offset + line.len()..]);
         }
-        if let Some((k, v)) = line.split_once(':') {
-            let v = v.trim().trim_matches('"').trim_matches('\'');
-            map.insert(k.trim().to_lowercase(), v.to_string());
+        if let Some(item) = line.trim_start().strip_prefix("- ") {
+            if let Some(values) = sequence.as_ref().and_then(|key| map.get_mut(key)) {
+                Vec::push(values, scalar(item));
+            }
+        } else if let Some((k, v)) = line.split_once(':') {
+            let key = k.trim().to_lowercase();
+            sequence = v.trim().is_empty().then(|| key.clone());
+            map.insert(key, if sequence.is_some() { Vec::new() } else { vec![scalar(v)] });
         }
         offset += line.len();
     }
@@ -139,6 +153,7 @@ pub fn convert(
     out: &Path,
 ) -> Result<Stats> {
     let (fm, text) = front_matter(md);
+    let value = |key| fm.get(key).and_then(|values| values.first()).cloned();
     let first_h1 = text
         .lines()
         .find(|l| l.starts_with("# "))
@@ -146,15 +161,16 @@ pub fn convert(
     let title = opts
         .title
         .clone()
-        .or_else(|| fm.get("title").cloned())
+        .or_else(|| value("title"))
         .or(first_h1)
         .unwrap_or_else(|| fallback_title.to_string());
-    let author = opts.author.clone().or_else(|| fm.get("author").cloned());
+    let authors = opts.author.as_ref().map(std::slice::from_ref)
+        .or_else(|| fm.get("author").map(Vec::as_slice)).unwrap_or_default();
     let lang = opts
         .language
         .clone()
-        .or_else(|| fm.get("language").cloned())
-        .or_else(|| fm.get("lang").cloned())
+        .or_else(|| value("language"))
+        .or_else(|| value("lang"))
         .unwrap_or_else(|| "en".to_string());
 
     let chapters = split_chapters(text, &title);
@@ -251,8 +267,18 @@ pub fn convert(
 <dc:title>{etitle}</dc:title>\n\
 <dc:language>{elang}</dc:language>\n"
     ));
-    if let Some(a) = &author {
+    for a in authors {
         opf.push_str(&format!("<dc:creator>{}</dc:creator>\n", xml_escape(a)));
+    }
+    for (key, role) in [("translator", "trl"), ("editor", "edt")] {
+        for (index, name) in fm.get(key).into_iter().flatten().enumerate() {
+            let id = format!("{key}-{index}");
+            opf.push_str(&format!(
+                "<dc:contributor id=\"{id}\">{}</dc:contributor>\n\
+                 <meta refines=\"#{id}\" property=\"role\" scheme=\"marc:relators\">{role}</meta>\n",
+                xml_escape(name)
+            ));
+        }
     }
     opf.push_str(&format!(
         "<meta property=\"dcterms:modified\">{}</meta>\n</metadata>\n<manifest>\n\

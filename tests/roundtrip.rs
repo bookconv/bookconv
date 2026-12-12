@@ -49,6 +49,23 @@ fn markdown_to_epub_and_back() {
 }
 
 #[test]
+fn contributor_credits_round_trip_without_joining_names() {
+    let dir = tmp("credits");
+    let source = dir.join("credits.md");
+    let epub = dir.join("credits.epub");
+    let output = dir.join("output.md");
+    let front = "---\nauthor:\n  - \"Doe, Jane\"\n  - \"Smith: Pat\"\ntranslator: \"Terry & Co.\"\neditor: \"Alex Smith\"\n";
+    std::fs::write(&source, format!("{front}---\n\n# Chapter\n\nText.")).unwrap();
+    convert_file(&source, &epub, &Options::default()).unwrap();
+    let book = Book::open(&epub).unwrap();
+    assert_eq!(book.authors, ["Doe, Jane", "Smith: Pat"]);
+    assert_eq!(book.translators, ["Terry & Co."]);
+    assert_eq!(book.editors, ["Alex Smith"]);
+    convert_file(&epub, &output, &Options::default()).unwrap();
+    assert!(std::fs::read_to_string(output).unwrap().contains(front.trim_start_matches("---\n")));
+}
+
+#[test]
 fn garbage_input_gives_clear_error() {
     let dir = tmp("garbage");
     let bad = dir.join("bad.epub");

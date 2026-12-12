@@ -309,7 +309,10 @@ fn find_body(doc: &Handle) -> Option<Handle> {
 /// Parse an HTML fragment and return the inside of its body as XHTML.
 /// Uses an explicit stack so deeply nested tag soup cannot overflow the stack.
 pub fn body_xhtml(html: &str) -> String {
-    let dom = parse_document(RcDom::default(), ParseOpts::default()).one(html.to_string());
+    // Old Kindle markup writes a line break as `<br></br>`. An HTML parser
+    // reads the stray end tag as a second break, doubling every line gap.
+    let single_breaks = html.replace("</br>", "").replace("</BR>", "");
+    let dom = parse_document(RcDom::default(), ParseOpts::default()).one(single_breaks);
     let mut out = String::with_capacity(html.len() + html.len() / 8);
     let Some(body) = find_body(&dom.document) else {
         return out;
