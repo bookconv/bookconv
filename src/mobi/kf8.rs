@@ -4,14 +4,81 @@
 use super::index::{read_index, toc_order};
 use super::{first_resource, metadata, raw_text, resources, u32be, Container, Header, NONE};
 use crate::publication::{Part, Publication, Style, TocEntry};
+use crate::util::xml_escape;
 use anyhow::Result;
 use regex::{bytes, Captures, Regex};
+use std::sync::LazyLock;
 
 fn find(hay: &[u8], needle: u8, from: usize) -> Option<usize> {
     hay.get(from..)?
         .iter()
         .position(|&b| b == needle)
         .map(|p| p + from)
+}
+
+/// KF8 can carry HTML or pre-HTML5 XHTML chapter headers. Make their document
+/// metadata EPUB-compatible without reserializing the body or its anchors.
+fn normalize_document(xhtml: &str, title: &str) -> String {
+    static DOCTYPE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r#"(?is)^(\u{feff}?\s*(?:<\?xml\s[^?]*\?>\s*)?(?:<!--.*?-->\s*)*)<!doctype\s+html\b(?:[^>"'\[]|"[^"]*"|'[^']*')*>"#).unwrap()
+    });
+    static HTML: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r#"(?is)<html(?:\s(?:[^>"']|"[^"]*"|'[^']*')*)?>"#).unwrap());
+    static ATTRIBUTES: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r#"\s+([^\s"'=<>/]+)\s*=\s*("[^"]*"|'[^']*')"#).unwrap());
+    static HEAD: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"(?is)(<head(?:\s[^>]*)?>)(.*?)(</head\s*>)").unwrap());
+    static META: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r#"(?is)<meta\b(?:[^>"']|"[^"]*"|'[^']*')*>"#).unwrap());
+    static TITLE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?is)<title(?:\s[^>]*?)?>(.*?)</title\s*>|<title\s*/>").unwrap()
+    });
+
+    let mut document = DOCTYPE.replace(xhtml, "${1}<!DOCTYPE html>").into_owned();
+    if let Some(root) = HTML.find(&document) {
+        if !ATTRIBUTES
+            .captures_iter(root.as_str())
+            .any(|attribute| &attribute[1] == "xmlns")
+        {
+            document.insert_str(root.end() - 1, " xmlns=\"http://www.w3.org/1999/xhtml\"");
+        }
+    }
+    if let Some(head) = HEAD.captures(&document) {
+        let contents = head.get(2).unwrap();
+        let mut normalized = META
+            .replace_all(contents.as_str(), |meta: &Captures| {
+                let tag = &meta[0];
+                let mut tag_out = tag.to_string();
+                if let Some(attribute) = ATTRIBUTES
+                    .captures_iter(tag)
+                    .find(|attribute| attribute[1].eq_ignore_ascii_case("charset"))
+                {
+                    let value = attribute.get(2).unwrap();
+                    let quoted = value.as_str();
+                    if !quoted[1..quoted.len() - 1].eq_ignore_ascii_case("utf-8") {
+                        tag_out.replace_range(value.range(), "\"utf-8\"");
+                    }
+                }
+                tag_out
+            })
+            .into_owned();
+        let range = match TITLE.captures(&normalized) {
+            Some(found)
+                if found
+                    .get(1)
+                    .is_some_and(|value| !value.as_str().trim().is_empty()) =>
+            {
+                None
+            }
+            Some(found) => Some(found.get(0).unwrap().range()),
+            None => Some(0..0),
+        };
+        if let Some(range) = range {
+            normalized.replace_range(range, &format!("<title>{}</title>", xml_escape(title)));
+        }
+        document.replace_range(contents.range(), &normalized);
+    }
+    document
 }
 
 pub(super) fn build(c: &Container, main: &Header, h: &Header) -> Result<Publication> {
@@ -182,12 +249,14 @@ pub(super) fn build(c: &Container, main: &Header, h: &Header) -> Result<Publicat
         }
     };
 
+    let (title, authors, language, identifier) = metadata(main, h);
+    let chapter_title = if title.is_empty() { "Untitled" } else { &title };
     let out_parts: Vec<Part> = decoded_parts
         .iter()
         .enumerate()
         .map(|(i, p)| Part {
             name: part_name(i),
-            xhtml: rewrite(p, true),
+            xhtml: normalize_document(&rewrite(p, true), chapter_title),
         })
         .collect();
     let styles: Vec<Style> = decoded_flows
@@ -231,7 +300,6 @@ pub(super) fn build(c: &Container, main: &Header, h: &Header) -> Result<Publicat
         }
     }
 
-    let (title, authors, language, identifier) = metadata(main, h);
     Ok(Publication {
         title,
         authors,

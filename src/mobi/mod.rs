@@ -448,9 +448,12 @@ pub fn info(path: &Path) -> Result<Info> {
     })
 }
 
-/// Record number where resources begin. In combo files the KF8 header may
-/// give this relative to the file or to its own section, so test both.
+/// Combo files share the resources addressed by the first (MOBI) header.
 pub(crate) fn first_resource(c: &Container, main: &Header, kf8: Option<&Header>) -> usize {
+    let shared_start = main.first_resource as usize;
+    if kf8.is_some_and(|header| shared_start > 0 && shared_start < header.start) {
+        return shared_start;
+    }
     let looks_right = |i: usize| -> bool {
         c.record(i).map_or(false, |r| {
             sniff(r).is_some()
