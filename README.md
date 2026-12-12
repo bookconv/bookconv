@@ -94,6 +94,8 @@ A separate release audit converted 300 Markdown manuscripts to EPUB. EPUBCheck r
 
 The [audit of the timed builds](bench/FIDELITY.md#performance-build-baseline) found 99.98% EPUB text token retention and 100% text token retention on matched Kindle conversions. The measurements cover normalized text and image bytes. Page layout and visual similarity are outside their scope.
 
+After integrating the Kindle reader changes, all 600 corpus outputs again passed EPUBCheck 5.4.0 without warnings. The audit found **1,820 legacy MOBI body links** and **30 contents links** now pointing to the next page. Across both editions, all reading-order body text matched after whitespace normalization, all packaged assets matched byte for byte, and every internal content or contents link resolved. [Kindle integration audit](bench/KINDLE.md#kindle-reader-integration)
+
 ## What has been verified
 
 | Work | Evidence |

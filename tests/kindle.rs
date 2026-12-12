@@ -401,3 +401,124 @@ fn a_dictionary_sized_book_is_grouped_and_its_links_still_resolve() {
     assert_eq!(entries, 2100);
     assert_eq!(breaks + files, 2101);
 }
+
+/// Text of a two-page book where the first page links to `filepos` = the
+/// byte offset of `marker` in the text.
+fn with_link_to(template: &str, marker: &str) -> Vec<u8> {
+    let pos = template.find(marker).expect("marker missing");
+    template.replace("XXXXXXXXXX", &format!("{pos:010}")).into_bytes()
+}
+
+#[test]
+fn a_target_at_the_end_of_a_page_opens_the_next_page() {
+    // The link points at the spacing just before the page break, as real files do.
+    let text = with_link_to(
+        "<html><body><p>Contents: <a filepos=XXXXXXXXXX>Chapter Two</a></p><p>End of one.</p>\
+<br><br><hr><mbp:pagebreak/><h1>Chapter Two</h1><p>Text.</p></body></html>",
+        "<br><br><hr>",
+    );
+    let (epub, p1) = convert_text("trailing", &text);
+    let href = p1.split("href=\"").nth(2).unwrap().split('"').next().unwrap().to_string();
+    assert!(href.starts_with("part0002.xhtml#filepos"), "{href}");
+    let anchor = href.split('#').nth(1).unwrap();
+    let p2 = read_zip(&epub, "OEBPS/part0002.xhtml");
+    assert!(p2.contains(&format!("<span id=\"{anchor}\"></span><h1>Chapter Two</h1>")), "{p2}");
+    assert!(!p1.contains(&format!("id=\"{anchor}\"")), "{p1}");
+}
+
+#[test]
+fn prose_containing_filepos_or_recindex_is_untouched() {
+    let (_, p) = convert_text(
+        "markers",
+        b"<html><body><p>Use filepos=300 and recindex=1 in your markup.</p>\
+<p><img recindex=\"1\"></p></body></html>",
+    );
+    assert!(p.contains("Use filepos=300 and recindex=1 in your markup."), "{p}");
+    // An unresolvable position attribute is dropped, not written into the page.
+    let (_, p2) = convert_text(
+        "placeholder",
+        b"<html><body><p><a href=\"https://example.org/\" filepos=XXXXXXXXXX>site</a></p></body></html>",
+    );
+    assert!(p2.contains("<a href=\"https://example.org/\">site</a>"), "{p2}");
+    assert!(p.contains("src=\"images/img0001.png\""), "{p}");
+}
+
+#[test]
+fn a_book_cannot_point_an_image_outside_itself() {
+    let (_, p) = convert_text(
+        "inject",
+        b"<html><body><p><img data-bookconv-src=\"http://evil.example/t.png?id=1\">\
+<img data-bookconv-src=\"../../etc/passwd\"><img data-bookconv-src=\"images/../x.png\">\
+<img data-bookconv-src=\"http://evil.example/t.png\" recindex=\"1\"></p></body></html>",
+    );
+    assert!(!p.contains("evil.example") && !p.contains("passwd") && !p.contains(".."), "{p}");
+    // The last image has a real resource; it resolves to that and nothing else.
+    assert_eq!(p.matches("<img").count(), 1, "{p}");
+    assert!(p.contains("<img src=\"images/img0001.png\"/>"), "{p}");
+}
+
+#[test]
+fn links_survive_in_their_less_common_forms() {
+    let text = with_link_to(
+        "<html><body><p><a href=\"stale.html#x\" filepos=XXXXXXXXXX>first</a> \
+<a href=\"#named\">by name</a> <a href=\"//example.org/a\">relative scheme</a> \
+<a href=\"www.example.org\">bare</a> <a href=\"#nowhere\">dangling</a></p>\
+<mbp:pagebreak/><h1>Two</h1><p><a name=\"named\"></a>Target.</p>\
+<p id=\"dup\">one</p><p id=\"dup\">two</p><p id=\"has space\">three</p></body></html>",
+        "<h1>Two</h1>",
+    );
+    let (epub, p1) = convert_text("linkforms", &text);
+    let p2 = read_zip(&epub, "OEBPS/part0002.xhtml");
+    // `filepos` wins over a stale file name written before it.
+    assert!(p1.contains("href=\"part0002.xhtml#filepos") && !p1.contains("stale.html"), "{p1}");
+    // A link to a named anchor on another page follows it there.
+    assert!(p1.contains("<a href=\"part0002.xhtml#named\">by name</a>"), "{p1}");
+    assert!(p2.contains("id=\"named\""), "{p2}");
+    assert!(p1.contains("href=\"https://example.org/a\""), "{p1}");
+    assert!(p1.contains("href=\"http://www.example.org\""), "{p1}");
+    // A link to an id that does not exist stops being a link but keeps its text.
+    assert!(p1.contains("<a>dangling</a>"), "{p1}");
+    // Repeated ids keep the first; ids cannot contain spaces.
+    assert_eq!(p2.matches("id=\"dup\"").count(), 1, "{p2}");
+    assert!(p2.contains("id=\"has_space\""), "{p2}");
+}
+
+#[test]
+fn an_unclosed_guide_does_not_swallow_the_book() {
+    let mut text = String::from("<html><body><guide><reference type=\"toc\" title=\"Contents\">");
+    for i in 0..200 {
+        text.push_str(&format!("<p>Paragraph number {i} of the real book text.</p>"));
+    }
+    text.push_str("</body></html>");
+    let (_, p) = convert_text("guide", text.as_bytes());
+    assert!(p.contains("Paragraph number 0 of") && p.contains("Paragraph number 199 of"), "{}", &p[..p.len().min(600)]);
+}
+
+#[test]
+fn tag_soup_with_many_unclosed_formatting_tags_stays_fast() {
+    // Without a nesting cap the parser re-opens every unclosed tag around each
+    // paragraph: 400 x 2,000 here, which took many seconds and hundreds of MB.
+    let mut text = String::from("<html><body>");
+    for i in 0..400 {
+        text.push_str(&format!("<font size={}>", i % 7 + 1));
+    }
+    for i in 0..2000 {
+        text.push_str(&format!("<p>para {i}"));
+    }
+    text.push_str("</body></html>");
+    let start = std::time::Instant::now();
+    let (_, p) = convert_text("soup", text.as_bytes());
+    assert!(start.elapsed().as_secs() < 20, "took {:?}", start.elapsed());
+    assert!(p.contains("para 0") && p.contains("para 1999"));
+
+    // One tag with tens of thousands of attributes is dropped, not parsed.
+    let mut text = String::from("<html><body><p ");
+    for i in 0..40_000 {
+        text.push_str(&format!("a{i}=\"1\" "));
+    }
+    text.push_str(">after</p><p>kept</p></body></html>");
+    let start = std::time::Instant::now();
+    let (_, p) = convert_text("attrs", text.as_bytes());
+    assert!(start.elapsed().as_secs() < 20, "took {:?}", start.elapsed());
+    assert!(p.contains("after") && p.contains("<p>kept</p>"), "{p}");
+}
