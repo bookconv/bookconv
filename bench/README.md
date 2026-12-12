@@ -94,3 +94,24 @@ The repetitions compare startup-inclusive wall time and process peak memory on t
 The recorded release build from `2a1b024` and Calibre 9.20.0 each finished 10 of 10 conversions. On the Apple M4 host, total wall time was 0.108 s for Bookconv and 22.762 s for Calibre. Median peak RSS was 4.7 MiB and 133.4 MiB, respectively. Other workloads shared the host. [Inputs](docx/inputs.csv) · [Per-attempt results](docx/results.csv) · [Summary](docx/summary.json) · [Run metadata](docx/run.json)
 
 [EPUBCheck and fixture results](docx/CONFORMANCE.md)
+
+## FictionBook to EPUB
+
+The benchmark uses eight full-length Project Gutenberg books from the pinned EPUB corpus. Calibre 9.20.0 generated the corresponding FB2 inputs before timing. The repository’s authored Russian field journal adds two inputs, an UTF-8 FB2 and the same text in a Windows-1251 FB2.ZIP. [Inputs and hashes](fb2/inputs.csv) · [Gutenberg corpus provenance](../corpus/README.md)
+
+Restore the pinned EPUB inputs, then run the following commands with Calibre 9.20.0 and a release build of Bookconv. The preparation script normalizes the date and random ID that Calibre writes to its FB2 document metadata and sorts its embedded binary blocks by ID. Resource export can vary with the Calibre build and its rendering environment. The harness verifies all input hashes before timing.
+
+```sh
+mkdir -p bench/runs
+python3 bench/fb2/prepare.py bench/runs/fb2-inputs > bench/runs/fb2-inputs.csv
+python3 bench/run.py --fb2 --books-dir bench/runs/fb2-inputs \
+  --repeats 3 --out-dir bench/runs/fb2-performance
+python3 bench/fb2/audit.py --epubcheck /path/to/epubcheck.jar \
+  --books-dir bench/runs/fb2-inputs --out-dir bench/runs/fb2-audit
+```
+
+The benchmark times fresh processes, including startup and writing the EPUB. Calibre runs with EPUB 3 selected and its default generated cover disabled. Each converter receives the same input bytes. The audit separately converts each input once, checks EPUB conformance and compares the outputs against the FB2 source.
+
+The Bookconv release build from `5c19dc6` and Calibre 9.20.0 each finished 30 of 30 conversions on the Apple M4 host. Bookconv took 0.949 s total and 7.2 MiB median peak RSS. Calibre took 95.250 s total and 171.4 MiB. The ratio was 100.3× across these inputs. [Raw measurements](fb2/results.csv) · [Summary](fb2/summary.json) · [Run metadata](fb2/run.json)
+
+[EPUBCheck and content fidelity results](fb2/CONFORMANCE.md)

@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>bookconv: convert EPUB, Markdown, DOCX and Kindle books on this computer</title>
-  <meta name="description" content="Convert EPUB to Markdown, Markdown and DOCX to EPUB, and Kindle books (MOBI, AZW, AZW3, PRC) to EPUB or Markdown. The conversion runs on this computer and your files stay on it.">
+  <title>bookconv: convert EPUB, Markdown, DOCX, FictionBook and Kindle books on this computer</title>
+  <meta name="description" content="Convert EPUB to Markdown, Markdown, DOCX, and FictionBook to EPUB, and Kindle books (MOBI, AZW, AZW3, PRC) to EPUB or Markdown. The conversion runs on this computer and your files stay on it.">
   <meta name="color-scheme" content="light dark">
   <meta name="theme-color" content="#f0f6f1" media="(prefers-color-scheme: light)">
   <meta name="theme-color" content="#0c120e" media="(prefers-color-scheme: dark)">
@@ -49,7 +49,7 @@
 
     <div class="intro">
       <h1>Convert ebooks</h1>
-      <p class="lede">EPUB to Markdown, Markdown and DOCX to EPUB, and Kindle books to either. Files are read by the <span translate="no">bookconv</span> program on this computer and are not sent anywhere else.</p>
+      <p class="lede">EPUB to Markdown, Markdown, DOCX, and FictionBook to EPUB, and Kindle books to either. Files are read by the <span translate="no">bookconv</span> program on this computer and are not sent anywhere else.</p>
     </div>
 
     <div class="notice notice-server" id="server-notice" role="alert" hidden>
@@ -73,7 +73,7 @@
 
     <section class="drop" id="drop" aria-labelledby="drop-title">
       <input class="sr-only" type="file" id="file-input" multiple
-             accept=".epub,.md,.markdown,.docx,.mobi,.azw,.azw3,.prc,application/epub+zip,text/markdown">
+             accept=".epub,.md,.markdown,.docx,.fb2,.fb2.zip,.mobi,.azw,.azw3,.prc,application/epub+zip,text/markdown">
       <div class="drop-text">
         <h2 class="drop-title" id="drop-title">Drop books here</h2>
         <p class="drop-hint">A folder adds every book inside it. You can also paste books.</p>
@@ -89,7 +89,7 @@
         </label>
       </div>
       <p class="drop-types">
-        <span translate="no">EPUB, Markdown, DOCX, MOBI, AZW, AZW3, PRC.</span>
+        <span translate="no">EPUB, Markdown, DOCX, FB2, FB2.ZIP, MOBI, AZW, AZW3, PRC.</span>
         <span>Up to 300&nbsp;MB each.</span>
       </p>
     </section>
@@ -144,6 +144,11 @@
               </tr>
               <tr>
                 <th scope="row">DOCX</th>
+                <td><span class="sr-only">Not offered</span></td>
+                <td><svg class="icon yes" aria-hidden="true"><use href="#i-check"/></svg><span class="sr-only">Yes</span></td>
+              </tr>
+              <tr>
+                <th scope="row">FictionBook <span class="sub" translate="no">FB2, FB2.ZIP</span></th>
                 <td><span class="sr-only">Not offered</span></td>
                 <td><svg class="icon yes" aria-hidden="true"><use href="#i-check"/></svg><span class="sr-only">Yes</span></td>
               </tr>

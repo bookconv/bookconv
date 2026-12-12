@@ -25,11 +25,12 @@ Run these commands from the extracted folder. In Windows PowerShell, replace `./
 | EPUB | Markdown |
 | Markdown (`.md`, `.markdown`) | EPUB |
 | Word (`.docx`) | EPUB |
+| FictionBook 2 (`.fb2`, `.fb2.zip`) | EPUB |
 | Compatible DRM-free Kindle MOBI, AZW, AZW3, and PRC | EPUB or Markdown |
 
-DOCX import is available when [building the current source](DEVELOPMENT.md#build-from-source). Run `bookconv convert manuscript.docx manuscript.epub` with that build. The v0.1.0 archives predate DOCX support.
+DOCX and FictionBook import are available when [building the current source](DEVELOPMENT.md#build-from-source). Run `bookconv convert manuscript.docx manuscript.epub` or `bookconv convert novel.fb2.zip novel.epub`. The v0.1.0 archives predate both routes.
 
-`info` reads EPUB, DOCX, and Kindle metadata. Markdown exports with illustrations use a companion image folder.
+`info` reads EPUB, DOCX, FictionBook, and Kindle metadata. Markdown exports with illustrations use a companion image folder.
 
 ## Browser interface
 
@@ -45,10 +46,11 @@ Open the address printed in your terminal, usually `http://127.0.0.1:4173/`. Kee
 
 ## Limitations
 
-- KFX, AZW4, and PDF are unsupported. Bookconv cannot convert DRM-protected books or write Kindle or DOCX files.
+- KFX, AZW4, and PDF are unsupported. Bookconv cannot convert DRM-protected books or write Kindle, DOCX, or FictionBook files.
 - Markdown exports drop ebook styles, embedded fonts, scripting, and complex layouts. CSS background images, standalone SVG artwork, media overlays, and interactive elements can be lost. Chapter navigation becomes document links and anchors, with missing destinations sometimes falling back to the start of a chapter.
 - Kindle-to-EPUB conversion rebuilds the EPUB. Legacy MOBI styling and pagination can change, and only recognized resource types are carried over. Some old PalmDoc inputs with legacy attributes or BMP images can still produce EPUBCheck errors.
 - DOCX import preserves the main story, heading navigation, common inline styles, links, numbered and bulleted lists, accessible image descriptions, tables with merged cells, and linked notes. It produces reflowable EPUB. Page layout, page headers and footers, embedded fonts, equations, and decorative picture bullets are outside this route’s current coverage.
+- FictionBook 2 import preserves nested chapter navigation, linked notes, verse, tables, contributor metadata, and embedded raster images. Each ZIP must contain a single FB2 book. This route uses its own stylesheet and skips unsupported binary assets.
 - Markdown-to-EPUB generates chapters from headings and applies its own stylesheet. Scripted and interactive manuscripts are outside the supported conversion profile. Use the CLI to include supported local images referenced by a Markdown manuscript.
 
 ## Verified benchmarks against Calibre
@@ -71,6 +73,8 @@ The timed paths use bookconv's own readers and exporters. EPUB chapters are read
 [EPUB per-book results](bench/baseline/results.csv) · [Kindle per-book results](bench/kindle-performance/results.csv) · [Kindle summary](bench/kindle-performance/summary.json) · [Markdown per-book results](bench/markdown-performance/results.csv) · [Markdown run conditions](bench/markdown-performance/run.json)
 
 A separate DOCX-to-EPUB benchmark ran five conversions per tool on each of two documents. Both finished 10/10. Bookconv used **0.108 s** total wall time and **4.7 MiB** median peak RSS. Calibre used **22.762 s** and **133.4 MiB**. The 210.7× wall-time ratio describes those two files on a host with variable background load. [DOCX run and reproduction](bench/README.md#docx-to-epub) · [Raw DOCX measurements](bench/docx/results.csv)
+
+On ten FB2 inputs, Bookconv and Calibre each completed **30/30** conversions. Bookconv took **0.949 s** total and used **7.2 MiB** median peak RSS. Calibre took **95.250 s** and used **171.4 MiB**. The **100.3×** wall-time ratio covers eight Gutenberg books derived from the pinned EPUB corpus and two encodings of the authored fixture. All ten Bookconv EPUBs passed EPUBCheck with zero errors and warnings. [FictionBook benchmark](bench/README.md#fictionbook-to-epub) · [Fidelity and EPUBCheck results](bench/fb2/CONFORMANCE.md)
 
 ## Content fidelity
 

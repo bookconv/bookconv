@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FictionBook xmlns="http://www.gribuser.ru/xml/fictionbook/2.0" xmlns:l="http://www.w3.org/1999/xlink">
+  <description>
+    <title-info>
+      <genre>prose_contemporary</genre>
+      <author><first-name>Анна</first-name><last-name>Река</last-name></author>
+      <author><nickname>Смотритель</nickname></author>
+      <book-title>Записки у реки</book-title>
+      <annotation><p>Полевой дневник о весенней реке.</p></annotation>
+      <keywords>река, птицы</keywords>
+      <coverpage><image l:href="#cover.png"/></coverpage>
+      <lang>ru</lang>
+      <translator><first-name>Ирина</first-name><last-name>Лес</last-name></translator>
+    </title-info>
+    <document-info>
+      <author><nickname>Bookconv</nickname></author>
+      <date value="2026-01-01">2026</date>
+      <id>urn:uuid:e18bf324-46ce-444b-a4f1-41982b08ba53</id>
+      <version>1.0</version>
+    </document-info>
+    <publish-info><publisher>Речная мастерская</publisher></publish-info>
+  </description>
+  <body>
+    <title><p>Записки у реки</p></title>
+    <section id="river">
+      <title><p>Река и <emphasis>берег</emphasis></p></title>
+      <section id="dawn">
+        <title><p>На рассвете</p></title>
+        <epigraph><p>Вода ещё спит.</p><text-author>Смотритель</text-author></epigraph>
+        <image l:href="#map.png" alt="Карта берега" title="Излучина реки"/>
+        <p>Здесь <strong>тихо</strong>. Первая запись <a l:href="#note-1" type="note">1</a>.
+          См. <a l:href="#birds">наблюдения</a>.</p>
+        <poem><stanza><v>Серый камень.</v><v>Быстрая вода.</v></stanza></poem>
+      </section>
+    </section>
+    <section id="birds">
+      <title><p>Птицы</p></title>
+      <p>Две цапли у воды <a l:href="#note-1" type="note">1</a>.</p>
+      <table>
+        <tr><th colspan="2">Наблюдения</th></tr>
+        <tr><td>Цапли</td><td>2</td></tr>
+      </table>
+    </section>
+  </body>
+  <body name="notes">
+    <title><p>Примечания</p></title>
+    <section id="note-1"><title><p>1</p></title><p>Записано до восхода.</p></section>
+  </body>
+  <binary id="cover.png" content-type="image/png">iVBORw0KGgoAAAANSUhEUgAAAAgAAAAKCAIAAAAGpYjXAAAAEUlEQVR4nGNwyq7CihiGuwQA9X5cMXrx/nMAAAAASUVORK5CYII=</binary>
+  <binary id="map.png" content-type="image/png">iVBORw0KGgoAAAANSUhEUgAAAAgAAAAKCAIAAAAGpYjXAAAAEUlEQVR4nGMonxGLFTEMdwkAlxNxwfbkGeIAAAAASUVORK5CYII=</binary>
+</FictionBook>

@@ -343,6 +343,23 @@ describe("bookconv web server", () => {
     assert.equal(field(epubInfo, "Title"), "Edited journal");
   });
 
+  test("FB2 uploads expose title and translator and produce a readable EPUB", async () => {
+    const input = await fs.readFile(path.join(REPO, "tests", "fixtures", "fb2-field-notes.fb2"));
+    const name = "field-notes.FB2";
+    const response = await api(srv, "info", { name }, input);
+    assert.equal(response.status, 200);
+    const info = await response.json();
+    assert.equal(info.format, "fb2");
+    assert.deepEqual(info.targets, ["epub"]);
+    assert.equal(field(info, "Title"), "Записки у реки");
+    assert.equal(field(info, "Translator"), "Ирина Лес");
+    const converted = await api(srv, "convert", { name, to: "epub" }, input);
+    assert.equal(converted.status, 200);
+    const epub = Buffer.from(await converted.arrayBuffer());
+    const epubInfo = await (await api(srv, "info", { name: "field-notes.epub" }, epub)).json();
+    assert.equal(field(epubInfo, "Title"), "Записки у реки");
+  });
+
   const sample = path.join(KINDLE_SAMPLES, "sample-ncx.mobi");
   const drmSample = path.join(KINDLE_SAMPLES, "sample-drm-v1.mobi");
   const noSamples = existsSync(sample)

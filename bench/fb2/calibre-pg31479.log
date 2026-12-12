@@ -1,0 +1,8 @@
+Validating using EPUB version 3.4 rules.
+ERROR(OPF-029): calibre/pg31479.epub/fb2_cover_calibre_mi.jpg(-1,-1): The file "fb2_cover_calibre_mi.jpg" does not appear to match the media type image/jpeg, as specified in the OPF file.
+WARNING(PKG-022): calibre/pg31479.epub/fb2_cover_calibre_mi.jpg(-1,-1): Wrong file extension for image. The image is a "png" file but has the file extension "jpg".
+
+Check finished with errors
+Messages: 0 fatals / 1 error / 1 warning / 0 infos
+
+EPUBCheck completed

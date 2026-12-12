@@ -651,6 +651,7 @@ pub(super) fn build(c: &Container, main: &Header, h: &Header) -> Result<Publicat
     }
 
     Ok(Publication {
+        metadata: Default::default(),
         title,
         authors,
         language,

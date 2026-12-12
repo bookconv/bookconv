@@ -1,0 +1,10 @@
+Validating using EPUB version 3.4 rules.
+ERROR(OPF-029): calibre/fb2-field-notes.epub/fb2_cover_calibre_mi.jpg(-1,-1): The file "fb2_cover_calibre_mi.jpg" does not appear to match the media type image/jpeg, as specified in the OPF file.
+WARNING(PKG-022): calibre/fb2-field-notes.epub/fb2_cover_calibre_mi.jpg(-1,-1): Wrong file extension for image. The image is a "png" file but has the file extension "jpg".
+ERROR(RSC-012): calibre/fb2-field-notes.epub/index_split_000.xhtml(10,228): Fragment identifier is not defined.
+ERROR(RSC-012): calibre/fb2-field-notes.epub/index_split_000.xhtml(10,581): Fragment identifier is not defined.
+
+Check finished with errors
+Messages: 0 fatals / 3 errors / 1 warning / 0 infos
+
+EPUBCheck completed

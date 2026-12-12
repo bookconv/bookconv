@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compare bookconv and Calibre on the pinned EPUB, Kindle, Markdown, or DOCX inputs."""
+"""Compare bookconv and Calibre on the pinned EPUB, Kindle, Markdown, DOCX, or FictionBook inputs."""
 
 import argparse
 import csv
@@ -24,6 +24,7 @@ sys.path.insert(0, str(ROOT))
 from corpus.fetch import MANIFEST, matches, read_manifest, sha256
 
 DOCX_MANIFEST = BENCH / "docx" / "inputs.csv"
+FB2_MANIFEST = BENCH / "fb2" / "inputs.csv"
 KINDLE_MANIFEST = BENCH / "kindle-baseline" / "inputs.csv"
 KINDLE_EDITIONS = {"legacy": "MOBI", "kf8": "AZW3"}
 FIELDS = (
@@ -50,17 +51,19 @@ def read_kindle_manifest():
     return books
 
 
-def read_docx_manifest():
-    with DOCX_MANIFEST.open(encoding="utf-8", newline="") as stream:
+def read_named_manifest(manifest, suffixes):
+    with manifest.open(encoding="utf-8", newline="") as stream:
         books = list(csv.DictReader(stream))
     seen = set()
     for book in books:
         name = book["id"]
-        if not re.fullmatch(r"[a-z][a-z0-9-]*", name) or book["filename"] != f"{name}.docx" or name in seen:
-            raise ValueError(f"Invalid or duplicate DOCX manifest entry: {book['filename']}")
+        if (not re.fullmatch(r"[a-z][a-z0-9-]*", name)
+                or book["filename"] not in {name + suffix for suffix in suffixes}
+                or name in seen):
+            raise ValueError(f"Invalid or duplicate manifest entry: {book['filename']}")
         seen.add(name)
     if not books:
-        raise ValueError("The DOCX manifest is empty")
+        raise ValueError(f"The manifest is empty: {manifest}")
     return books
 
 
@@ -133,8 +136,8 @@ def convert(tool, binary, book, input_path, scratch, run_dir, repeat, position, 
     edition = book.get("edition")
     markdown_output = {"bookconv": "output.md", "calibre": "output.txt"}
     markdown_input = input_path.suffix == ".md"
-    docx_input = input_path.suffix == ".docx"
-    output = scratch / ("output.epub" if edition or markdown_input or docx_input else markdown_output[tool])
+    book_input = input_path.name.endswith((".docx", ".fb2", ".fb2.zip"))
+    output = scratch / ("output.epub" if edition or markdown_input or book_input else markdown_output[tool])
     if tool == "bookconv":
         command = [binary, "convert", str(input_path), str(output)]
     else:
@@ -143,7 +146,7 @@ def convert(tool, binary, book, input_path, scratch, run_dir, repeat, position, 
             command.extend(["--formatting-type", "markdown", "--paragraph-type", "off",
                             "--markdown-extensions", "footnotes,tables,toc,fenced_code,attr_list",
                             "--epub-version", "3"])
-        elif docx_input:
+        elif book_input:
             command.extend(["--epub-version", "3", "--no-default-epub-cover"])
         elif not edition:
             command.extend(["--txt-output-formatting", "markdown"])
@@ -248,6 +251,7 @@ def main():
     route.add_argument("--kindle", action="store_true", help="convert the pinned MOBI and AZW3 inputs to EPUB")
     route.add_argument("--markdown", action="store_true", help="derive Markdown from pinned EPUBs and time its conversion to EPUB")
     route.add_argument("--docx", action="store_true", help="convert the pinned DOCX fixtures to EPUB")
+    route.add_argument("--fb2", action="store_true", help="convert the pinned FictionBook inputs to EPUB")
     parser.add_argument("--books-dir", type=Path, help="override the input directory for the selected corpus")
     parser.add_argument("--out-dir", type=Path, help="new directory for this run (default: unique dir in bench/runs)")
     parser.add_argument("--timeout", type=float, default=120, help="seconds allowed per invocation")
@@ -269,18 +273,26 @@ def main():
         if args.kindle:
             manifest, read_books, default_directory = KINDLE_MANIFEST, read_kindle_manifest, "kindle"
         elif args.docx:
-            manifest, read_books, default_directory = DOCX_MANIFEST, read_docx_manifest, "docx"
+            manifest, default_directory = DOCX_MANIFEST, "docx"
+        elif args.fb2:
+            manifest, default_directory = FB2_MANIFEST, "fb2"
         else:
             manifest, read_books, default_directory = MANIFEST, read_manifest, "books"
         manifest_hash = sha256(manifest)
-        books = read_books()[:args.limit]
+        if args.docx or args.fb2:
+            suffixes = (".docx",) if args.docx else (".fb2", ".fb2.zip")
+            books = read_named_manifest(manifest, suffixes)
+        else:
+            books = read_books()
+        books = books[:args.limit]
         books_dir = (args.books_dir or MANIFEST.parent / default_directory).resolve()
         invalid = [book["filename"] for book in books if not matches(books_dir / book["filename"], book)]
         if invalid:
             fetch = ("corpus/fetch_kindle.py <output.csv> --expect bench/kindle-baseline/inputs.csv"
                      if args.kindle else "corpus/fetch.py")
-            if args.docx:
-                fetch = "the DOCX setup commands in bench/README.md"
+            if args.docx or args.fb2:
+                name = "DOCX" if args.docx else "FictionBook"
+                fetch = f"the {name} setup commands in bench/README.md"
             raise ValueError(f"{len(invalid)} missing or changed input(s), including {invalid[0]}. Run {fetch}.")
         if args.out_dir:
             run_dir = args.out_dir.resolve()
@@ -313,8 +325,8 @@ def main():
         }
     if args.markdown:
         metadata.update(input_format="Markdown", output_format="EPUB", derived_inputs_sha256=derived_hash)
-    if args.docx:
-        metadata.update(input_format="DOCX", output_format="EPUB")
+    if args.docx or args.fb2:
+        metadata.update(input_format="DOCX" if args.docx else "FictionBook", output_format="EPUB")
     (run_dir / "run.json").write_text(json.dumps(metadata, indent=2) + "\n", encoding="utf-8")
     print(f"Running {len(books)} books × {args.repeats} repeat(s) → {run_dir}", flush=True)
     rows = []

@@ -1077,6 +1077,7 @@ pub fn read(input: &Path, opts: &Options) -> Result<Publication> {
     let escaped_title = xml_escape(&title);
     let xhtml = format!("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE html>\n<html xmlns=\"http://www.w3.org/1999/xhtml\" xmlns:epub=\"http://www.idpf.org/2007/ops\" lang=\"{lang}\" xml:lang=\"{lang}\"><head><title>{escaped_title}</title><link rel=\"stylesheet\" href=\"docx.css\"/></head><body>{xhtml}</body></html>");
     Ok(Publication {
+        metadata: Default::default(),
         title,
         authors,
         language,
