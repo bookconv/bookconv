@@ -87,6 +87,19 @@ test("EPUB exports a standalone AZW3 download", async ({ page, tmp }) => {
   expect(got.bytes.subarray(60, 68).toString("ascii")).toBe("BOOKMOBI");
 });
 
+test("EPUB exports an editable Word document", async ({ page, tmp }) => {
+  const book = EPUBS[0];
+  await openApp(page);
+  await addFiles(page, book.file);
+  const row = rowFor(page, book.name);
+  await expect(row).toHaveAttribute("data-status", "ready");
+  await row.locator(".seg label", { hasText: "DOCX" }).click();
+  await convertRow(row);
+  const download = row.getByRole("link", { name: `Download ${book.stem}.docx` });
+  const got = await saveDownload(page, tmp, () => download.click());
+  expect(await zipEntries(got.file)).toContain("word/document.xml");
+});
+
 test("TXT imports as EPUB and exports as UTF-8 text", async ({ page, tmp }) => {
   const name = "chapters.txt";
   const text = "CHAPTER I\n\nCafé & <Ink>.\n  Line two.\n";

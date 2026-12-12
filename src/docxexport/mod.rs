@@ -1,0 +1,187 @@
+//! Native WordprocessingML output from the EPUB reading order.
+
+mod package;
+mod render;
+
+use crate::epub::{parse_xml, Book, Destination};
+use crate::util::{raster_type, xml_escape};
+use anyhow::{ensure, Context, Result};
+use roxmltree::{Document, Node};
+use std::collections::hash_map::Entry;
+use std::collections::HashMap;
+use std::path::Path;
+
+const CHAPTER_LIMIT: usize = 16 << 20;
+const IMAGE_LIMIT: usize = 32 << 20;
+const TOTAL_LIMIT: usize = 128 << 20;
+const SVG: &str = "http://www.w3.org/2000/svg";
+
+struct Page {
+    path: String,
+    text: String,
+}
+
+struct Image {
+    extension: &'static str,
+    bytes: Vec<u8>,
+    width: usize,
+    height: usize,
+}
+
+struct Export<'a> {
+    book: &'a mut Book,
+    bookmarks: HashMap<Destination, usize>,
+    images: Vec<Image>,
+    image_paths: HashMap<String, Option<usize>>,
+    image_bytes: usize,
+    links: Vec<String>,
+    link_ids: HashMap<String, usize>,
+    drawings: usize,
+    lists: Vec<render::List>,
+}
+
+impl Export<'_> {
+    fn image(&mut self, path: String) -> Result<Option<usize>> {
+        match self.image_paths.entry(path) {
+            Entry::Occupied(entry) => Ok(*entry.get()),
+            Entry::Vacant(entry) => {
+                let id = if self
+                    .book
+                    .manifest
+                    .iter()
+                    .any(|item| item.path == *entry.key())
+                {
+                    let bytes = self.book.read_bytes_limited(entry.key(), IMAGE_LIMIT)?;
+                    match (raster_type(&bytes), imagesize::blob_size(&bytes)) {
+                        (Some((extension @ ("jpg" | "png" | "gif"), _)), Ok(size))
+                            if size.width > 0 && size.height > 0 =>
+                        {
+                            self.image_bytes += bytes.len();
+                            ensure!(
+                                self.image_bytes <= TOTAL_LIMIT,
+                                "DOCX images exceed the size limit"
+                            );
+                            self.images.push(Image {
+                                extension,
+                                bytes,
+                                width: size.width,
+                                height: size.height,
+                            });
+                            Some(self.images.len())
+                        }
+                        _ => None,
+                    }
+                } else {
+                    None
+                };
+                entry.insert(id);
+                Ok(id)
+            }
+        }
+    }
+
+    fn external_link(&mut self, href: &str) -> Option<usize> {
+        let (scheme, _) = href.split_once(':')?;
+        if !["http", "https", "mailto"]
+            .iter()
+            .any(|name| scheme.eq_ignore_ascii_case(name))
+            || href.chars().any(char::is_control)
+        {
+            return None;
+        }
+        Some(*self.link_ids.entry(href.to_owned()).or_insert_with(|| {
+            self.links.push(href.to_owned());
+            self.links.len()
+        }))
+    }
+}
+
+fn body<'a, 'input>(tree: &'a Document<'input>) -> Option<Node<'a, 'input>> {
+    let root = tree.root_element();
+    root.children()
+        .find(|node| node.has_tag_name("body"))
+        .or_else(|| (root.tag_name().namespace() == Some(SVG)).then_some(root))
+}
+
+fn anchor<'a>(node: Node<'a, '_>) -> Option<&'a str> {
+    node.attribute("id").or_else(|| {
+        node.has_tag_name("a")
+            .then(|| node.attribute("name"))
+            .flatten()
+    })
+}
+
+pub(crate) fn export(input: &Path, output: &Path) -> Result<String> {
+    let mut book = Book::open(input)?;
+    let mut bookmarks = HashMap::new();
+    let mut pages = Vec::new();
+    let mut total = 0;
+    for i in book.spine.clone() {
+        let path = book.manifest[i].path.clone();
+        let bytes = book.read_bytes_limited(&path, CHAPTER_LIMIT)?;
+        total += bytes.len();
+        ensure!(total <= TOTAL_LIMIT, "DOCX chapters exceed the size limit");
+        let text = crate::plain::decode(&bytes).with_context(|| format!("cannot decode {path}"))?;
+        let page = parse_xml(&text).with_context(|| format!("cannot read XHTML chapter {path}"))?;
+        let root = body(&page).with_context(|| format!("missing body in {path}"))?;
+        let mut parents = Vec::new();
+        for node in root.descendants().filter(Node::is_element) {
+            while parents.last().is_some_and(|end| *end <= node.range().start) {
+                parents.pop();
+            }
+            parents.push(node.range().end);
+            ensure!(parents.len() <= 128, "XHTML in {path} is nested too deeply");
+        }
+        if !bookmarks.contains_key(&Destination {
+            path: path.clone(),
+            fragment: String::new(),
+        }) {
+            let id = bookmarks.len() + 1;
+            bookmarks.insert(
+                Destination {
+                    path: path.clone(),
+                    fragment: String::new(),
+                },
+                id,
+            );
+            for node in root
+                .descendants()
+                .filter(Node::is_element)
+                .filter(|node| render::visible(*node))
+            {
+                if let Some(id) = anchor(node).filter(|value| !value.is_empty()) {
+                    let ordinal = bookmarks.len() + 1;
+                    bookmarks
+                        .entry(Destination {
+                            path: path.clone(),
+                            fragment: id.to_owned(),
+                        })
+                        .or_insert(ordinal);
+                }
+            }
+        }
+        pages.push(Page {
+            path,
+            text: text.into_owned(),
+        });
+    }
+
+    let mut export = Export {
+        book: &mut book,
+        bookmarks,
+        images: Vec::new(),
+        image_paths: HashMap::new(),
+        image_bytes: 0,
+        links: Vec::new(),
+        link_ids: HashMap::new(),
+        drawings: 0,
+        lists: Vec::new(),
+    };
+    let document = render::document(&pages, &mut export)?;
+    package::write(output, &document, &export)?;
+    Ok(format!(
+        "{} chapters, {} images",
+        pages.len(),
+        export.images.len()
+    ))
+}

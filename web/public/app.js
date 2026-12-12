@@ -19,7 +19,7 @@ const KIND_BY_EXT = {
   azw3: "kindle",
   prc: "kindle",
 };
-const TARGET_LABEL = { epub: "EPUB", md: "Markdown", txt: "TXT", htmlz: "HTMLZ", mobi: "MOBI", azw3: "AZW3" };
+const TARGET_LABEL = { epub: "EPUB", md: "Markdown", txt: "TXT", htmlz: "HTMLZ", mobi: "MOBI", azw3: "AZW3", docx: "DOCX" };
 const HIDDEN_FIELDS = new Set(["title", "author", "identifier"]);
 const MAX_CONVERTING = 3;
 const MAX_READING = 4;

@@ -186,7 +186,7 @@ describe("bookconv web server", () => {
       assert.equal(info.name, file);
       assert.equal(info.format, "epub");
       assert.equal(info.sizeBytes, bytes.length);
-      assert.deepEqual(info.targets, ["md", "txt", "htmlz", "mobi", "azw3"]);
+      assert.deepEqual(info.targets, ["md", "txt", "htmlz", "mobi", "azw3", "docx"]);
       assert.deepEqual(
         info.fields.map((f) => f.label),
         ["Title", "Author", "Language", "Identifier", "EPUB", "Chapters", "Images"],

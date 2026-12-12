@@ -61,6 +61,7 @@ enum Target {
     Htmlz,
     Mobi,
     Azw3,
+    Docx,
 }
 
 fn main() {
@@ -262,6 +263,7 @@ fn batch(
         Target::Txt => (&[Format::Epub], "txt"),
         Target::Htmlz => (&[Format::Epub], "htmlz"),
         Target::Mobi => (&[Format::Epub], "mobi"),
+        Target::Docx => (&[Format::Epub], "docx"),
         Target::Azw3 => (&[Format::Epub], "azw3"),
     };
     let mut files = Vec::new();

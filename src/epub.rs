@@ -3,12 +3,38 @@
 use crate::mdexport::{converter, yaml_string, Backgrounds, Prep, Styles};
 use crate::util::resolve;
 use anyhow::{anyhow, bail, Context, Result};
+use percent_encoding::percent_decode_str;
 use std::collections::{HashMap, HashSet};
 use std::fs::File;
 use std::io::{Read, Write};
 use std::path::Path;
 use std::sync::Arc;
 use zip::ZipArchive;
+
+#[derive(Debug, Eq, Hash, PartialEq)]
+pub(crate) struct Destination {
+    pub path: String,
+    pub fragment: String,
+}
+
+pub(crate) fn destination(base: &str, href: &str) -> Option<Destination> {
+    let href = href.trim();
+    let (file, fragment) = href.split_once('#').unwrap_or((href, ""));
+    let file = file.split('?').next().unwrap_or_default();
+    if file.starts_with("//") || file.contains([':', '\\']) || file.chars().any(char::is_control) {
+        return None;
+    }
+    Some(Destination {
+        path: if file.is_empty() {
+            base.to_owned()
+        } else {
+            resolve(base, file)
+        },
+        fragment: percent_decode_str(fragment)
+            .decode_utf8_lossy()
+            .into_owned(),
+    })
+}
 
 pub struct ManifestItem {
     pub id: String,
