@@ -1,5 +1,7 @@
 // 2. EPUB -> Markdown.  3. Markdown -> EPUB and back.  4. Kindle.  5. Several files at once.
 import { existsSync } from "node:fs";
+import { readFile } from "node:fs/promises";
+import { buildZip } from "../server.mjs";
 import path from "node:path";
 import {
   test, expect, openApp, addFiles, rowFor, rows, waitForDetails, convertRow, saveDownload, isZip, zipEntries,
@@ -57,10 +59,13 @@ test("DOCX upload shows metadata and downloads an EPUB", async ({ page, tmp }) =
   expect((await zipEntries(got.file))).toContain("OEBPS/document.xhtml");
 });
 
-test("FictionBook upload shows Cyrillic metadata and downloads a covered EPUB", async ({ page, tmp }) => {
-  const name = "fb2-field-notes.fb2";
+test("FictionBook ZIP upload shows Cyrillic metadata and downloads a covered EPUB", async ({ page, tmp }) => {
+  const member = "fb2-field-notes.fb2";
+  const name = `${member}.ZIP`;
+  const data = await readFile(path.join(REPO, "tests", "fixtures", member));
+  const buffer = buildZip([{ name: member, data }]);
   await openApp(page);
-  await addFiles(page, path.join(REPO, "tests", "fixtures", name));
+  await page.locator("#file-input").setInputFiles({ name, mimeType: "application/zip", buffer });
   const row = rowFor(page, name);
   await expect(row).toHaveAttribute("data-status", "ready");
   await expect(row.locator("h3.row-title")).toHaveText("Записки у реки");

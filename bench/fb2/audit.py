@@ -69,6 +69,7 @@ def epub_content(path):
         opf = ET.fromstring(package.read(opf_path))
         def item_path(item):
             return posixpath.join(posixpath.dirname(opf_path), unquote(item.attrib["href"]))
+
         manifest = {item.attrib["id"]: item for item in opf.findall("./{*}manifest/{*}item")}
         images = {digest(package.read(item_path(item))) for item in manifest.values()
                   if item.get("media-type", "").startswith("image/")}
@@ -139,7 +140,8 @@ def main():
             output.mkdir()
             for book in books:
                 source = args.books_dir / book["filename"]
-                assert digest(source.read_bytes()) == book["sha256"], f"Changed input: {source}"
+                if digest(source.read_bytes()) != book["sha256"]:
+                    raise ValueError(f"Changed input: {source}")
                 row = audit(source, book["id"], args.epubcheck, converter, command, output)
                 writer.writerow((book["id"], tool, *row))
                 stream.flush()

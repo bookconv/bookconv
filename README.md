@@ -74,6 +74,8 @@ The timed paths use bookconv's own readers and exporters. EPUB chapters are read
 
 A separate DOCX-to-EPUB benchmark ran five conversions per tool on each of two documents. Both finished 10/10. Bookconv used **0.108 s** total wall time and **4.7 MiB** median peak RSS. Calibre used **22.762 s** and **133.4 MiB**. The 210.7× wall-time ratio describes those two files on a host with variable background load. [DOCX run and reproduction](bench/README.md#docx-to-epub) · [Raw DOCX measurements](bench/docx/results.csv)
 
+On ten FB2 inputs, Bookconv and Calibre each completed **30/30** conversions. Bookconv took **0.939 s** total and used **7.3 MiB** median peak RSS. Calibre took **113.975 s** and used **171.1 MiB**. The **121.4×** wall-time ratio covers eight Gutenberg books derived from the pinned EPUB corpus and two encodings of the authored fixture. All ten Bookconv EPUBs passed EPUBCheck with zero errors and warnings. [FictionBook benchmark](bench/README.md#fictionbook-to-epub) · [Fidelity and EPUBCheck results](bench/fb2/CONFORMANCE.md)
+
 ## Content fidelity
 
 The release audit converted all 900 pinned inputs and retained **100% of normalized text tokens and five-token phrases in every output**. EPUBCheck 5.4.0 reported **zero errors or warnings across all 600 Kindle-to-EPUB outputs**. [Content fidelity results](bench/FIDELITY.md#release-candidate-audit) · [Per-file conformance results](bench/KINDLE.md#release-candidate-conformance-audit)
