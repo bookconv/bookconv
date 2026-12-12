@@ -6,7 +6,7 @@ Books are original Project Gutenberg EPUB downloads with the publisher's notices
 
 ## Restore the exact books
 
-With GitHub CLI access to this repository, download the [corpus-v1 release snapshot](https://github.com/zent7x/bookconv/releases/tag/corpus-v1) and verify its contents.
+With GitHub CLI access to this repository, download the [corpus-v1 release snapshot](https://github.com/bookconv/bookconv/releases/tag/corpus-v1) and verify its contents.
 
 ```sh
 gh release download corpus-v1 --pattern 'bookconv-corpus-v1.zip'
