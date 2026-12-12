@@ -34,3 +34,6 @@ jobs:
           git -C "$fixture_checkout" fetch --depth=1 https://github.com/bfabiszewski/libmobi.git "$LIBMOBI_REVISION"
           git -C "$fixture_checkout" checkout --detach FETCH_HEAD
           python3 tests/kindle_fixtures.py "$fixture_checkout/tests/samples"
+
+      - name: Test against the real Kindle samples
+        run: BOOKCONV_SAMPLES="$RUNNER_TEMP/libmobi/tests/samples" cargo +stable test --locked --test kindle_samples

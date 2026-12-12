@@ -698,3 +698,127 @@ pub(crate) fn metadata(main: &Header, h: &Header) -> (String, Vec<String>, Strin
         .next();
     (title, authors, h.language(), identifier)
 }
+
+#[cfg(test)]
+mod resource_tests {
+    use super::*;
+
+    const JPG: &[u8] = &[0xff, 0xd8, 0xff, 0xe0, 0, 0, 0, 0];
+
+    fn container(records: &[&[u8]]) -> Container {
+        let mut out = vec![0u8; 78];
+        out[60..68].copy_from_slice(b"BOOKMOBI");
+        out[76..78].copy_from_slice(&(records.len() as u16).to_be_bytes());
+        let mut offset = 78 + 8 * records.len();
+        for r in records {
+            out.extend_from_slice(&(offset as u32).to_be_bytes());
+            out.extend_from_slice(&[0; 4]);
+            offset += r.len();
+        }
+        for r in records {
+            out.extend_from_slice(r);
+        }
+        Container::parse(out).unwrap()
+    }
+
+    fn header(start: usize, first_resource: u32, cover: Option<u32>) -> Header {
+        Header {
+            start,
+            compression: 1,
+            text_records: 1,
+            encryption: 0,
+            codepage: 65001,
+            version: if start == 0 { 6 } else { 8 },
+            language_code: 9,
+            first_resource,
+            huff_offset: NONE,
+            huff_count: 0,
+            extra_flags: 0,
+            ncx_index: NONE,
+            fdst: NONE,
+            fragment_index: NONE,
+            skeleton_index: NONE,
+            title: String::new(),
+            exth: cover.map(|c| (201, c.to_be_bytes().to_vec())).into_iter().collect(),
+        }
+    }
+
+    fn media_record(magic: &[u8], payload: &[u8]) -> Vec<u8> {
+        let mut r = magic.to_vec();
+        r.extend_from_slice(&12u32.to_be_bytes());
+        r.extend_from_slice(&[0; 4]);
+        r.extend_from_slice(payload);
+        r
+    }
+
+    /// Record layout of a combo file:
+    /// 0 MOBI header | 1 text | 2 jpg | 3 video | 4 audio | 5 not a resource |
+    /// 6 jpg | 7 BOUNDARY | 8 KF8 header | 9 KF8 text | 10 jpg (KF8-only) | 11 BOUNDARY | 12 jpg
+    fn combo() -> Container {
+        let video = media_record(b"VIDE", b"\0\0\0\x18ftypisom");
+        let audio = media_record(b"AUDI", b"ID3\x04tag");
+        container(&[
+            b"header", b"text", JPG, &video, &audio, b"RESC....", JPG, b"BOUNDARY", b"kf8 header",
+            b"kf8 text", JPG, b"BOUNDARY", JPG,
+        ])
+    }
+
+    #[test]
+    fn combo_numbering_runs_through_both_ranges() {
+        let c = combo();
+        let res = kf8_resources(&c, &header(0, 2, None), &header(8, 2, None));
+        // kindle:embed numbers are 1-based positions in this list.
+        let names: Vec<Option<&str>> = res.names.iter().map(|n| n.as_deref()).collect();
+        assert_eq!(
+            names,
+            vec![
+                Some("images/img0001.jpg"),
+                Some("media/media0002.mp4"),
+                Some("media/media0003.mp3"),
+                None, // a record that is not a resource still takes a number
+                Some("images/img0005.jpg"),
+                Some("images/img0006.jpg"), // the KF8 section's own resource continues the count
+            ]
+        );
+        // The second range stops at its BOUNDARY: record 12 is not listed.
+        assert_eq!(res.items.len(), 5);
+        let video = res.items.iter().find(|i| i.name.ends_with(".mp4")).unwrap();
+        assert_eq!(video.media_type, "video/mp4");
+        assert!(video.data.ends_with(b"ftypisom") && video.data.len() == 12);
+        assert_eq!(res.items.iter().find(|i| i.name.ends_with(".mp3")).unwrap().media_type, "audio/mpeg");
+    }
+
+    #[test]
+    fn combo_cover_must_be_a_listed_image() {
+        let c = combo();
+        // Offset 0 from the KF8 section's own resources: record 10.
+        let res = kf8_resources(&c, &header(0, 2, None), &header(8, 2, Some(0)));
+        let covers: Vec<&str> = res.items.iter().filter(|i| i.cover).map(|i| i.name.as_str()).collect();
+        assert_eq!(covers, vec!["images/img0006.jpg"]);
+        // Offset 2 from the KF8 section points past its BOUNDARY (record 12), so
+        // the shared range is used instead: record 4 is audio, not an image, so no cover.
+        let res = kf8_resources(&c, &header(0, 2, None), &header(8, 2, Some(2)));
+        assert!(res.items.iter().all(|i| !i.cover));
+        // Offset 4 from the shared range: record 6, an image.
+        let res = kf8_resources(&c, &header(0, 2, None), &header(8, 2, Some(4)));
+        let covers: Vec<&str> = res.items.iter().filter(|i| i.cover).map(|i| i.name.as_str()).collect();
+        assert_eq!(covers, vec!["images/img0005.jpg"]);
+    }
+
+    #[test]
+    fn pure_kf8_and_old_mobi_number_from_their_first_resource() {
+        let c = container(&[b"header", b"text", JPG, b"FLIS....", JPG]);
+        let h = header(0, 2, Some(2));
+        let res = resources(&c, 2, h.exth_u32(201));
+        let names: Vec<Option<&str>> = res.names.iter().map(|n| n.as_deref()).collect();
+        assert_eq!(names, vec![Some("images/img0001.jpg"), None, Some("images/img0003.jpg")]);
+        assert!(res.items[1].cover && !res.items[0].cover);
+    }
+
+    #[test]
+    fn unknown_media_payloads_are_skipped() {
+        assert!(media(&media_record(b"VIDE", b"not a known container"), 1).is_none());
+        assert!(media(b"VIDE", 1).is_none()); // truncated header
+        assert!(media(&media_record(b"VIDE", b"")[..8].to_vec(), 1).is_none());
+    }
+}
