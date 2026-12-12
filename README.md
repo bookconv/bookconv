@@ -1,6 +1,45 @@
-# bookconv
+# Bookconv
 
-A fast Rust CLI for converting DRM-free Kindle books to EPUB or Markdown and converting between EPUB and Markdown. It runs locally and supports parallel folder conversion.
+Convert EPUB, Markdown, and DRM-free Kindle ebooks on your computer. The CLI supports single books and parallel folder conversion.
+
+## Download and install
+
+Precompiled CLI downloads will appear under **Assets** on [GitHub Releases](https://github.com/bookconv/bookconv/releases). The packages are planned for Apple silicon and Intel Macs, Linux ARM64 and x64, and Windows x64. The packaged CLI runs without Rust or Cargo.
+
+For a build you can use today, see [Build from source](DEVELOPMENT.md#build-from-source).
+
+## Convert a book
+
+Run these commands with `bookconv` on your PATH. For a source build, use the executable path in the [development guide](DEVELOPMENT.md#build-from-source).
+
+```sh
+bookconv convert book.epub book.md
+bookconv convert book.azw3 book.epub
+bookconv convert draft.md draft.epub --title "My Book"
+bookconv info book.mobi
+bookconv batch ./books --to epub --out ./converted
+```
+
+| Input | Output |
+| --- | --- |
+| EPUB | Markdown |
+| Markdown (`.md`, `.markdown`) | EPUB |
+| Compatible DRM-free Kindle MOBI, AZW, AZW3, and PRC | EPUB or Markdown |
+
+`info` reads EPUB and Kindle metadata. Markdown exports with illustrations use a companion image folder.
+
+## Browser interface preview
+
+The local browser interface is in development. The preview shows a Markdown export ready to download alongside queued Kindle and Markdown files.
+
+![Bookconv browser interface with a completed EPUB conversion and Kindle and Markdown files queued](docs/web-ui.png)
+
+## Limitations
+
+- KFX, AZW4, PDF, and DOCX are unsupported. Bookconv cannot convert DRM-protected books or write Kindle formats.
+- Markdown exports drop ebook styles, embedded fonts, scripting, and complex layouts. CSS background images, standalone SVG artwork, media overlays, and interactive elements can be lost. Chapter navigation becomes document links and anchors, with missing destinations sometimes falling back to the start of a chapter.
+- Kindle-to-EPUB conversion rebuilds the EPUB. Legacy MOBI styling and pagination can change, and only recognized resource types are carried over.
+- Markdown-to-EPUB generates chapters from headings and applies its own stylesheet. The CLI can include supported local images referenced by the manuscript.
 
 ## Verified benchmarks against Calibre
 
@@ -20,6 +59,12 @@ The timed paths use bookconv's own readers and exporters. EPUB chapters are read
 
 [EPUB per-book results](bench/baseline/results.csv) · [Kindle per-book results](bench/kindle-performance/results.csv) · [Kindle summary](bench/kindle-performance/summary.json)
 
+## Content fidelity
+
+The [integrated-build audit](bench/FIDELITY.md#integrated-build) measured **100% retention of normalized text tokens and five-token phrases on each of 900 inputs**. EPUBCheck 5.4.0 reported zero errors or warnings across all 600 Kindle-to-EPUB outputs. The audit also verified that all 300 AZW3 covers referenced the original JPEG and found zero missing or misplaced targets across 29,723 legacy MOBI anchors. [Integrated conformance results](bench/KINDLE.md#integrated-build)
+
+The [audit of the timed builds](bench/FIDELITY.md#performance-build-baseline) found 99.98% EPUB text token retention and 100% text token retention on matched Kindle conversions. The audits also report byte-identical image retention. Layout and visual fidelity are outside these measurements.
+
 ## What has been verified
 
 | Work | Evidence |
@@ -33,29 +78,10 @@ The timed paths use bookconv's own readers and exporters. EPUB chapters are read
 
 The Gutenberg Kindle corpus uses PalmDOC. The separate libmobi fixtures exercise HUFF/CDIC, combo packaging, nested navigation, and embedded fonts.
 
-The [fidelity rerun](bench/KINDLE.md#fidelity-rerun) verified cover images on all 300 KF8 outputs, table anchor placement in all 300 legacy MOBI outputs, and contributor credits and headerless tables in the Markdown corpus.
+## Development
 
-The [integrated content fidelity audit](bench/FIDELITY.md#integrated-build) measured 100% retention of normalized text tokens and five-token phrases on all 900 inputs. It also records byte-identical image retention and the comparison with Calibre.
+See the [development guide](DEVELOPMENT.md) for building from source, running tests, and reproducing benchmarks.
 
-## Build and use
+## License
 
-```sh
-cargo build --release --locked
-./target/release/bookconv convert book.epub book.md
-./target/release/bookconv convert book.azw3 book.epub
-./target/release/bookconv convert draft.md draft.epub --title "My Book"
-./target/release/bookconv info book.mobi
-./target/release/bookconv batch ./books --to epub --out ./converted
-```
-
-EPUB exports to Markdown, Markdown exports to EPUB, and compatible DRM-free MOBI, AZW, AZW3, and PRC files export to either EPUB or Markdown. `info` shows metadata for EPUB and Kindle files. KFX, DRM-protected Kindle conversion, and Kindle output are outside the current format support.
-
-## Repository guide
-
-- [`src/`](src/) contains the Rust CLI and converters. [`src/mobi/`](src/mobi/) contains the Kindle parser, decompression, and navigation code.
-- [`tests/`](tests/) contains round-trip and Kindle coverage. Run the Rust suite with `cargo test --locked`.
-- [GitHub Actions](https://github.com/bookconv/bookconv/actions/workflows/conversion-checks.yml) runs the Rust suite and pinned Kindle fixture checks on pull requests and pushes to `main`.
-- [`bench/`](bench/) contains the benchmark runners, conformance tooling, and recorded results.
-- [`corpus/`](corpus/) contains the manifests and fetch scripts.
-
-The [Cargo package](Cargo.toml) declares MIT in its license metadata.
+Bookconv is available under the [MIT License](LICENSE).
