@@ -220,7 +220,14 @@ pub(super) fn build(c: &Container, main: &Header, h: &Header) -> Result<Publicat
             let skelpos = e.tag(6, 0).unwrap_or(0).min(text.len());
             let skellen = e.tag(6, 1).unwrap_or(0);
             let mut baseptr = skelpos.saturating_add(skellen).min(text.len());
-            let mut skeleton = text[skelpos..baseptr].to_vec();
+            // The file is the skeleton with each fragment inserted at a position
+            // given in the coordinates of the file as assembled so far. Fragments
+            // almost always arrive in increasing order, which lets the file be
+            // built in one pass; anything else falls back to inserting in place.
+            let skel = &text[skelpos..baseptr];
+            let mut built: Vec<u8> = Vec::with_capacity(skel.len());
+            let mut consumed = 0usize; // skeleton bytes already copied into `built`
+            let mut in_place: Option<Vec<u8>> = None;
             for _ in 0..fragcnt {
                 let Some(f) = frag.entries.get(fragptr) else { break };
                 let insertpos: usize = std::str::from_utf8(&f.text)
@@ -229,12 +236,39 @@ pub(super) fn build(c: &Container, main: &Header, h: &Header) -> Result<Publicat
                     .unwrap_or(skelpos);
                 let length = f.tag(6, 1).unwrap_or(0);
                 let end = baseptr.saturating_add(length).min(text.len());
-                let at = insertpos.saturating_sub(skelpos).min(skeleton.len());
-                skeleton.splice(at..at, text[baseptr..end].iter().copied());
+                let slice = &text[baseptr..end];
+                let total = built.len() + (skel.len() - consumed);
+                let at = insertpos.saturating_sub(skelpos).min(total);
+                match &mut in_place {
+                    Some(buf) => {
+                        let at = at.min(buf.len());
+                        buf.splice(at..at, slice.iter().copied());
+                    }
+                    None if at >= built.len() => {
+                        let upto = consumed + (at - built.len());
+                        built.extend_from_slice(&skel[consumed..upto]);
+                        built.extend_from_slice(slice);
+                        consumed = upto;
+                    }
+                    None => {
+                        let mut buf = std::mem::take(&mut built);
+                        buf.extend_from_slice(&skel[consumed..]);
+                        consumed = skel.len();
+                        buf.splice(at..at, slice.iter().copied());
+                        in_place = Some(buf);
+                    }
+                }
                 frag_rows.push((insertpos, parts.len()));
                 baseptr = end;
                 fragptr += 1;
             }
+            let skeleton = match in_place {
+                Some(buf) => buf,
+                None => {
+                    built.extend_from_slice(&skel[consumed..]);
+                    built
+                }
+            };
             spans.push((skelpos, baseptr));
             parts.push(skeleton);
         }

@@ -293,7 +293,7 @@ pub(crate) fn raw_text(c: &Container, h: &Header) -> Result<Vec<u8>> {
         }
         other => bail!("unknown text compression type {other}"),
     };
-    let mut out = Vec::with_capacity(h.text_records * 4096);
+    let mut out = Vec::with_capacity((h.text_records * 4096).min(64 << 20));
     for i in 1..=h.text_records {
         let rec = c.record(h.start + i)?;
         let body = &rec[..rec.len() - trailing_size(rec, h.extra_flags)];

@@ -232,3 +232,37 @@ fn legacy_markup_becomes_valid_modern_markup() {
     assert!(p.contains("<a>gone</a>") && !p.contains("missing.html"), "{p}");
     assert!(p.contains("kept text") && !p.contains("<blink"), "{p}");
 }
+
+/// A permanent stress test: thousands of damaged copies of a valid book must
+/// each give a clean error or a book, never a panic.
+#[test]
+fn damaged_files_never_panic() {
+    let dir = tmp("stress");
+    let good = build_mobi(&sample_text(), 0);
+    let edges = [0u32, 1, 0x7f, 0xff, 0x7fff, 0xffff, 0x10000, 0x7fff_ffff, 0x8000_0000, 0xffff_ffff];
+    let mut state = 0x2545_f491_4f6c_dd1du64;
+    let mut next = || {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        state
+    };
+    let path = dir.join("m.mobi");
+    for _ in 0..3000 {
+        let mut m = good.clone();
+        for _ in 0..(1 + next() % 4) {
+            let at = (next() as usize) % (m.len() - 4);
+            match next() % 3 {
+                0 => m[at] = next() as u8,
+                1 => m[at..at + 4].copy_from_slice(&edges[(next() % 10) as usize].to_be_bytes()),
+                _ => m.truncate(at.max(1)),
+            }
+            if m.len() < 8 {
+                break;
+            }
+        }
+        std::fs::write(&path, &m).unwrap();
+        let _ = mobi::read(&path);
+        let _ = mobi::info(&path);
+    }
+}
