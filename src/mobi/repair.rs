@@ -48,6 +48,89 @@ fn with_leading_space(source: &str, range: Range<usize>) -> Range<usize> {
     before..range.end
 }
 
+/// Calibre can flatten EPUB switching elements and their alternative's root
+/// to XHTML. Repair a well-formed switch while retaining its default branch.
+fn restore_switch(
+    node: roxmltree::Node<'_, '_>,
+    source: &str,
+    edits: &mut Vec<(Range<usize>, String)>,
+    preserved: &mut Vec<Range<usize>>,
+) -> Option<()> {
+    use crate::util::xml_escape;
+
+    let unprefixed = |node: roxmltree::Node, name| {
+        node.has_tag_name((XHTML, name))
+            && source[node.range().start + 1..]
+                .strip_prefix(name)
+                .is_some_and(|rest| rest.starts_with([' ', '\t', '\r', '\n', '/', '>']))
+    };
+    let epub_prefix_available = |node: roxmltree::Node| {
+        node.lookup_namespace_uri(Some("epub")).is_none_or(|ns| ns == OPS)
+    };
+    let children: Vec<_> = node.children().filter(roxmltree::Node::is_element).collect();
+    let (default, cases) = children.split_last()?;
+    if !unprefixed(node, "switch")
+        || !unprefixed(*default, "default")
+        || cases.is_empty()
+        || !epub_prefix_available(node)
+        || !epub_prefix_available(*default)
+        || node.children().any(|child| child.is_text() && !child.text().unwrap_or("").trim().is_empty())
+    {
+        return None;
+    }
+    let mut restored = Vec::new();
+    for case in cases {
+        if !unprefixed(*case, "case") || !epub_prefix_available(*case) {
+            return None;
+        }
+        let namespace = case.attribute("required-namespace")?;
+        if namespace == XHTML || namespace == OPS || Url::parse(namespace).is_err() {
+            return None;
+        }
+        let mut elements = case.children().filter(roxmltree::Node::is_element);
+        let foreign = elements.next()?;
+        if elements.next().is_some()
+            || case.children().any(|child| child.is_text() && !child.text().unwrap_or("").trim().is_empty())
+        {
+            return None;
+        }
+        let content = case.range();
+        let mut markup = source[content.clone()].to_owned();
+        if foreign.tag_name().namespace() != Some(namespace) {
+            let name = foreign.tag_name().name();
+            if !unprefixed(foreign, name) {
+                return None;
+            }
+            let at = foreign.range().start + 1 + name.len();
+            let opening = &source[at..foreign
+                .first_child()
+                .map_or(foreign.range().end, |child| child.range().start)];
+            // A namespace already declared on the tag cannot be redeclared.
+            static DEFAULT_XMLNS: LazyLock<Regex> =
+                LazyLock::new(|| Regex::new(r"\sxmlns\s*=").unwrap());
+            if DEFAULT_XMLNS.is_match(opening) {
+                return None;
+            }
+            markup.insert_str(at - content.start, &format!(" xmlns=\"{}\"", xml_escape(namespace)));
+        }
+        let close = markup.rfind("</case")?;
+        markup.insert_str(close + 2, "epub:");
+        markup.insert_str(1, "epub:");
+        restored.push((content, markup));
+    }
+    for wrapper in [node, *default] {
+        let range = wrapper.range();
+        edits.push((range.start + 1..range.start + 1, "epub:".into()));
+        if let Some(close) = source[range.clone()].rfind(&format!("</{}", wrapper.tag_name().name())) {
+            let at = range.start + close + 2;
+            edits.push((at..at, "epub:".into()));
+        }
+    }
+    preserved.extend(restored.iter().map(|(range, _)| range.clone()));
+    edits.extend(restored);
+    Some(())
+}
+
 /// Repair one XHTML document. `exists` reports whether a file name is part of the book.
 pub(super) fn repair_document(document: &mut String, exists: &dyn Fn(&str) -> bool) {
     let options = roxmltree::ParsingOptions { allow_dtd: true, ..Default::default() };
@@ -97,8 +180,11 @@ pub(super) fn repair_document(document: &mut String, exists: &dyn Fn(&str) -> bo
             removed.push(node.range());
             continue;
         }
-        // A prefix-less epub:switch keeps its default branch; an object whose data file
-        // is not in the book keeps its fallback content.
+        if name == "switch" && restore_switch(node, source, &mut edits, &mut removed).is_some() {
+            needs_epub = true;
+            continue;
+        }
+        // An unrecognized switch or missing object keeps its fallback content.
         let keep_inside = match name {
             "switch" => Some(node.children().find(|child| child.has_tag_name((XHTML, "default")))),
             "object" if missing("data") => Some(Some(node)),
@@ -316,6 +402,23 @@ mod tests {
             "",
         );
         assert!(xhtml.contains(r#"<div><p>Shown <i>instead</i></p><object data="flow0001.css" type="text/css">kept</object></div>"#));
+    }
+
+    #[test]
+    fn restores_switch_alternatives_and_preserves_the_fallback() {
+        let xhtml = repaired(
+            r#"<switch id="experiment">
+                <case required-namespace="http://www.xml-cml.org/schema"><chem><atom id="oxygen">Oxygen</atom></chem></case>
+                <case required-namespace="http://www.w3.org/1998/Math/MathML"><math><mi>x</mi></math></case>
+                <default><p id="fallback" type="bridgehead">Chemical equation</p></default>
+            </switch>"#,
+            "",
+        );
+        assert!(xhtml.contains(r#"<epub:switch id="experiment">"#));
+        assert!(xhtml.contains(r#"<chem xmlns="http://www.xml-cml.org/schema"><atom id="oxygen">Oxygen</atom></chem></epub:case>"#));
+        assert!(xhtml.contains(r#"<math xmlns="http://www.w3.org/1998/Math/MathML"><mi>x</mi></math></epub:case>"#));
+        assert!(xhtml.contains(r#"<epub:default><p id="fallback" epub:type="bridgehead">Chemical equation</p></epub:default>"#));
+        assert_eq!(crate::epubwrite::content_properties(&xhtml), ["mathml", "switch"]);
     }
 
     #[test]

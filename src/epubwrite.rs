@@ -13,7 +13,10 @@ use zip::{CompressionMethod, ZipWriter};
 pub(crate) fn content_properties(xhtml: &str) -> Vec<&'static str> {
     const MATHML: &str = "http://www.w3.org/1998/Math/MathML";
     const SVG: &str = "http://www.w3.org/2000/svg";
-    if !xhtml.contains(MATHML) && !xhtml.contains(SVG) && !xhtml.contains("<script") {
+    const OPS: &str = "http://www.idpf.org/2007/ops";
+    if !xhtml.contains(MATHML) && !xhtml.contains(SVG) && !xhtml.contains("<script")
+        && !(xhtml.contains(OPS) && xhtml.contains("switch"))
+    {
         return Vec::new();
     }
     let Ok(document) = roxmltree::Document::parse_with_options(
@@ -28,10 +31,12 @@ pub(crate) fn content_properties(xhtml: &str) -> Vec<&'static str> {
     let mut mathml = false;
     let mut svg = false;
     let mut scripted = false;
+    let mut switch = false;
     for node in document.descendants().filter(|node| node.is_element()) {
         match node.tag_name().namespace() {
             Some(MATHML) => mathml = true,
             Some(SVG) => svg = true,
+            Some(OPS) if node.tag_name().name() == "switch" => switch = true,
             _ => scripted |= node.tag_name().name() == "script",
         }
     }
@@ -44,6 +49,9 @@ pub(crate) fn content_properties(xhtml: &str) -> Vec<&'static str> {
     }
     if svg {
         properties.push("svg");
+    }
+    if switch {
+        properties.push("switch");
     }
     properties
 }
