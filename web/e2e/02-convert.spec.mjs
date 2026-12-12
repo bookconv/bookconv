@@ -44,6 +44,23 @@ test("EPUB: real metadata, convert, and a real download", async ({ page, tmp }) 
   expect(entries.some((e) => e.startsWith(`${book.stem}_images/`) && e.length > `${book.stem}_images/`.length)).toBe(true);
 });
 
+test("EPUB exports a linked HTMLZ archive", async ({ page, tmp }) => {
+  const book = EPUBS[0];
+  await openApp(page);
+  await addFiles(page, book.file);
+  const row = rowFor(page, book.name);
+  await expect(row).toHaveAttribute("data-status", "ready");
+  await row.locator(".seg label", { hasText: "HTMLZ" }).click();
+  await convertRow(row);
+  const download = row.getByRole("link", { name: `Download ${book.stem}.htmlz` });
+  const got = await saveDownload(page, tmp, () => download.click());
+  const entries = await zipEntries(got.file);
+  expect(entries).toContain("index.html");
+  expect(entries).toContain("metadata.opf");
+  expect(entries.some((name) => name.startsWith("book/") && /\.(?:xhtml|html)$/i.test(name))).toBe(true);
+  await expect(row.locator(".out-summary")).toContainText("reading-order documents");
+});
+
 test("TXT imports as EPUB and exports as UTF-8 text", async ({ page, tmp }) => {
   const name = "chapters.txt";
   const text = "CHAPTER I\n\nCafé & <Ink>.\n  Line two.\n";
