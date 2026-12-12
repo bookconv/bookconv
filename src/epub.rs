@@ -19,6 +19,8 @@ pub struct ManifestItem {
 pub struct Book {
     pub title: Option<String>,
     pub authors: Vec<String>,
+    pub translators: Vec<String>,
+    pub editors: Vec<String>,
     pub language: Option<String>,
     pub identifier: Option<String>,
     pub version: Option<String>,
@@ -40,6 +42,68 @@ fn parse_xml(text: &str) -> std::result::Result<roxmltree::Document<'_>, roxmltr
         ..Default::default()
     };
     roxmltree::Document::parse_with_options(text.trim_start_matches('\u{feff}'), opts)
+}
+
+#[derive(Default)]
+struct Credits {
+    authors: Vec<String>,
+    translators: Vec<String>,
+    editors: Vec<String>,
+}
+
+fn credits(doc: &roxmltree::Document<'_>) -> Credits {
+    const OPF: &str = "http://www.idpf.org/2007/opf";
+    const DC: &str = "http://purl.org/dc/elements/1.1/";
+    let mut credits = Credits::default();
+    let Some(metadata) = doc.root_element().children().find(|n| n.has_tag_name((OPF, "metadata"))) else {
+        return credits;
+    };
+    let mut refined_roles: HashMap<&str, Vec<&str>> = HashMap::new();
+    for node in metadata.children().filter(|n| n.has_tag_name((OPF, "meta"))) {
+        if node.attribute("property") == Some("role") {
+            if let (Some(id), Some(role)) = (
+                node.attribute("refines").and_then(|s| s.strip_prefix('#')),
+                node.text(),
+            ) {
+                refined_roles.entry(id).or_default().push(role.trim());
+            }
+        }
+    }
+    for node in metadata.children().filter(|n| {
+        n.has_tag_name((DC, "creator")) || n.has_tag_name((DC, "contributor"))
+    }) {
+        let Some(name) = node.text().map(str::trim).filter(|s| !s.is_empty()) else {
+            continue;
+        };
+        let roles = node.attribute("id").and_then(|id| refined_roles.get(id));
+        let legacy = node.attribute((OPF, "role")).or_else(|| node.attribute("role"));
+        let has_role = |code| {
+            legacy == Some(code) || roles.is_some_and(|roles| roles.contains(&code))
+        };
+        if has_role("aut") || (legacy.is_none() && roles.is_none() && node.has_tag_name((DC, "creator"))) {
+            credits.authors.push(name.to_owned());
+        }
+        if has_role("trl") {
+            credits.translators.push(name.to_owned());
+        }
+        if has_role("edt") {
+            credits.editors.push(name.to_owned());
+        }
+    }
+    credits
+}
+
+fn write_credits(out: &mut String, key: &str, names: &[String]) {
+    match names {
+        [] => {}
+        [name] => out.push_str(&format!("{key}: {}\n", yaml_string(name))),
+        _ => {
+            out.push_str(&format!("{key}:\n"));
+            for name in names {
+                out.push_str(&format!("  - {}\n", yaml_string(name)));
+            }
+        }
+    }
 }
 
 impl Book {
@@ -114,9 +178,12 @@ impl Book {
             bail!("{} has an empty reading order (spine)", path.display());
         }
 
+        let credits = credits(&doc);
         let book = Book {
             title: meta("title").into_iter().next(),
-            authors: meta("creator"),
+            authors: credits.authors,
+            translators: credits.translators,
+            editors: credits.editors,
             language: meta("language").into_iter().next(),
             identifier: meta("identifier").into_iter().next(),
             version: doc.root_element().attribute("version").map(String::from),
@@ -167,12 +234,9 @@ impl Book {
         if let Some(t) = &self.title {
             out.push_str(&format!("title: {}\n", yaml_string(t)));
         }
-        if !self.authors.is_empty() {
-            out.push_str(&format!(
-                "author: {}\n",
-                yaml_string(&self.authors.join(", "))
-            ));
-        }
+        write_credits(&mut out, "author", &self.authors);
+        write_credits(&mut out, "translator", &self.translators);
+        write_credits(&mut out, "editor", &self.editors);
         if let Some(l) = &self.language {
             let plain = l.len() > 2
                 || !matches!(l.to_ascii_lowercase().as_str(), "no" | "on" | "y" | "n");

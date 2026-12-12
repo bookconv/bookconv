@@ -980,8 +980,8 @@ fn unwrapped_table(handlers: &dyn Handlers, element: &Element) -> HandlerResult 
     format!("\n\n{}\n\n", cells.join("\n\n")).into()
 }
 
-/// Tables as pipe tables, so each row stays together. Markdown has no table
-/// without a header row, so a table without one gets an empty header.
+/// Pipe tables require a header. Keep headerless data tables as HTML so their
+/// first row retains its original role.
 fn table_handler(handlers: &dyn Handlers, element: &Element) -> Option<HandlerResult> {
     let node = element.node;
     let mut rows = Vec::new();
@@ -993,11 +993,11 @@ fn table_handler(handlers: &dyn Handlers, element: &Element) -> Option<HandlerRe
     if rows.len() < 2 || columns < 2 {
         return Some(unwrapped_table(handlers, element));
     }
-    let header = if rows[0].header {
-        rows.remove(0).cells
-    } else {
-        Vec::new()
-    };
+    if !rows[0].header {
+        let html = node.html().replace(['\n', '\r'], " ");
+        return Some(format!("\n\n{html}\n\n").into());
+    }
+    let header = rows.remove(0).cells;
     let mut out = String::from("\n\n");
     if !caption.is_empty() {
         out.push_str(&caption);
@@ -1251,8 +1251,8 @@ mod tests {
                     <table><tr><th>Year</th><th>Ships</th></tr><tr><td>1872</td><td>1082</td></tr>\
                     <tr><td>1873</td><td>1173</td></tr></table>";
         let md = convert(body);
-        assert!(md.contains("|  |  |  |\n| --- | --- | --- |\n| Im | 1870 | 486 |"), "{md}");
-        assert!(md.contains("| \" | 1871 | a\\|b |"), "{md}");
+        assert!(md.contains("<tr><td>Im</td><td>1870</td><td>486</td></tr>"), "{md}");
+        assert!(md.contains("<td>a|b</td>"), "{md}");
         assert!(md.contains("| Year | Ships |\n| --- | --- |\n| 1872 | 1082 |"), "{md}");
     }
 
@@ -1264,7 +1264,7 @@ mod tests {
              <tr><td>c</td><td>d</td></tr></table></td></tr></tbody></table>",
         );
         assert!(md.starts_with("### Preface to the *Gutenberg* Edition\n\nJames Fields at age 14."), "{md}");
-        assert!(md.contains("| a | b |"), "{md}");
+        assert!(md.contains("<tr><td>a</td><td>b</td></tr>"), "{md}");
     }
 
     #[test]
