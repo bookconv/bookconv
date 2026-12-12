@@ -96,3 +96,84 @@ fn htmlz_uses_the_same_documents_and_resolves_assets_inside_the_archive() {
     assert!(zip.by_name("OEBPS/part-3.xhtml").is_ok());
     assert!(zip.by_name("OEBPS/style-1.css").is_ok());
 }
+
+#[test]
+fn html_and_htmlz_keep_static_svg_artwork_and_reuse_it_in_css() {
+    let fixtures = Path::new("tests/fixtures/html-vector");
+    let epub = tempfile::tempdir().unwrap();
+    let archive = epub.path().join("vector.htmlz");
+    let mut zip = ZipWriter::new(std::fs::File::create(&archive).unwrap());
+    for name in ["index.html", "route.svg", "beacon.svg"] {
+        zip.start_file(name, SimpleFileOptions::default()).unwrap();
+        zip.write_all(&std::fs::read(fixtures.join(name)).unwrap())
+            .unwrap();
+    }
+    zip.finish().unwrap();
+
+    for input in [fixtures.join("index.html"), archive] {
+        let output = epub.path().join("vector.epub");
+        convert_file(&input, &output, &Options::default()).unwrap();
+        let mut zip = zip::ZipArchive::new(std::fs::File::open(&output).unwrap()).unwrap();
+        let manifest = zip.by_name("OEBPS/content.opf").unwrap();
+        let opf = std::io::read_to_string(manifest).unwrap();
+        assert_eq!(opf.matches("media-type=\"image/svg+xml\"").count(), 2);
+        for (index, name) in ["route.svg", "beacon.svg"].into_iter().enumerate() {
+            use std::io::Read;
+            let mut actual = Vec::new();
+            zip.by_name(&format!("OEBPS/image-{}.svg", index + 1))
+                .unwrap()
+                .read_to_end(&mut actual)
+                .unwrap();
+            assert_eq!(actual, std::fs::read(fixtures.join(name)).unwrap());
+        }
+        let xhtml = std::io::read_to_string(zip.by_name("OEBPS/part-1.xhtml").unwrap()).unwrap();
+        assert!(xhtml.contains("src=\"image-1.svg\""));
+        assert!(xhtml.contains("alt=\"A blue route connects two orange landing points.\""));
+        assert!(xhtml.contains("src=\"image-2.svg\""));
+        let css = std::io::read_to_string(zip.by_name("OEBPS/style-1.css").unwrap()).unwrap();
+        assert!(css.contains("background-image: url(\"image-1.svg\")"));
+    }
+}
+
+#[test]
+fn embedded_svg_keeps_local_geometry_without_active_or_external_content() {
+    use base64::prelude::{Engine, BASE64_STANDARD};
+    let input = tempfile::Builder::new().suffix(".html").tempfile().unwrap();
+    let svg = r##"<?xml-stylesheet href="outside.css"?>
+      <svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"
+        xml:base="https://example.invalid/" width="20" height="20" onload="remote()">
+        <defs><circle id="dot" r="9"/></defs>
+        <script>remote()</script>
+        <foreignObject><p xmlns="http://www.w3.org/1999/xhtml">outside</p></foreignObject>
+        <image xlink:href="outside.png"/>
+        <style>@import url(outside.css);</style>
+        <rect width="20" height="20" style="fill: url(outside.svg); stroke: #000"/>
+        <use xlink:href="#dot" x="10" y="10"/>
+        <use xlink:href="outside.svg#dot"/>
+      </svg>"##;
+    std::fs::write(
+        input.path(),
+        format!(
+            r#"<title>Embedded artwork</title><img src="data:image/svg+xml;base64,{}" alt="Dot">"#,
+            BASE64_STANDARD.encode(svg)
+        ),
+    )
+    .unwrap();
+    let book = htmlbook::read(input.path(), &Options::default()).unwrap();
+    let svg = std::str::from_utf8(&book.resources[0].data).unwrap();
+    roxmltree::Document::parse(svg).unwrap();
+    for dropped in [
+        "example.invalid",
+        "outside",
+        "xml-stylesheet",
+        "onload",
+        "remote",
+        "foreignObject",
+    ] {
+        assert!(!svg.contains(dropped), "unexpected {dropped} in {svg}");
+    }
+    assert!(svg.contains("xlink:href=\"#dot\""));
+    assert_eq!(svg.matches("<use ").count(), 1);
+    assert!(svg.contains("style=\"fill: none; stroke: #000\""));
+    assert!(book.parts[0].xhtml.contains("alt=\"Dot\""));
+}

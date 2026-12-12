@@ -149,6 +149,8 @@ The Bookconv release build from `7cd6287` and Calibre 9.20.0 each finished 27 of
 
 [EPUBCheck and content fidelity results](html/CONFORMANCE.md)
 
+[Static SVG fidelity and EPUBCheck comparison](html/vector/)
+
 ## CBZ to EPUB
 
 The inputs are eight artwork albums derived from the checksum-pinned Project Gutenberg EPUBs and the authored Night Signals fixture. The generator copies raster files in sorted EPUB archive path order, giving each a numeric CBZ filename. Gutenberg covers included as raster files in the source also become pages. Night Signals exercises a landscape spread, numeric filenames in shuffled ZIP order, a marked cover, right-to-left progression, two writers, other credits, and page bookmarks. The Gutenberg albums contain 20 to 349 pages each. See the [source corpus and rights information](../corpus/README.md) and [derived input checksums](cbz/inputs.csv).

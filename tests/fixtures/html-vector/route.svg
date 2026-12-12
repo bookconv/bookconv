@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 240 120" width="240" height="120">
+  <title>Marked channel</title>
+  <desc>A blue route connects two orange landing points.</desc>
+  <defs>
+    <circle id="landing" r="9" fill="#f29d59"/>
+  </defs>
+  <rect width="240" height="120" rx="8" fill="#eef6f8"/>
+  <path d="M25 85 Q85 20 120 65 T215 35" fill="none" stroke="#1c6287" stroke-width="5"/>
+  <use xlink:href="#landing" x="25" y="85"/>
+  <use xlink:href="#landing" x="215" y="35"/>
+</svg>
