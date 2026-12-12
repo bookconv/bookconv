@@ -7,7 +7,7 @@ use percent_encoding::percent_decode_str;
 use pulldown_cmark::{
     html, CowStr, Event, HeadingLevel, Options as MdOptions, Parser, Tag, TagEnd,
 };
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs::File;
 use std::io::Write;
 use std::path::Path;
@@ -30,7 +30,7 @@ pub struct Stats {
 const CSS: &str = "body{line-height:1.5;margin:1em}h1,h2,h3{line-height:1.2}\
 img{max-width:100%;height:auto}pre{white-space:pre-wrap;font-size:.9em}\
 blockquote{margin-left:1em;padding-left:1em;border-left:2px solid #999}\
-table{border-collapse:collapse}td,th{border:1px solid #999;padding:.3em .6em}";
+table{border-collapse:collapse}td,th{border:1px solid #999;padding:var(--bookconv-cell-padding,.3em .6em)}";
 
 struct Chapter {
     title: String,
@@ -111,31 +111,66 @@ fn chapter_file(index: usize) -> String {
     format!("ch{:04}.xhtml", index + 1)
 }
 
+fn needs_html_repair(doc: &roxmltree::Document<'_>) -> bool {
+    doc.descendants()
+        .filter(roxmltree::Node::is_element)
+        .any(|node| {
+            let tag = node.tag_name().name();
+            let old_table_attributes = matches!(
+                tag,
+                "table" | "td" | "th" | "tr" | "col" | "colgroup" | "thead" | "tbody" | "tfoot"
+            ) && node.attributes().any(|attr| {
+                matches!(
+                    attr.name(),
+                    "summary" | "cellspacing" | "cellpadding" | "align" | "valign" | "border"
+                )
+            });
+            let nested_anchor = tag == "a"
+                && node
+                    .ancestors()
+                    .skip(1)
+                    .any(|parent| parent.has_tag_name("a"));
+            old_table_attributes || nested_anchor
+        })
+}
+
 /// Markdown fragments share a document. EPUB fragments are scoped to each XHTML file.
 fn relocate_fragments(bodies: &mut [String]) {
+    const PREFIX: &str = "<body>";
     let mut targets = HashMap::new();
     let mut links = Vec::new();
+    let mut edits = vec![Vec::new(); bodies.len()];
     for (chapter, body) in bodies.iter_mut().enumerate() {
-        let wrapped = format!("<body>{body}</body>");
+        let wrapped = format!("{PREFIX}{body}</body>");
         let repaired;
         let doc = match roxmltree::Document::parse(&wrapped) {
-            Ok(doc) => doc,
-            Err(_) => {
+            Ok(doc) if !needs_html_repair(&doc) => doc,
+            _ => {
                 *body = markdown_body_xhtml(body);
-                repaired = format!("<body>{body}</body>");
+                repaired = format!("{PREFIX}{body}</body>");
                 let Ok(doc) = roxmltree::Document::parse(&repaired) else {
                     continue;
                 };
                 doc
             }
         };
+        let mut local_ids = HashSet::new();
         for node in doc.descendants().filter(roxmltree::Node::is_element) {
-            if let Some(id) = node.attribute("id") {
-                targets.entry(id.to_owned()).or_insert(chapter);
+            if let Some(attr) = node.attribute_node("id") {
+                let id = attr.value();
+                if local_ids.insert(id) {
+                    targets.entry(id.to_owned()).or_insert(chapter);
+                } else {
+                    let range = attr.range();
+                    edits[chapter].push((
+                        range.start - PREFIX.len()..range.end - PREFIX.len(),
+                        String::new(),
+                    ));
+                }
             }
             if let Some(attr) = node.attribute_node("href") {
                 if let Some(fragment) = attr.value().strip_prefix('#').filter(|id| !id.is_empty()) {
-                    let offset = attr.range_value().start - "<body>".len();
+                    let offset = attr.range_value().start - PREFIX.len();
                     let id = percent_decode_str(fragment)
                         .decode_utf8_lossy()
                         .into_owned();
@@ -144,12 +179,18 @@ fn relocate_fragments(bodies: &mut [String]) {
             }
         }
     }
-    // Insert only the chapter path so fragment escaping and the surrounding markup stay intact.
-    for (chapter, offset, id) in links.into_iter().rev() {
+    for (chapter, offset, id) in links {
         if let Some(&target) = targets.get(&id) {
             if chapter != target {
-                bodies[chapter].insert_str(offset, &chapter_file(target));
+                // Inserting only the path keeps the fragment's original escaping.
+                edits[chapter].push((offset..offset, chapter_file(target)));
             }
+        }
+    }
+    for (body, mut edits) in bodies.iter_mut().zip(edits) {
+        edits.sort_unstable_by_key(|(range, _)| std::cmp::Reverse(range.start));
+        for (range, replacement) in edits {
+            body.replace_range(range, &replacement);
         }
     }
 }
