@@ -9,7 +9,7 @@ mod font;
 mod index;
 mod kf8;
 mod mobi6;
-mod xhtml;
+pub(crate) mod xhtml;
 
 use crate::publication::{Publication, Resource};
 use anyhow::{anyhow, bail, Context, Result};

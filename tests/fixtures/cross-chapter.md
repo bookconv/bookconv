@@ -16,7 +16,7 @@ First note[^first] and second note[^second].
 
 # Evidence & appendix {#evidence}
 
-<a id="résumé"></a>
+<table><tr><td><a id="résumé"></a>A&nbsp;table<br>with a break.</td></tr></table>
 
 Second note again[^second] and [opening](#opening).
 

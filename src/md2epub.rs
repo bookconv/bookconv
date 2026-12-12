@@ -1,5 +1,6 @@
 //! Markdown to EPUB 3 writer.
 
+use crate::mobi::xhtml::markdown_body_xhtml;
 use crate::util::{content_uuid, utc_now_iso, xml_escape};
 use anyhow::{Context, Result};
 use percent_encoding::percent_decode_str;
@@ -114,11 +115,19 @@ fn chapter_file(index: usize) -> String {
 fn relocate_fragments(bodies: &mut [String]) {
     let mut targets = HashMap::new();
     let mut links = Vec::new();
-    for (chapter, body) in bodies.iter().enumerate() {
+    for (chapter, body) in bodies.iter_mut().enumerate() {
         let wrapped = format!("<body>{body}</body>");
-        let Ok(doc) = roxmltree::Document::parse(&wrapped) else {
-            // A raw HTML fragment can contain markup that is not well-formed XML.
-            continue;
+        let repaired;
+        let doc = match roxmltree::Document::parse(&wrapped) {
+            Ok(doc) => doc,
+            Err(_) => {
+                *body = markdown_body_xhtml(body);
+                repaired = format!("<body>{body}</body>");
+                let Ok(doc) = roxmltree::Document::parse(&repaired) else {
+                    continue;
+                };
+                doc
+            }
         };
         for node in doc.descendants().filter(roxmltree::Node::is_element) {
             if let Some(id) = node.attribute("id") {
