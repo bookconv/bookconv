@@ -1,0 +1,4 @@
+source_id,importer,epub_version,epubcheck_version,fatals,errors,warnings,message_ids
+31479,bookconv,3,5.4.0,0,0,0,
+31479,calibre,2,5.4.0,0,3,0,RSC-005
+31479,calibre,3,5.4.0,0,0,4,NAV-011

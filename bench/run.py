@@ -137,13 +137,17 @@ def measure(command, log_path, timeout):
 
 
 def convert(tool, binary, book, input_path, scratch, run_dir, repeat, position, timeout, *,
-            plain_export=False, omit_image_descriptions=False):
+            plain_export=False, omit_image_descriptions=False, htmlz_export=False, mobi_export=False, keep_outputs=False):
     edition = book.get("edition")
     markdown_output = {"bookconv": "output.md", "calibre": "output.txt"}
     markdown_input = input_path.suffix == ".md"
     book_input = input_path.name.endswith((".docx", ".fb2", ".fb2.zip", ".htmlz", ".cbz", ".txt"))
     if edition or markdown_input or book_input:
         output = scratch / "output.epub"
+    elif htmlz_export:
+        output = scratch / "output.htmlz"
+    elif mobi_export:
+        output = scratch / "output.mobi"
     else:
         output = scratch / ("output.txt" if plain_export else markdown_output[tool])
     if tool == "bookconv":
@@ -160,6 +164,10 @@ def convert(tool, binary, book, input_path, scratch, run_dir, repeat, position, 
             command.extend(["--input-encoding", "utf-8", "--formatting-type", "plain",
                             "--paragraph-type", "block", "--preserve-spaces",
                             "--epub-version", "3", "--no-default-epub-cover"])
+        elif htmlz_export:
+            command.extend(["--htmlz-css-type", "class", "--htmlz-class-style", "external"])
+        elif mobi_export:
+            command.extend(["--mobi-file-type", "old", "--no-inline-toc"])
         elif plain_export:
             command.extend(["--txt-output-formatting", "plain", "--newline", "unix",
                             "--txt-output-encoding", "utf-8", "--max-line-length", "0"])
@@ -187,6 +195,10 @@ def convert(tool, binary, book, input_path, scratch, run_dir, repeat, position, 
         code, elapsed, rss, size = None, None, None, None
         status = "execution_error"
     if status == "ok":
+        if keep_outputs:
+            saved = run_dir / "outputs" / tool / str(repeat)
+            saved.mkdir(parents=True, exist_ok=True)
+            os.replace(output, saved / f"{entry}{output.suffix}")
         log_path.unlink()
     row = dict(
         repeat=repeat, position=position, id=book["id"], filename=book["filename"],
@@ -272,6 +284,8 @@ def main():
     route.add_argument("--docx", action="store_true", help="convert the pinned DOCX fixtures to EPUB")
     route.add_argument("--fb2", action="store_true", help="convert the pinned FictionBook inputs to EPUB")
     route.add_argument("--html", action="store_true", help="convert the pinned HTMLZ inputs to EPUB")
+    route.add_argument("--mobi-export", action="store_true", help="convert all pinned EPUBs to legacy MOBI")
+    route.add_argument("--htmlz-export", action="store_true", help="convert all pinned EPUBs to HTMLZ")
     route.add_argument("--cbz", action="store_true", help="convert the pinned CBZ inputs to EPUB")
     route.add_argument("--txt-import", action="store_true", help="convert pinned plain text to EPUB")
     route.add_argument("--txt-export", action="store_true", help="convert the 12 paired EPUBs to plain text")
@@ -281,6 +295,7 @@ def main():
     parser.add_argument("--out-dir", type=Path, help="new directory for this run (default: unique dir in bench/runs)")
     parser.add_argument("--timeout", type=float, default=120, help="seconds allowed per invocation")
     parser.add_argument("--repeats", type=int, default=1)
+    parser.add_argument("--keep-outputs", action="store_true", help="save successful conversion artifacts for an audit")
     parser.add_argument("--limit", type=int, help="benchmark only the first N manifest entries")
     args = parser.parse_args()
     plain_export = args.txt_export or args.txt_export_corpus
@@ -371,6 +386,10 @@ def main():
     if plain_export:
         descriptions = "omitted" if args.omit_image_descriptions else "included"
         metadata.update(input_format="EPUB", output_format="TXT", bookconv_image_descriptions=descriptions)
+    elif args.htmlz_export:
+        metadata.update(input_format="EPUB", output_format="HTMLZ")
+    elif args.mobi_export:
+        metadata.update(input_format="EPUB", output_format="MOBI 6")
     elif manifest in named_inputs:
         metadata.update(input_format=route_label, output_format="EPUB")
     (run_dir / "run.json").write_text(json.dumps(metadata, indent=2) + "\n", encoding="utf-8")
@@ -394,7 +413,9 @@ def main():
                     with tempfile.TemporaryDirectory(dir=run_dir) as scratch:
                         row = convert(tool, binary, book, books_dir / book["filename"],
                                       Path(scratch), run_dir, repeat, position, args.timeout, plain_export=plain_export,
-                                      omit_image_descriptions=args.omit_image_descriptions)
+                                      omit_image_descriptions=args.omit_image_descriptions,
+                                      htmlz_export=args.htmlz_export, mobi_export=args.mobi_export,
+                                      keep_outputs=args.keep_outputs)
                     writer.writerow(row)
                     stream.flush()
                     rows.append(row)

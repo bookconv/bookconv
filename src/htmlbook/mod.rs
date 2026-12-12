@@ -2,6 +2,7 @@
 
 mod css;
 mod source;
+mod vector;
 
 use crate::md2epub::Options;
 use crate::mobi::xhtml::{serialize_body, ALLOWED, DROP};
@@ -360,6 +361,7 @@ impl Bundle {
             .strip_prefix("data:")
             .and_then(|data| data.split_once(','))
             .filter(|(header, _)| header.starts_with("image/") && header.ends_with(";base64"));
+        let svg = embedded.is_some_and(|(header, _)| header == "image/svg+xml;base64");
         let key = if embedded.is_some() {
             url.to_owned()
         } else {
@@ -379,10 +381,15 @@ impl Bundle {
         } else {
             self.source.read(&key, ASSET_BYTES)?
         };
-        let asset = bytes.and_then(|bytes| {
+        let asset = bytes.and_then(|mut bytes| {
             let raster = raster_type(&bytes);
             let (kind, extension, media) = if let Some((extension, media)) = raster {
                 ("image", extension, media)
+            } else if svg || extension(&key) == "svg" {
+                if let std::borrow::Cow::Owned(safe) = vector::artwork(&bytes)? {
+                    bytes = safe;
+                }
+                ("image", "svg", "image/svg+xml")
             } else {
                 let (extension, media) = match bytes.get(..4)? {
                     b"wOFF" => ("woff", "font/woff"),

@@ -27,6 +27,7 @@ pub struct Book {
     pub manifest: Vec<ManifestItem>,
     /// Indices into `manifest`, in reading order.
     pub spine: Vec<usize>,
+    pub(crate) package_path: String,
     archive: ZipArchive<File>,
 }
 
@@ -36,7 +37,7 @@ pub struct MarkdownExport {
     pub images: Vec<(String, Vec<u8>)>,
 }
 
-fn parse_xml(text: &str) -> std::result::Result<roxmltree::Document<'_>, roxmltree::Error> {
+pub(crate) fn parse_xml(text: &str) -> std::result::Result<roxmltree::Document<'_>, roxmltree::Error> {
     let opts = roxmltree::ParsingOptions {
         allow_dtd: true,
         ..Default::default()
@@ -189,6 +190,7 @@ impl Book {
             version: doc.root_element().attribute("version").map(String::from),
             manifest,
             spine,
+            package_path: opf_path,
             archive,
         };
         Ok(book)
@@ -201,7 +203,7 @@ impl Book {
             .count()
     }
 
-    fn read_bytes(&mut self, path: &str) -> Result<Vec<u8>> {
+    pub(crate) fn read_bytes(&mut self, path: &str) -> Result<Vec<u8>> {
         let mut f = self
             .archive
             .by_name(path)
@@ -210,6 +212,34 @@ impl Book {
         f.read_to_end(&mut buf)
             .with_context(|| format!("file {path} is corrupt"))?;
         Ok(buf)
+    }
+
+    pub(crate) fn read_bytes_limited(&mut self, path: &str, limit: usize) -> Result<Vec<u8>> {
+        let mut entry = self.archive.by_name(path)
+            .with_context(|| format!("EPUB entry is missing: {path}"))?;
+        anyhow::ensure!(
+            entry.is_file() && !entry.is_symlink() && entry.enclosed_name().is_some()
+                && entry.size() <= limit as u64,
+            "invalid or oversized EPUB entry: {path}"
+        );
+        let mut bytes = Vec::with_capacity(entry.size() as usize);
+        entry.by_ref().take(limit as u64 + 1).read_to_end(&mut bytes)?;
+        anyhow::ensure!(bytes.len() <= limit, "oversized EPUB entry: {path}");
+        Ok(bytes)
+    }
+
+    pub(crate) fn copy_member(&mut self, path: &str, mut output: impl Write) -> Result<()> {
+        let mut entry = self
+            .archive
+            .by_name(path)
+            .with_context(|| format!("file {path} is listed in the book but missing"))?;
+        anyhow::ensure!(
+            entry.is_file() && !entry.is_symlink() && entry.enclosed_name().is_some(),
+            "invalid EPUB file entry {path}"
+        );
+        std::io::copy(&mut entry, &mut output)
+            .with_context(|| format!("cannot copy EPUB file {path}"))?;
+        Ok(())
     }
 
     /// Write UTF-8 text in spine order. Read each chapter once.

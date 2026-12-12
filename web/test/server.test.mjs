@@ -186,7 +186,7 @@ describe("bookconv web server", () => {
       assert.equal(info.name, file);
       assert.equal(info.format, "epub");
       assert.equal(info.sizeBytes, bytes.length);
-      assert.deepEqual(info.targets, ["md", "txt"]);
+      assert.deepEqual(info.targets, ["md", "txt", "htmlz", "mobi"]);
       assert.deepEqual(
         info.fields.map((f) => f.label),
         ["Title", "Author", "Language", "Identifier", "EPUB", "Chapters", "Images"],
@@ -195,6 +195,21 @@ describe("bookconv web server", () => {
       assert.ok(field(info, "Title").length > 0);
       assert.match(field(info, "Chapters"), /^\d+$/);
     }
+  });
+
+  test("convert EPUB to a DRM-free legacy MOBI download", async () => {
+    const { bytes } = smallEpubs[0];
+    const response = await api(srv, "convert", { name: "library.epub", to: "mobi" }, bytes);
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get("content-type"), "application/x-mobipocket-ebook");
+    assert.equal(decodeURIComponent(response.headers.get("x-bookconv-filename")), "library.mobi");
+    const output = Buffer.from(await response.arrayBuffer());
+    assert.equal(output.subarray(60, 68).toString("ascii"), "BOOKMOBI");
+    const metadata = await api(srv, "info", { name: "library.mobi" }, output);
+    assert.equal(metadata.status, 200);
+    const info = await metadata.json();
+    assert.equal(info.format, "kindle");
+    assert.equal(field(info, "DRM"), "no");
   });
 
   test("info for Markdown returns no fields and the epub target", async () => {
@@ -419,7 +434,6 @@ describe("bookconv web server", () => {
     assert.match(await expectError(await api(srv, "convert", { name: "a.epub", to: "epub" }, epub), 400), /already EPUB/);
     assert.match(await expectError(await api(srv, "convert", { name: "a.md", to: "md" }, "# x"), 400), /already Markdown/);
     await expectError(await api(srv, "convert", { name: "a.epub" }, epub), 400);
-    await expectError(await api(srv, "convert", { name: "a.epub", to: "mobi" }, epub), 400);
     await expectError(await api(srv, "convert", { name: "a.epub", to: "azw3" }, epub), 400);
   });
 

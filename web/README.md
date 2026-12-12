@@ -12,7 +12,7 @@ node web/server.mjs
 
 Open the address printed in the terminal, usually `http://127.0.0.1:4173/`. Keep the terminal open while converting. Use the CLI to package local images referenced by a Markdown manuscript.
 
-The current source build converts FictionBook 2 books (`.fb2` and `.fb2.zip`) to EPUB. Each ZIP must contain one FB2 book. It also converts a standalone HTML file or an HTMLZ bundle to EPUB. Package linked chapters and images in HTMLZ for browser uploads. The source build also converts Comic Book ZIP (.cbz) to fixed-layout EPUB. The current source build also offers TXT import and download of EPUBs as plain UTF-8 text. Select **TXT** for an EPUB and clear **Include image descriptions** to export body text and captions without image alternative text.
+The current source build converts FictionBook 2 books (`.fb2` and `.fb2.zip`) to EPUB. Each ZIP must contain one FB2 book. It also converts a standalone HTML file or an HTMLZ bundle to EPUB. Package linked chapters and images in HTMLZ for browser uploads. The source build also converts Comic Book ZIP (.cbz) to fixed-layout EPUB. The current source build also offers TXT import and download of EPUBs as plain UTF-8 text, HTMLZ, or DRM-free legacy MOBI. Extract an HTMLZ archive and open `index.html` to browse the chapters. Select **TXT** for an EPUB and clear **Include image descriptions** to export body text and captions without image alternative text.
 
 See the [development guide](../DEVELOPMENT.md#browser-development) for source builds and web tests.
 
@@ -29,7 +29,7 @@ See the [development guide](../DEVELOPMENT.md#browser-development) for source bu
 
 - `GET /api/health` returns `{"ok": true, "version": "0.1.0"}`.
 - `POST /api/info?name=<file name>` with the raw file as the body returns the book's metadata and the formats it can be converted to.
-- `POST /api/convert?name=<file name>&to=epub|md|txt[&title=&author=&lang=]` with the raw file as the body returns the converted file. Markdown output that has images comes back as a ZIP holding `<name>.md` and `<name>_images/`. For TXT output, add `&omitImageDescriptions=1` to omit image alternative text.
+- `POST /api/convert?name=<file name>&to=epub|md|txt|htmlz[&title=&author=&lang=]` with the raw file as the body returns the converted file. Markdown output that has images comes back as a ZIP holding `<name>.md` and `<name>_images/`. For TXT output, add `&omitImageDescriptions=1` to omit image alternative text.
 
 Errors are JSON: `{"error": "message"}`.
 
