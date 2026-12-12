@@ -30,7 +30,8 @@ CBZ_MANIFEST = BENCH / "cbz" / "inputs.csv"
 TXT_MANIFEST = BENCH / "plain" / "txt-inputs.csv"
 TXT_EXPORT_MANIFEST = BENCH / "plain" / "epub-inputs.csv"
 KINDLE_MANIFEST = BENCH / "kindle-baseline" / "inputs.csv"
-KINDLE_EDITIONS = {"legacy": "MOBI", "kf8": "AZW3", "combo": "MOBI + KF8"}
+KINDLE_EDITIONS = {"legacy": "MOBI", "kf8": "AZW3"}
+COMPLEX_KINDLE_EDITIONS = {**KINDLE_EDITIONS, "combo": "MOBI + KF8"}
 COMPLEX_MANIFEST = BENCH / "complex" / "manifest.csv"
 FIELDS = (
     "repeat", "position", "id", "filename", "language", "input_bytes", "tool",
@@ -251,7 +252,7 @@ def convert(tool, binary, book, input_path, scratch, run_dir, repeat, position, 
         output_bytes=size, log=str(log_path.relative_to(run_dir)) if status != "ok" else "",
     )
     if edition:
-        row["input_format"] = KINDLE_EDITIONS[edition]
+        row["input_format"] = COMPLEX_KINDLE_EDITIONS[edition]
     else:
         row["language"] = book["language"]
     return row
@@ -276,12 +277,9 @@ def summarize(rows, tools):
     return summary
 
 
-def summarize_kindle(rows, tools):
+def summarize_kindle(rows, tools, editions=KINDLE_EDITIONS):
     summary = {}
-    measured = {row["input_format"] for row in rows}
-    for input_format in KINDLE_EDITIONS.values():
-        if input_format not in measured:
-            continue
+    for input_format in editions.values():
         attempts = [row for row in rows if row["input_format"] == input_format]
         paired = {}
         for row in attempts:
@@ -351,6 +349,7 @@ def main():
     parser.add_argument("--limit", type=int, help="benchmark only the first N manifest entries")
     args = parser.parse_args()
     kindle_export = args.kindle or args.complex_kindle
+    kindle_editions = COMPLEX_KINDLE_EDITIONS if args.complex_kindle else KINDLE_EDITIONS
     plain_export = args.txt_export or args.txt_export_corpus
     if args.omit_image_descriptions and not plain_export:
         parser.error("--omit-image-descriptions requires TXT export")
@@ -444,8 +443,7 @@ def main():
         metadata["output_format"] = "EPUB"
         metadata["input_counts"] = {
             name: sum(book["edition"] == edition for book in books)
-            for edition, name in KINDLE_EDITIONS.items()
-            if any(book["edition"] == edition for book in books)
+            for edition, name in kindle_editions.items()
         }
     if args.markdown:
         metadata.update(input_format="Markdown", output_format="EPUB", derived_inputs_sha256=derived_hash)
@@ -500,7 +498,7 @@ def main():
                     print(f"Repeat {repeat}: {position}/{len(books)} books", flush=True)
     for tool, binary in tools.items():
         check_binary(tool, binary, identities[tool], parser)
-    summary = summarize_kindle(rows, tools) if kindle_export else summarize(rows, tools)
+    summary = summarize_kindle(rows, tools, kindle_editions) if kindle_export else summarize(rows, tools)
     (run_dir / "summary.json").write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
     print(json.dumps(summary, indent=2))
     return int(any(row["status"] != "ok" for row in rows))

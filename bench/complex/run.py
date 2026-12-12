@@ -56,14 +56,18 @@ def epubcheck(jar, epub, report):
     try:
         subprocess.run(["java", "-jar", jar, str(epub), "--json", str(report), "-q"],
                        capture_output=True, text=True, timeout=900)
-        data = json.loads(report.read_text(encoding="utf-8"))
+        return read_report(report), ""
     except Exception as error:  # noqa: BLE001
         return None, str(error)[:200]
+
+
+def read_report(report):
+    data = json.loads(report.read_text(encoding="utf-8"))
     found = Counter()
     for message in data["messages"]:
         if message["severity"] in SEVERITIES:
             found[(message["severity"], *signature(message))] += max(1, len(message.get("locations") or []))
-    return found, ""
+    return found
 
 
 class Characters(HTMLParser):
