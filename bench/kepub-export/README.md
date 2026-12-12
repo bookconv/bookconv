@@ -1,0 +1,60 @@
+# EPUB to Kobo KEPUB
+
+Bookconv adds Kobo reading-position spans to the reflowable XHTML chapters inside the original EPUB. It keeps the original EPUB package, links, navigation, images, fonts, and stylesheets. Spine entries marked as fixed layout are copied unchanged. The tests exercise prefixed XHTML, UTF-16, fixed-layout entries, nested inline formatting, and existing anchors. Physical Kobo rendering and reading-position sync remain untested. [KEPUB markup reference](https://pkg.go.dev/github.com/pgaskin/kepubify/v5/kepub)
+
+## Comparison
+
+The benchmark uses 300 checksum-pinned Gutenberg EPUBs and Calibre 9.20.0 on an Apple M4 running macOS 27.0. The harness runs one conversion at a time and rotates the three commands across input positions. Wall time includes application startup and output writes. Other test and validation processes ran concurrently during parts of the run. [Corpus provenance](../../corpus/README.md) · [Per-book timings](results.csv) · [Summary](summary.json) · [Run metadata and binary hashes](run.json)
+
+Calibre's device-transfer path invokes `calibre-debug --kepubify INPUT.epub`. The default full conversion invokes `ebook-convert INPUT.epub OUTPUT.kepub` and can rebuild the package and change the document structure. The device-transfer comparison measures the equivalent route. [Calibre device-transfer CLI](https://manual.calibre-ebook.com/generated/en/calibre-debug.html) · [Calibre full KEPUB export](https://manual.calibre-ebook.com/generated/en/ebook-convert.html#kepub-output-options)
+
+## Performance
+
+| Converter | Completed | Total wall time | Median peak RSS | Output bytes |
+| --- | ---: | ---: | ---: | ---: |
+| Bookconv | 300/300 | 6.102 s | 5.5 MiB | 216,050,035 |
+| Calibre device transfer | 300/300 | 163.341 s | 97.6 MiB | 214,829,560 |
+| Calibre full conversion | 300/300 | 286.184 s | 115.0 MiB | 220,483,990 |
+
+Bookconv was **26.8× faster** than Calibre's device-transfer path and **46.9× faster** than its full conversion. The benchmark used the writer introduced in `f6a2e87`. The tested final build produced byte-identical KEPUBs for all 300 inputs.
+
+## Fidelity and validation
+
+The audit compares normalized word order in the XHTML spine and SHA-256 hashes of unique manifest images. It also checks each source TOC's original path and bytes, the OPF bytes, and all archive resources outside the XHTML spine. To verify that the Kobo markup leaves the original chapter bytes intact, the audit removes the generated spans, wrappers, and styles from Bookconv's exported chapters and compares what remains with the original bytes. [Per-book fidelity and EPUBCheck results](fidelity.csv)
+
+| Measure | Bookconv | Calibre device transfer | Calibre full conversion |
+| --- | ---: | ---: | ---: |
+| Exact normalized word order | 300/300 books | 300/300 books | 300/300 books |
+| Original EPUB image hashes retained | 2,535/2,535 | 2,535/2,535 | 2,534/2,535 |
+| Byte-identical OPF | 300/300 | 0/300 | 0/300 |
+| Byte-identical TOC files at their original paths | 300/300 | 300/300 | 0/300 |
+| Identical resource bytes and paths outside the XHTML spine | 4,088/4,088 | 3,788/4,088 | 2,538/4,088 |
+| Original chapter bytes recovered by removing Bookconv's KEPUB markup | 3,650/3,650 | — | — |
+| EPUBCheck with zero errors | 296/300 books | 0/300 books | 0/300 books |
+| EPUBCheck with new errors | 0/300 books | 300/300 books | 300/300 books |
+
+Each route preserved the order of all 21,293,104 normalized source words. Bookconv added 1,388,485 Kobo locations. Bookconv's four failing EPUBCheck reports match the input errors in Gutenberg books 463, 16314, 23209, and 30514. Its 300 output reports have zero warnings.
+Calibre's device-transfer outputs triggered EPUB 2 schema errors on inserted attributes. Its full conversions triggered `OPF-014` for missing `scripted` declarations. EPUBCheck evaluates EPUB conformance, while Kobo firmware behavior requires separate device testing.
+
+EPUBCheck 5.4.0 validates the files against their declared EPUB version. A pre-existing error is matched by message ID and text within the same book, with repeated messages counted. The JSON reports use the Gutenberg filenames for the source and numeric benchmark IDs for the output.
+
+## Reproduce
+
+Install Calibre, EPUBCheck 5.4.0 with Java, and the [fidelity audit's Python dependencies](../FIDELITY.md#reproduce). Set `EPUBCHECK_JAR` to the absolute path of EPUBCheck's JAR.
+
+```sh
+cargo build --release --locked
+python3 -B corpus/fetch.py
+python3 -B bench/run.py --kepub-export --keep-outputs --out-dir bench/runs/epub-kepub
+
+run=bench/runs/epub-kepub
+mkdir -p "$run/check/source"
+java -cp "$EPUBCHECK_JAR" bench/EpubCheckBatch.java corpus/books "$run/check/source" 0 1
+for tool in bookconv calibre-kobo calibre; do
+  mkdir -p "$run/check/$tool"
+  java -cp "$EPUBCHECK_JAR" bench/EpubCheckBatch.java \
+    "$run/outputs/$tool/1" "$run/check/$tool" 0 1
+done
+python3 -B bench/kepub-export/audit.py --outputs "$run/outputs" \
+  --source-reports "$run/check/source" --output-reports "$run/check" > "$run/fidelity.csv"
+```

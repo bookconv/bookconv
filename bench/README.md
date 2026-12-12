@@ -132,6 +132,18 @@ The Bookconv release build from `5c19dc6` and Calibre 9.20.0 each finished 30 of
 
 The release benchmark compares Bookconv’s native MOBI 6 writer with Calibre 9.20.0 on all 300 pinned Gutenberg EPUBs. The fidelity audit independently unpacks both sets of timed outputs using libmobi. [Results, fidelity comparison, and reproduction](mobi-export/)
 
+## EPUB to editable DOCX
+
+The native Word export comparison covers all 300 pinned Gutenberg EPUBs. The separate audit checks extracted text, embedded images, link targets, and Open XML conformance. [Results and reproduction](docx-export/)
+
+## EPUB to Kobo KEPUB
+
+The 300-book comparison measures Bookconv against Calibre's direct Kobo device-transfer converter and its full KEPUB export. The audit checks word order, original chapter and archive bytes, and EPUBCheck conformance. [Results and reproduction](kepub-export/)
+
+## EPUB to AZW3
+
+The standalone KF8 comparison covers all 300 pinned Gutenberg EPUBs. Both tools converted every input. The benchmark records speed and memory, and the audit compares the text, raster images, native navigation, and links recovered by libmobi. [Results, fidelity comparison, and reproduction](azw3-export/)
+
 ## HTMLZ to EPUB
 
 The pinned set contains eight Gutenberg books exported from the corpus EPUBs by Calibre 9.20.0, plus an authored HTMLZ book with linked chapters, an illustration and a stylesheet. Preparation uses stable ZIP metadata, normalizes the generated OPF identifiers, sorts Calibre's emitted HTML class tokens and fixes the position of its default page-margin rule. The benchmark verifies input bytes before each run. [Input names and hashes](html/inputs.csv) · [Gutenberg corpus provenance](../corpus/README.md)

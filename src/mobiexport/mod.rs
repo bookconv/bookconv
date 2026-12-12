@@ -2,17 +2,18 @@
 
 mod container;
 mod index;
+mod kf8;
+mod modern;
 mod palmdoc;
 
-use crate::epub::{parse_xml, Book};
+use crate::epub::{destination, parse_xml, Book, Destination};
 use crate::htmlz::{cover_id, navigation};
 use crate::mdexport::{Hint, Styles};
-use crate::util::{raster_type, resolve, xml_escape};
+use crate::util::{raster_type, xml_escape};
 use anyhow::{ensure, Context, Result};
 use html5ever::tendril::TendrilSink;
 use html5ever::{parse_document, ParseOpts};
 use markup5ever_rcdom::{Handle, NodeData, RcDom};
-use percent_encoding::percent_decode_str;
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write;
 use std::path::Path;
@@ -22,31 +23,6 @@ const SVG: &str = "http://www.w3.org/2000/svg";
 const CHAPTER_LIMIT: usize = 16 << 20;
 const TOTAL_LIMIT: usize = 128 << 20;
 const IMAGE_LIMIT: usize = 32 << 20;
-
-#[derive(Debug, Eq, Hash, PartialEq)]
-struct Destination {
-    path: String,
-    fragment: String,
-}
-
-fn destination(base: &str, href: &str) -> Option<Destination> {
-    let href = href.trim();
-    let (file, fragment) = href.split_once('#').unwrap_or((href, ""));
-    let file = file.split('?').next().unwrap_or_default();
-    if file.starts_with("//") || file.contains([':', '\\']) || file.chars().any(char::is_control) {
-        return None;
-    }
-    Some(Destination {
-        path: if file.is_empty() {
-            base.to_owned()
-        } else {
-            resolve(base, file)
-        },
-        fragment: percent_decode_str(fragment)
-            .decode_utf8_lossy()
-            .into_owned(),
-    })
-}
 
 fn external(href: &str) -> bool {
     href.split_once(':').is_some_and(|(scheme, _)| {
@@ -435,6 +411,45 @@ impl Renderer<'_> {
     }
 }
 
+fn metadata(
+    book: &Book,
+    package: &roxmltree::Document<'_>,
+    title: &str,
+    language: &str,
+) -> Vec<(usize, Vec<u8>)> {
+    let mut metadata = vec![
+        (503, title.as_bytes().to_vec()),
+        (524, language.as_bytes().to_vec()),
+        (501, b"EBOK".to_vec()),
+    ];
+    metadata.extend(book.authors.iter().map(|a| (100, a.as_bytes().to_vec())));
+    if let Some(id) = &book.identifier {
+        metadata.push((113, id.as_bytes().to_vec()));
+    }
+    for (kind, local) in [
+        (101, "publisher"),
+        (103, "description"),
+        (105, "subject"),
+        (106, "date"),
+        (109, "rights"),
+    ] {
+        for node in package
+            .descendants()
+            .filter(|node| node.has_tag_name(("http://purl.org/dc/elements/1.1/", local)))
+        {
+            if let Some(value) = node.text() {
+                metadata.push((kind, value.as_bytes().to_vec()));
+            }
+        }
+    }
+
+    metadata
+}
+
+pub(crate) fn export_azw3(input: &Path, output: &Path) -> Result<String> {
+    modern::export(input, output)
+}
+
 pub(crate) fn export(input: &Path, output: &Path) -> Result<String> {
     let mut book = Book::open(input)?;
     let package_path = book.package_path.clone();
@@ -485,31 +500,7 @@ pub(crate) fn export(input: &Path, output: &Path) -> Result<String> {
         .filter(|item| item.media_type == "text/css")
         .map(|item| item.path.clone())
         .collect();
-    let mut metadata = vec![
-        (503, title.as_bytes().to_vec()),
-        (524, language.as_bytes().to_vec()),
-        (501, b"EBOK".to_vec()),
-    ];
-    metadata.extend(book.authors.iter().map(|a| (100, a.as_bytes().to_vec())));
-    if let Some(id) = &book.identifier {
-        metadata.push((113, id.as_bytes().to_vec()));
-    }
-    for (kind, local) in [
-        (101, "publisher"),
-        (103, "description"),
-        (105, "subject"),
-        (106, "date"),
-        (109, "rights"),
-    ] {
-        for node in package
-            .descendants()
-            .filter(|node| node.has_tag_name(("http://purl.org/dc/elements/1.1/", local)))
-        {
-            if let Some(value) = node.text() {
-                metadata.push((kind, value.as_bytes().to_vec()));
-            }
-        }
-    }
+    let mut metadata = metadata(&book, &package, &title, &language);
 
     let mut renderer = Renderer {
         book: &mut book,

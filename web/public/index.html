@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>bookconv: convert EPUB, Markdown, TXT, DOCX, FictionBook, HTML, CBZ and Kindle books on this computer</title>
-  <meta name="description" content="Convert EPUB to Markdown or TXT, Markdown, TXT, DOCX, FictionBook, HTML, and CBZ to EPUB, and Kindle books (MOBI, AZW, AZW3, PRC) to EPUB or Markdown. The conversion runs on this computer and your files stay on it.">
+  <meta name="description" content="Convert EPUB to Markdown, TXT, MOBI, AZW3, DOCX, or KEPUB, Markdown, TXT, DOCX, FictionBook, HTML, and CBZ to EPUB, and Kindle books (MOBI, AZW, AZW3, PRC) to EPUB or Markdown. The conversion runs on this computer and your files stay on it.">
   <meta name="color-scheme" content="light dark">
   <meta name="theme-color" content="#f0f6f1" media="(prefers-color-scheme: light)">
   <meta name="theme-color" content="#0c120e" media="(prefers-color-scheme: dark)">
@@ -49,7 +49,7 @@
 
     <div class="intro">
       <h1>Convert ebooks</h1>
-      <p class="lede">EPUB to Markdown or plain text. Markdown, plain text, DOCX, FictionBook, HTML, and CBZ to EPUB. Kindle to EPUB or Markdown. Files are read by the <span translate="no">bookconv</span> program on this computer and are not sent anywhere else.</p>
+      <p class="lede">EPUB to Markdown, plain text, HTMLZ, MOBI, AZW3, DOCX, or KEPUB. Markdown, plain text, DOCX, FictionBook, HTML, and CBZ to EPUB. Kindle to EPUB or Markdown. Files are read by the <span translate="no">bookconv</span> program on this computer and are not sent anywhere else.</p>
     </div>
 
     <div class="notice notice-server" id="server-notice" role="alert" hidden>
@@ -73,7 +73,7 @@
 
     <section class="drop" id="drop" aria-labelledby="drop-title">
       <input class="sr-only" type="file" id="file-input" multiple
-             accept=".epub,.md,.markdown,.txt,.docx,.fb2,.fb2.zip,.htm,.html,.xhtml,.htmlz,.cbz,.mobi,.azw,.azw3,.prc,application/epub+zip,text/markdown,text/plain">
+             accept=".epub,.kepub,.kepub.epub,.md,.markdown,.txt,.docx,.fb2,.fb2.zip,.htm,.html,.xhtml,.htmlz,.cbz,.mobi,.azw,.azw3,.prc,application/epub+zip,text/markdown,text/plain">
       <div class="drop-text">
         <h2 class="drop-title" id="drop-title">Drop books here</h2>
         <p class="drop-hint">A folder adds every book inside it. You can also paste books.</p>
@@ -89,7 +89,7 @@
         </label>
       </div>
       <p class="drop-types">
-        <span translate="no">EPUB, Markdown, TXT, DOCX, FB2, FB2.ZIP, HTML, HTMLZ, CBZ, MOBI, AZW, AZW3, PRC.</span>
+        <span translate="no">EPUB, KEPUB, Markdown, TXT, DOCX, FB2, FB2.ZIP, HTML, HTMLZ, CBZ, MOBI, AZW, AZW3, PRC.</span>
         <span>Up to 300&nbsp;MB each.</span>
       </p>
     </section>
@@ -133,7 +133,7 @@
             </thead>
             <tbody>
               <tr>
-                <th scope="row" translate="no">EPUB</th>
+                <th scope="row" translate="no">EPUB, KEPUB</th>
                 <td><svg class="icon yes" aria-hidden="true"><use href="#i-check"/></svg><span class="sr-only">Yes</span></td>
                 <td><span class="sr-only">Not offered</span></td>
                 <td><svg class="icon yes" aria-hidden="true"><use href="#i-check"/></svg><span class="sr-only">Yes</span></td>
@@ -182,7 +182,7 @@
               </tr>
             </tbody>
           </table>
-          <p class="note">Kindle books can be read but not written. Kindle books protected by DRM cannot be converted. Markdown made from a book with images downloads as a .zip holding the text and its images.</p>
+          <p class="note">EPUB can also export to legacy MOBI, standalone AZW3, editable DOCX, and Kobo KEPUB. Kindle input must be DRM-free. Markdown made from a book with images downloads as a .zip holding the text and its images.</p>
         </div>
 
         <div class="ref-block">

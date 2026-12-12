@@ -207,7 +207,7 @@ fn drm_and_garbage_are_refused_clearly() {
         let _ = mobi::read(&p);
     }
 
-    let err = format!("{:#}", convert_file(&dir.join("a.epub"), &dir.join("a.azw3"), &Options::default()).err().unwrap());
+    let err = format!("{:#}", convert_file(&dir.join("a.epub"), &dir.join("a.azw"), &Options::default()).err().unwrap());
     assert!(err.contains("not supported yet"), "{err}");
 }
 

@@ -7,6 +7,8 @@ const KIND_BY_EXT = {
   txt: "txt",
   markdown: "markdown",
   docx: "docx",
+  kepub: "kepub",
+  "kepub.epub": "kepub",
   htm: "html",
   html: "html",
   xhtml: "html",
@@ -19,7 +21,7 @@ const KIND_BY_EXT = {
   azw3: "kindle",
   prc: "kindle",
 };
-const TARGET_LABEL = { epub: "EPUB", md: "Markdown", txt: "TXT", htmlz: "HTMLZ", mobi: "MOBI" };
+const TARGET_LABEL = { epub: "EPUB", md: "Markdown", txt: "TXT", htmlz: "HTMLZ", mobi: "MOBI", azw3: "AZW3", docx: "DOCX", kepub: "KEPUB" };
 const HIDDEN_FIELDS = new Set(["title", "author", "identifier"]);
 const MAX_CONVERTING = 3;
 const MAX_READING = 4;
@@ -106,6 +108,7 @@ function formatMs(ms) {
 }
 
 function extensionOf(name) {
+  if (name.length > 11 && name.toLowerCase().endsWith(".kepub.epub")) return "kepub.epub";
   if (name.length > 8 && name.toLowerCase().endsWith(".fb2.zip")) return "fb2.zip";
   const dot = name.lastIndexOf(".");
   return dot <= 0 ? "" : name.slice(dot + 1).toLowerCase();
@@ -250,7 +253,7 @@ function reasonSentence(message, name) {
 
 // ---------------------------------------------------------------- adding files
 
-const SUPPORTED = "Supported: EPUB, Markdown, TXT, DOCX, FB2, FB2.ZIP, HTML, HTMLZ, CBZ, MOBI, AZW, AZW3, PRC.";
+const SUPPORTED = "Supported: EPUB, KEPUB, Markdown, TXT, DOCX, FB2, FB2.ZIP, HTML, HTMLZ, CBZ, MOBI, AZW, AZW3, PRC.";
 const mono = (text) => el("span", { class: "mono", translate: "no", text });
 /** Dot files (.DS_Store and the like) and archive leftovers are never books and are passed over silently. */
 const isHiddenName = (name) => name.startsWith(".") || name === "__MACOSX";
@@ -718,7 +721,7 @@ function buildRow(row) {
   root.dataset.kind = row.kind;
   row.ui = { root, id, target, action, opts, out, remove, targetKey: "", inputs: [], details: null, imageDescriptions: null };
   if (row.kind === "markdown" || row.kind === "txt") buildOptions(row);
-  if (row.kind === "epub") {
+  if (["epub", "kepub"].includes(row.kind)) {
     const input = el("input", { type: "checkbox", checked: true });
     input.addEventListener("change", () => {
       if (resetConversion(row)) {
@@ -863,7 +866,7 @@ function renderTarget(row, busy) {
     ui.targetKey = key;
     ui.target.replaceChildren();
     if (key === "wait") {
-      if (row.kind === "kindle" || row.kind === "epub") {
+      if (row.kind === "kindle" || ["epub", "kepub"].includes(row.kind)) {
         ui.target.append(
           el("span", { class: "ctl-label", text: "Convert to" }),
           el("span", { class: "skel skel-seg", "aria-hidden": "true" }),

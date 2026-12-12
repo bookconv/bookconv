@@ -1,0 +1,709 @@
+use super::{anchor, body, Export, Page, SVG};
+use crate::epub::{destination, parse_xml, Destination};
+use crate::util::xml_escape;
+use anyhow::{ensure, Context, Result};
+use roxmltree::Node;
+use std::collections::HashSet;
+use std::fmt::Write;
+
+const WORD: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+const DRAW: &str = "http://schemas.openxmlformats.org/drawingml/2006/main";
+
+fn tag<'a>(node: Node<'a, '_>) -> &'a str {
+    node.tag_name().name()
+}
+
+fn hidden(node: Node<'_, '_>) -> bool {
+    matches!(tag(node), "script" | "style" | "template" | "head")
+        || node.attribute("hidden").is_some()
+        || node.attribute("style").is_some_and(|styles| {
+            styles
+                .split(';')
+                .filter_map(|rule| rule.split_once(':'))
+                .any(|(key, value)| {
+                    key.trim().eq_ignore_ascii_case("display")
+                        && value
+                            .trim()
+                            .trim_end_matches("!important")
+                            .trim()
+                            .eq_ignore_ascii_case("none")
+                })
+        })
+}
+
+pub(super) fn visible(node: Node<'_, '_>) -> bool {
+    !node.ancestors().any(hidden)
+}
+
+#[derive(Clone, Copy, Default)]
+struct Font {
+    bold: bool,
+    italic: bool,
+    underline: bool,
+    strike: bool,
+    mono: bool,
+    vertical: Option<&'static str>,
+}
+
+impl Font {
+    fn with_tag(mut self, name: &str) -> Self {
+        match name {
+            "b" | "strong" => self.bold = true,
+            "i" | "em" | "cite" | "var" => self.italic = true,
+            "u" | "ins" | "a" => self.underline = true,
+            "s" | "strike" | "del" => self.strike = true,
+            "code" | "kbd" | "samp" | "tt" | "pre" => self.mono = true,
+            "sup" => self.vertical = Some("superscript"),
+            "sub" => self.vertical = Some("subscript"),
+            _ => {}
+        }
+        self
+    }
+
+    fn run(self, out: &mut String) {
+        out.push_str("<w:r><w:rPr>");
+        if self.mono {
+            out.push_str(r#"<w:rFonts w:ascii="Courier New" w:hAnsi="Courier New"/>"#);
+        }
+        if self.bold {
+            out.push_str("<w:b/>");
+        }
+        if self.italic {
+            out.push_str("<w:i/>");
+        }
+        if self.strike {
+            out.push_str("<w:strike/>");
+        }
+        if self.underline {
+            out.push_str(r#"<w:u w:val="single"/>"#);
+        }
+        if let Some(value) = self.vertical {
+            write!(out, r#"<w:vertAlign w:val="{value}"/>"#).unwrap();
+        }
+        out.push_str("</w:rPr>");
+    }
+}
+
+#[derive(Default)]
+struct Paragraph {
+    runs: String,
+    style: Option<&'static str>,
+    number: Option<usize>,
+    right_to_left: bool,
+    alignment: Option<&'static str>,
+    pre: bool,
+    pending_space: bool,
+    started: bool,
+    serial: usize,
+    inside_link: bool,
+}
+
+impl Paragraph {
+    fn text(&mut self, value: &str, font: Font) {
+        let mut text = String::with_capacity(value.len());
+        for c in value.chars() {
+            if !self.pre && matches!(c, ' ' | '\n' | '\t' | '\r') {
+                self.pending_space |= self.started;
+                continue;
+            }
+            if self.pending_space {
+                text.push(' ');
+                self.pending_space = false;
+            }
+            text.push(c);
+            self.started = true;
+        }
+        if text.is_empty() {
+            return;
+        }
+        font.run(&mut self.runs);
+        self.runs.push_str(r#"<w:t xml:space="preserve">"#);
+        if self.pre {
+            for word in text.split_inclusive(['\n', '\t']) {
+                let line = word.strip_suffix(['\n', '\t']).unwrap_or(word);
+                self.runs.push_str(&xml_escape(line));
+                match word.as_bytes().last() {
+                    Some(b'\n') => self
+                        .runs
+                        .push_str(r#"</w:t><w:br/><w:t xml:space="preserve">"#),
+                    Some(b'\t') => self
+                        .runs
+                        .push_str(r#"</w:t><w:tab/><w:t xml:space="preserve">"#),
+                    _ => {}
+                }
+            }
+        } else {
+            self.runs.push_str(&xml_escape(&text));
+        }
+        self.runs.push_str("</w:t></w:r>");
+    }
+
+    fn line(&mut self) {
+        self.runs.push_str("<w:r><w:br/></w:r>");
+        self.pending_space = false;
+        self.started = false;
+    }
+
+    fn flush(&mut self, out: &mut String, empty: bool) {
+        if self.runs.is_empty() && !empty && self.number.is_none() {
+            return;
+        }
+        out.push_str("<w:p><w:pPr>");
+        if let Some(style) = self.style {
+            write!(out, r#"<w:pStyle w:val="{style}"/>"#).unwrap();
+        }
+        if let Some(number) = self.number.take() {
+            write!(
+                out,
+                r#"<w:numPr><w:ilvl w:val="0"/><w:numId w:val="{number}"/></w:numPr>"#
+            )
+            .unwrap();
+        }
+        if self.right_to_left {
+            out.push_str("<w:bidi/>");
+        }
+        if let Some(align) = self.alignment {
+            write!(out, r#"<w:jc w:val="{align}"/>"#).unwrap();
+        }
+        out.push_str("</w:pPr>");
+        out.push_str(&self.runs);
+        out.push_str("</w:p>");
+        self.serial += 1;
+        self.runs.clear();
+        self.started = false;
+        self.pending_space = false;
+    }
+}
+
+pub(super) struct List {
+    pub ordered: bool,
+    pub start: i32,
+    pub depth: usize,
+}
+
+struct Renderer<'a, 'b> {
+    export: &'a mut Export<'b>,
+    emitted: HashSet<usize>,
+    path: &'a str,
+}
+
+impl Renderer<'_, '_> {
+    fn mark(&mut self, fragment: &str, p: &mut Paragraph) {
+        let key = Destination {
+            path: self.path.to_owned(),
+            fragment: fragment.to_owned(),
+        };
+        let Some(&id) = self.export.bookmarks.get(&key) else {
+            return;
+        };
+        if self.emitted.insert(id) {
+            write!(p.runs, r#"<w:bookmarkStart w:id="{id}" w:name="Bookconv{id}"/><w:bookmarkEnd w:id="{id}"/>"#).unwrap();
+        }
+    }
+
+    fn anchor(&mut self, node: Node<'_, '_>, p: &mut Paragraph) {
+        if let Some(fragment) = anchor(node) {
+            self.mark(fragment, p);
+        }
+    }
+
+    fn href(&mut self, href: &str) -> Option<String> {
+        let href = href.trim();
+        if let Some(id) = self.export.external_link(href) {
+            return Some(format!(r#"r:id="link{id}""#));
+        }
+        let target = destination(self.path, href)?;
+        let id = self.export.bookmarks.get(&target)?;
+        Some(format!(r#"w:anchor="Bookconv{id}""#))
+    }
+
+    fn asset(
+        &mut self,
+        path: &str,
+        source: &str,
+        alt: &str,
+        p: &mut Paragraph,
+        font: Font,
+    ) -> Result<()> {
+        let Some(target) = destination(path, source).filter(|_| !source.is_empty()) else {
+            p.text(alt, font);
+            return Ok(());
+        };
+        if let Some(id) = self.export.image(target.path.clone())? {
+            self.export.drawings += 1;
+            let occurrence = self.export.drawings;
+            let image = &self.export.images[id - 1];
+            let scale = (1.0f64)
+                .min(624.0 / image.width as f64)
+                .min(864.0 / image.height as f64);
+            let width = (image.width as f64 * scale * 9525.0).round() as u64;
+            let height = (image.height as f64 * scale * 9525.0).round() as u64;
+            let alt = xml_escape(alt);
+            write!(p.runs, concat!(
+                r#"<w:r><w:drawing><wp:inline><wp:extent cx="{width}" cy="{height}"/>"#,
+                r#"<wp:docPr id="{occurrence}" name="Image {occurrence}" descr="{alt}"/><a:graphic>"#,
+                r#"<a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture">"#,
+                r#"<pic:pic><pic:nvPicPr><pic:cNvPr id="0" name="Image {id}" descr="{alt}"/><pic:cNvPicPr/></pic:nvPicPr>"#,
+                r#"<pic:blipFill><a:blip r:embed="image{id}"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill>"#,
+                r#"<pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="{width}" cy="{height}"/></a:xfrm>"#,
+                r#"<a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr>"#,
+                "</pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>",
+            ), width=width, height=height, occurrence=occurrence, alt=alt, id=id).unwrap();
+            p.started = true;
+        } else if self
+            .export
+            .book
+            .manifest
+            .iter()
+            .any(|item| item.path == target.path && item.media_type == "image/svg+xml")
+        {
+            let bytes = self
+                .export
+                .book
+                .read_bytes_limited(&target.path, super::IMAGE_LIMIT)?;
+            let text = crate::plain::decode(&bytes)?;
+            if let Ok(tree) = parse_xml(&text) {
+                self.svg(tree.root_element(), &target.path, alt, p, font)?;
+            }
+        } else {
+            p.text(alt, font);
+        }
+        Ok(())
+    }
+
+    fn svg(
+        &mut self,
+        node: Node<'_, '_>,
+        path: &str,
+        fallback: &str,
+        p: &mut Paragraph,
+        font: Font,
+    ) -> Result<()> {
+        let alt = node
+            .attribute("aria-label")
+            .or_else(|| {
+                node.children()
+                    .find(|n| n.has_tag_name("title"))
+                    .and_then(|n| n.text())
+            })
+            .unwrap_or(fallback);
+        if let Some(source) = node
+            .descendants()
+            .find(|n| n.has_tag_name((SVG, "image")))
+            .and_then(image_href)
+        {
+            // SVG wrappers commonly carry a raster cover. Embed that raster
+            // directly, rejecting SVG-to-SVG recursion.
+            let raster = destination(path, source).is_some_and(|dest| {
+                self.export
+                    .book
+                    .manifest
+                    .iter()
+                    .any(|item| item.path == dest.path && item.media_type != "image/svg+xml")
+            });
+            if raster {
+                return self.asset(path, source, alt, p, font);
+            }
+        }
+        p.text(alt, font);
+        Ok(())
+    }
+
+    fn walk(
+        &mut self,
+        node: Node<'_, '_>,
+        p: &mut Paragraph,
+        out: &mut String,
+        font: Font,
+        depth: usize,
+    ) -> Result<()> {
+        if node.is_text() {
+            p.text(node.text().unwrap_or_default(), font);
+            return Ok(());
+        }
+        if !node.is_element() || hidden(node) {
+            return Ok(());
+        }
+        let name = tag(node);
+        let font = font.with_tag(name);
+        match name {
+            "br" => {
+                self.anchor(node, p);
+                p.line();
+            }
+            "img" => {
+                self.anchor(node, p);
+                self.asset(
+                    self.path,
+                    node.attribute("src").unwrap_or_default(),
+                    node.attribute("alt").unwrap_or_default(),
+                    p,
+                    font,
+                )?;
+            }
+            "svg" if node.tag_name().namespace() == Some(SVG) => {
+                self.anchor(node, p);
+                self.svg(node, self.path, "", p, font)?;
+            }
+            "a" => {
+                self.anchor(node, p);
+                let link = (!p.inside_link)
+                    .then(|| node.attribute("href").and_then(|href| self.href(href)))
+                    .flatten();
+                let serial = p.serial;
+                let prev = p.inside_link;
+                p.inside_link = true;
+                let from = p.runs.len();
+                for child in node.children() {
+                    self.walk(child, p, out, font, depth)?;
+                }
+                p.inside_link = prev;
+                // HTML permits a block inside an anchor. Only wrap intact
+                // inline runs, since Word links belong inside a paragraph.
+                if let Some(link) = link.filter(|_| p.serial == serial && p.runs.len() > from) {
+                    p.runs
+                        .insert_str(from, &format!(r#"<w:hyperlink {link} w:history="1">"#));
+                    p.runs.push_str("</w:hyperlink>");
+                }
+            }
+            "ul" | "ol" => {
+                p.flush(out, false);
+                self.anchor(node, p);
+                p.flush(out, false);
+                self.list(node, out, font, depth)?;
+            }
+            "table" => {
+                p.flush(out, false);
+                self.anchor(node, p);
+                p.flush(out, false);
+                self.table(node, out, font, depth)?;
+            }
+            _ if is_block(name) => {
+                let number = if p.started { None } else { p.number.take() };
+                p.flush(out, false);
+                let mut block = Paragraph {
+                    style: paragraph_style(name),
+                    number,
+                    right_to_left: node
+                        .attribute("dir")
+                        .map_or(p.right_to_left, |value| value.eq_ignore_ascii_case("rtl")),
+                    alignment: alignment(node),
+                    pre: p.pre || name == "pre",
+                    inside_link: p.inside_link,
+                    ..Paragraph::default()
+                };
+                self.anchor(node, &mut block);
+                for child in node.children() {
+                    self.walk(child, &mut block, out, font, depth)?;
+                }
+                block.flush(out, name == "hr");
+            }
+            _ => {
+                self.anchor(node, p);
+                for child in node.children() {
+                    self.walk(child, p, out, font, depth)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn list(
+        &mut self,
+        node: Node<'_, '_>,
+        out: &mut String,
+        font: Font,
+        depth: usize,
+    ) -> Result<()> {
+        let ordered = tag(node) == "ol";
+        let mut start = node
+            .attribute("start")
+            .and_then(|value| value.parse().ok())
+            .unwrap_or(1);
+        let mut number = None;
+        for child in node
+            .children()
+            .filter(|child| child.has_tag_name("li") && !hidden(*child))
+        {
+            if let Some(value) = child
+                .attribute("value")
+                .and_then(|value| value.parse().ok())
+            {
+                start = value;
+                number = None;
+            }
+            let id = *number.get_or_insert_with(|| {
+                self.export.lists.push(List {
+                    ordered,
+                    start,
+                    depth: depth.min(8),
+                });
+                self.export.lists.len()
+            });
+            let mut paragraph = Paragraph {
+                number: Some(id),
+                ..Paragraph::default()
+            };
+            self.anchor(child, &mut paragraph);
+            for desc in child.children() {
+                self.walk(desc, &mut paragraph, out, font, depth + 1)?;
+            }
+            paragraph.flush(out, false);
+        }
+        Ok(())
+    }
+
+    fn table(
+        &mut self,
+        node: Node<'_, '_>,
+        out: &mut String,
+        font: Font,
+        depth: usize,
+    ) -> Result<()> {
+        if let Some(caption) = node
+            .children()
+            .find(|n| n.has_tag_name("caption") && !hidden(*n))
+        {
+            let mut paragraph = Paragraph {
+                style: Some("Caption"),
+                ..Paragraph::default()
+            };
+            self.anchor(caption, &mut paragraph);
+            for child in caption.children() {
+                self.walk(child, &mut paragraph, out, font, depth)?;
+            }
+            paragraph.flush(out, false);
+        }
+        let rows: Vec<_> = node
+            .descendants()
+            .filter(|row| {
+                row.has_tag_name("tr")
+                    && row.ancestors().skip(1).find(|n| n.has_tag_name("table")) == Some(node)
+                    && visible(*row)
+            })
+            .collect();
+        if rows.is_empty() {
+            return Ok(());
+        }
+        let mut xml = String::new();
+        let mut columns = 0;
+        // Track each continuing merge by its first grid column.
+        let mut merges: Vec<Option<(usize, usize)>> = vec![None; 256];
+        for (row_index, row) in rows.iter().copied().enumerate() {
+            let group = row.parent().unwrap();
+            let remaining = || {
+                rows[row_index..]
+                    .iter()
+                    .take_while(|r| r.parent() == Some(group))
+                    .count()
+            };
+            let mut column = 0;
+            let mut cells = row
+                .children()
+                .filter(|n| matches!(tag(*n), "td" | "th") && !hidden(*n))
+                .peekable();
+            xml.push_str("<w:tr>");
+            if group.has_tag_name("thead") {
+                xml.push_str("<w:trPr><w:tblHeader/></w:trPr>");
+            }
+            let mut first = true;
+            let mut row_marks = Paragraph::default();
+            if row_index == 0 || rows[row_index - 1].parent() != Some(group) {
+                self.anchor(group, &mut row_marks);
+            }
+            self.anchor(row, &mut row_marks);
+            while column < merges.len() {
+                if let Some((width, count)) = merges[column] {
+                    cell_start(&mut xml, width, Some("continue"));
+                    row_marks.flush(&mut xml, true);
+                    xml.push_str("</w:tc>");
+                    merges[column] = (count > 1).then(|| (width, count - 1));
+                    column += width;
+                } else if let Some(cell) = cells.next() {
+                    let width = span(cell, "colspan").clamp(1, merges.len() - column);
+                    let free = merges[column..column + width]
+                        .iter()
+                        .position(Option::is_some)
+                        .unwrap_or(width);
+                    let height = match span(cell, "rowspan") {
+                        1 => 1,
+                        0 => remaining(),
+                        value => value.min(remaining()),
+                    };
+                    cell_start(&mut xml, free, (height > 1).then_some("restart"));
+                    merges[column] = (height > 1).then(|| (free, height - 1));
+                    let mut paragraph = Paragraph {
+                        alignment: alignment(cell),
+                        ..Paragraph::default()
+                    };
+                    if first {
+                        std::mem::swap(&mut paragraph.runs, &mut row_marks.runs);
+                    }
+                    self.anchor(cell, &mut paragraph);
+                    let from = xml.len();
+                    let cell_font = if cell.has_tag_name("th") {
+                        font.with_tag("strong")
+                    } else {
+                        font
+                    };
+                    for child in cell.children() {
+                        self.walk(child, &mut paragraph, &mut xml, cell_font, depth)?;
+                    }
+                    let need_paragraph = xml.len() == from || xml.ends_with("</w:tbl>");
+                    paragraph.flush(&mut xml, need_paragraph);
+                    xml.push_str("</w:tc>");
+                    column += free;
+                } else if merges[column..].iter().any(Option::is_some) {
+                    xml.push_str("<w:tc><w:p/></w:tc>");
+                    column += 1;
+                } else {
+                    break;
+                }
+                first = false;
+            }
+            ensure!(
+                cells.peek().is_none(),
+                "DOCX table has more than 256 columns"
+            );
+            if first {
+                xml.push_str("<w:tc>");
+                row_marks.flush(&mut xml, true);
+                xml.push_str("</w:tc>");
+                column = 1;
+            }
+            columns = columns.max(column);
+            xml.push_str("</w:tr>");
+        }
+        out.push_str(r#"<w:tbl><w:tblPr><w:tblStyle w:val="TableGrid"/><w:tblW w:w="0" w:type="auto"/></w:tblPr><w:tblGrid>"#);
+        for _ in 0..columns {
+            write!(out, r#"<w:gridCol w:w="{}"/>"#, 9360 / columns).unwrap();
+        }
+        out.push_str("</w:tblGrid>");
+        out.push_str(&xml);
+        out.push_str("</w:tbl>");
+        Ok(())
+    }
+}
+
+fn image_href<'a>(node: Node<'a, '_>) -> Option<&'a str> {
+    node.attribute("href")
+        .or_else(|| node.attribute(("http://www.w3.org/1999/xlink", "href")))
+}
+
+fn span(node: Node<'_, '_>, name: &str) -> usize {
+    node.attribute(name)
+        .and_then(|value| value.trim().parse().ok())
+        .unwrap_or(1)
+}
+
+fn cell_start(out: &mut String, width: usize, merge: Option<&str>) {
+    out.push_str("<w:tc><w:tcPr>");
+    if width > 1 {
+        write!(out, r#"<w:gridSpan w:val="{width}"/>"#).unwrap();
+    }
+    if let Some(value) = merge {
+        write!(out, r#"<w:vMerge w:val="{value}"/>"#).unwrap();
+    }
+    out.push_str("</w:tcPr>");
+}
+
+fn alignment(node: Node<'_, '_>) -> Option<&'static str> {
+    let style = node.attribute("style").and_then(|styles| {
+        styles
+            .split(';')
+            .filter_map(|rule| rule.split_once(':'))
+            .filter_map(|(key, value)| {
+                key.trim()
+                    .eq_ignore_ascii_case("text-align")
+                    .then_some(value.trim())
+            })
+            .last()
+    });
+    match style.or_else(|| node.attribute("align"))? {
+        "left" | "start" => Some("left"),
+        "right" | "end" => Some("right"),
+        "center" => Some("center"),
+        "justify" => Some("both"),
+        _ => None,
+    }
+}
+
+fn paragraph_style(tag: &str) -> Option<&'static str> {
+    Some(match tag {
+        "h1" => "Heading1",
+        "h2" => "Heading2",
+        "h3" => "Heading3",
+        "h4" => "Heading4",
+        "h5" => "Heading5",
+        "h6" => "Heading6",
+        "blockquote" => "Quote",
+        "figcaption" => "Caption",
+        _ => return None,
+    })
+}
+
+fn is_block(name: &str) -> bool {
+    matches!(
+        name,
+        "p" | "div"
+            | "section"
+            | "article"
+            | "blockquote"
+            | "header"
+            | "footer"
+            | "aside"
+            | "nav"
+            | "main"
+            | "pre"
+            | "figure"
+            | "figcaption"
+            | "address"
+            | "dt"
+            | "dd"
+            | "hr"
+            | "h1"
+            | "h2"
+            | "h3"
+            | "h4"
+            | "h5"
+            | "h6"
+    )
+}
+
+pub(super) fn document(pages: &[Page], export: &mut Export<'_>) -> Result<String> {
+    let mut out = format!(
+        concat!(
+            r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+            r#"<w:document xmlns:w="{}" xmlns:a="{}" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships""#,
+            r#" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing""#,
+            r#" xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><w:body>"#,
+        ),
+        WORD, DRAW
+    );
+    let mut renderer = Renderer {
+        export,
+        emitted: HashSet::new(),
+        path: "",
+    };
+    for page in pages {
+        let tree = parse_xml(&page.text).with_context(|| format!("cannot read {}", page.path))?;
+        let root = body(&tree).context("missing chapter body")?;
+        renderer.path = &page.path;
+        let mut paragraph = Paragraph {
+            right_to_left: root
+                .ancestors()
+                .find_map(|node| node.attribute("dir"))
+                .is_some_and(|dir| dir.eq_ignore_ascii_case("rtl")),
+            ..Paragraph::default()
+        };
+        renderer.mark("", &mut paragraph);
+        renderer.walk(root, &mut paragraph, &mut out, Font::default(), 0)?;
+        paragraph.flush(&mut out, false);
+        ensure!(
+            out.len() <= 256 << 20,
+            "DOCX document markup exceeds the size limit"
+        );
+    }
+    out.push_str(r#"<w:sectPr><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720" w:gutter="0"/></w:sectPr></w:body></w:document>"#);
+    Ok(out)
+}

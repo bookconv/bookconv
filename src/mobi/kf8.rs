@@ -209,6 +209,18 @@ fn normalize_document(xhtml: &str, title: &str) -> String {
                         tag_out.replace_range(value.range(), "\"utf-8\"");
                     }
                 }
+                let equiv = ATTRIBUTES
+                    .captures_iter(tag)
+                    .find(|attr| attr[1].eq_ignore_ascii_case("http-equiv"));
+                if let Some(equiv) = equiv {
+                    let value = &equiv[2];
+                    if value[1..value.len() - 1].eq_ignore_ascii_case("content-type") {
+                        return "<meta charset=\"utf-8\"/>".to_string();
+                    }
+                    if value[1..value.len() - 1].eq_ignore_ascii_case("content-style-type") {
+                        return String::new();
+                    }
+                }
                 tag_out
             })
             .into_owned();
@@ -244,7 +256,10 @@ fn repair_structure(document: &mut String, start: usize) {
         LazyLock::new(|| Regex::new(r#"\s+id\s*=\s*("[^"]*"|'[^']*')"#).unwrap());
 
     let source = &document[start..];
-    if !source.contains("<table") && !source.contains("</a>") {
+    if !["<table", "</a>", "<big", "<tt", "<img"]
+        .iter()
+        .any(|tag| source.contains(tag))
+    {
         return;
     }
     let Ok(tree) = roxmltree::Document::parse(source) else {
@@ -265,7 +280,10 @@ fn repair_structure(document: &mut String, start: usize) {
             .and_then(|text| text.strip_prefix(name))
             .is_some_and(|rest| rest.starts_with([' ', '>', '/', '\n', '\t', '\r']))
         {
-            edits.push((range.start + 1..range.start + 1 + name.len(), to.to_string()));
+            edits.push((
+                range.start + 1..range.start + 1 + name.len(),
+                to.to_string(),
+            ));
             if !markup.ends_with("/>") {
                 if let Some(closing) = markup.rfind("</") {
                     let from = range.start + closing + 2;
@@ -276,6 +294,9 @@ fn repair_structure(document: &mut String, start: usize) {
     };
 
     for node in tree.descendants().filter(|node| node.is_element()) {
+        if node.tag_name().namespace() == Some(XHTML) {
+            normalize_legacy_markup(node, &mut edits, &rename);
+        }
         if is(node, "table") {
             // A table is flow content. Turn the paragraphs and spans that
             // hold it into divs, looking through transparent elements.
@@ -335,6 +356,114 @@ fn repair_structure(document: &mut String, start: usize) {
     }
 }
 
+/// Translate the deprecated presentational markup found in EPUB 2 and KF8
+/// into XHTML vocabulary and CSS while keeping existing inline CSS in charge.
+fn normalize_legacy_markup(
+    node: roxmltree::Node<'_, '_>,
+    edits: &mut Vec<(Range<usize>, String)>,
+    rename: &impl Fn(&mut Vec<(Range<usize>, String)>, roxmltree::Node<'_, '_>, &str),
+) {
+    fn length(value: &str) -> Option<String> {
+        let value = value.trim();
+        let number = value.strip_suffix('%').unwrap_or(value);
+        number.parse::<u32>().ok()?;
+        Some(if number == value {
+            format!("{value}px")
+        } else {
+            value.to_owned()
+        })
+    }
+
+    let tag = node.tag_name().name();
+    let mut css = String::new();
+    match tag {
+        "big" => {
+            rename(edits, node, "span");
+            css.push_str("font-size:larger;");
+        }
+        "tt" => {
+            rename(edits, node, "span");
+            css.push_str("font-family:monospace;");
+        }
+        "td" | "th" => {
+            if let Some(padding) = node
+                .ancestors()
+                .skip(1)
+                .find(|parent| parent.has_tag_name(("http://www.w3.org/1999/xhtml", "table")))
+                .and_then(|table| table.attribute("cellpadding"))
+                .and_then(length)
+            {
+                css.push_str(&format!("padding:{padding};"));
+            }
+        }
+        _ => {}
+    }
+    for attribute in node.attributes().filter(|attr| attr.namespace().is_none()) {
+        let value = attribute.value().trim();
+        let declaration = match (tag, attribute.name()) {
+            ("table", "summary") => {
+                let label = if !value.is_empty()
+                    && node.attribute("aria-label").is_none()
+                    && node.attribute("aria-labelledby").is_none()
+                {
+                    format!("aria-label=\"{}\"", xml_escape(value))
+                } else {
+                    String::new()
+                };
+                edits.push((attribute.range(), label));
+                continue;
+            }
+            ("table", "cellpadding") => None,
+            ("table", "cellspacing") => length(value).map(|n| format!("border-spacing:{n};")),
+            ("table", "border") if !matches!(value, "" | "1") => {
+                length(value).map(|n| format!("border:{n} outset;"))
+            }
+            ("table", "frame") => match value.to_ascii_lowercase().as_str() {
+                "void" => Some("border-style:none;".to_string()),
+                "box" | "border" => Some("border-style:outset;".to_string()),
+                "above" => Some("border-style:outset none none;".to_string()),
+                "below" => Some("border-style:none none outset;".to_string()),
+                "hsides" => Some("border-style:outset none;".to_string()),
+                "vsides" => Some("border-style:none outset;".to_string()),
+                "lhs" => Some("border-style:none none none outset;".to_string()),
+                "rhs" => Some("border-style:none outset none none;".to_string()),
+                _ => None,
+            },
+            ("table", "rules") if value.eq_ignore_ascii_case("none") => None,
+            ("table" | "tr" | "td" | "th" | "col" | "colgroup", "align") => {
+                let align = value.to_ascii_lowercase();
+                matches!(align.as_str(), "left" | "right" | "center" | "justify")
+                    .then(|| format!("text-align:{align};"))
+            }
+            ("thead" | "tbody" | "tfoot" | "tr" | "td" | "th" | "col" | "colgroup", "valign") => {
+                let align = value.to_ascii_lowercase();
+                matches!(align.as_str(), "baseline" | "bottom" | "middle" | "top")
+                    .then(|| format!("vertical-align:{align};"))
+            }
+            ("col" | "colgroup" | "td" | "th" | "table", "width") => {
+                length(value).map(|n| format!("width:{n};"))
+            }
+            ("img", name @ ("width" | "height")) if value.ends_with('%') => {
+                length(value).map(|n| format!("{name}:{n};"))
+            }
+            _ => continue,
+        };
+        if let Some(declaration) = declaration {
+            css.push_str(&declaration);
+        }
+        edits.push((attribute.range(), String::new()));
+    }
+    if !css.is_empty() {
+        if let Some(style) = node.attribute_node("style") {
+            let from = style.range_value().start;
+            edits.push((from..from, css));
+        } else {
+            let after_name = node.range().start + 1 + tag.len();
+            edits.push((after_name..after_name, format!(" style=\"{css}\"")));
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::normalize_document;
@@ -367,6 +496,24 @@ mod tests {
         assert!(
             xhtml.contains(r##"<a href="#note">Note<span><span id="page1"></span></span></a>"##)
         );
+    }
+
+    #[test]
+    fn legacy_html_preserves_content_and_translates_presentation() {
+        let xhtml = repaired(concat!(
+            r#"<table summary="Contents" cellpadding="4" cellspacing="0"><tr>"#,
+            r#"<td valign="top" style="padding:2px"><big>Chapter</big> <tt>1</tt></td>"#,
+            "</tr></table>",
+        ));
+        assert!(xhtml.contains(r#"aria-label="Contents""#));
+        assert!(xhtml.contains("border-spacing:0px;"));
+        assert!(xhtml.contains(r#"style="padding:4px;vertical-align:top;padding:2px""#));
+        assert!(xhtml.contains(r#"<span style="font-size:larger;">Chapter</span>"#));
+        assert!(xhtml.contains(r#"<span style="font-family:monospace;">1</span>"#));
+        let document = r#"<html><head><meta http-equiv="Content-Type" content="application/xhtml+xml; charset=utf-8"/><meta http-equiv="Content-Style-Type" content="text/css"/></head><body/></html>"#;
+        let xhtml = normalize_document(document, "Test");
+        assert!(xhtml.contains(r#"<meta charset="utf-8"/>"#));
+        assert!(!xhtml.contains("http-equiv"));
     }
 
     #[test]

@@ -186,7 +186,7 @@ describe("bookconv web server", () => {
       assert.equal(info.name, file);
       assert.equal(info.format, "epub");
       assert.equal(info.sizeBytes, bytes.length);
-      assert.deepEqual(info.targets, ["md", "txt", "htmlz", "mobi"]);
+      assert.deepEqual(info.targets, ["md", "txt", "htmlz", "mobi", "azw3", "docx", "kepub"]);
       assert.deepEqual(
         info.fields.map((f) => f.label),
         ["Title", "Author", "Language", "Identifier", "EPUB", "Chapters", "Images"],
@@ -209,6 +209,19 @@ describe("bookconv web server", () => {
     assert.equal(metadata.status, 200);
     const info = await metadata.json();
     assert.equal(info.format, "kindle");
+    assert.equal(field(info, "DRM"), "no");
+  });
+
+  test("convert EPUB to a standalone AZW3 download", async () => {
+    const { bytes } = smallEpubs[0];
+    const response = await api(srv, "convert", { name: "library.epub", to: "azw3" }, bytes);
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get("content-type"), "application/vnd.amazon.mobi8-ebook");
+    assert.equal(decodeURIComponent(response.headers.get("x-bookconv-filename")), "library.azw3");
+    const output = Buffer.from(await response.arrayBuffer());
+    assert.equal(output.subarray(60, 68).toString("ascii"), "BOOKMOBI");
+    const info = await (await api(srv, "info", { name: "library.azw3" }, output)).json();
+    assert.equal(field(info, "Format"), "AZW3 (KF8)");
     assert.equal(field(info, "DRM"), "no");
   });
 
@@ -434,7 +447,7 @@ describe("bookconv web server", () => {
     assert.match(await expectError(await api(srv, "convert", { name: "a.epub", to: "epub" }, epub), 400), /already EPUB/);
     assert.match(await expectError(await api(srv, "convert", { name: "a.md", to: "md" }, "# x"), 400), /already Markdown/);
     await expectError(await api(srv, "convert", { name: "a.epub" }, epub), 400);
-    await expectError(await api(srv, "convert", { name: "a.epub", to: "azw3" }, epub), 400);
+    await expectError(await api(srv, "convert", { name: "a.epub", to: "azw" }, epub), 400);
   });
 
   test("a corrupt EPUB is a 422 with a readable message and no temp path", async () => {

@@ -12,7 +12,7 @@ node web/server.mjs
 
 Open the address printed in the terminal, usually `http://127.0.0.1:4173/`. Keep the terminal open while converting. Use the CLI to package local images referenced by a Markdown manuscript.
 
-The current source build converts FictionBook 2 books (`.fb2` and `.fb2.zip`) to EPUB. Each ZIP must contain one FB2 book. It also converts a standalone HTML file or an HTMLZ bundle to EPUB. Package linked chapters and images in HTMLZ for browser uploads. The source build also converts Comic Book ZIP (.cbz) to fixed-layout EPUB. The current source build also offers TXT import and download of EPUBs as plain UTF-8 text, HTMLZ, or DRM-free legacy MOBI. Extract an HTMLZ archive and open `index.html` to browse the chapters. Select **TXT** for an EPUB and clear **Include image descriptions** to export body text and captions without image alternative text.
+The current source build converts FictionBook 2 books (`.fb2` and `.fb2.zip`) to EPUB. Each ZIP must contain one FB2 book. It also converts a standalone HTML file or an HTMLZ bundle to EPUB. Package linked chapters and images in HTMLZ for browser uploads. The source build also converts Comic Book ZIP (.cbz) to fixed-layout EPUB. The current source build also offers TXT import and download of EPUBs as plain UTF-8 text, HTMLZ, DRM-free legacy MOBI, standalone AZW3, editable DOCX, or Kobo KEPUB (.kepub.epub). Upload KEPUB to use the same six export formats as EPUB. Extract an HTMLZ archive and open `index.html` to browse the chapters. Select **TXT** for an EPUB and clear **Include image descriptions** to export body text and captions without image alternative text.
 
 See the [development guide](../DEVELOPMENT.md#browser-development) for source builds and web tests.
 
