@@ -1,12 +1,13 @@
 //! EPUB reading: container, package document, spine, and Markdown export.
 
+use crate::mdexport::{converter, yaml_string, Prep, Styles};
 use crate::util::resolve;
 use anyhow::{anyhow, bail, Context, Result};
-use regex::Regex;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs::File;
 use std::io::Read;
 use std::path::Path;
+use std::sync::Arc;
 use zip::ZipArchive;
 
 pub struct ManifestItem {
@@ -144,34 +145,44 @@ impl Book {
         Ok(buf)
     }
 
-    /// Convert the whole book to one Markdown document. Image links are
-    /// rewritten to `images_dir/<name>`.
+    /// Convert the whole book to one Markdown document. Images are exported
+    /// to `images_dir/<name>`, and links between chapters become links to
+    /// anchors in the document.
     pub fn to_markdown(&mut self, images_dir: &str) -> Result<MarkdownExport> {
-        let img_re = Regex::new(r"!\[(.*?)\]\(([^)\s]+)[^)]*\)").unwrap();
-        let known: HashMap<String, ()> = self
+        let image_paths: HashSet<String> = self
             .manifest
             .iter()
-            .map(|m| (m.path.clone(), ()))
+            .filter(|m| m.media_type.starts_with("image/"))
+            .map(|m| m.path.clone())
+            .collect();
+        let stylesheets: Vec<String> = self
+            .manifest
+            .iter()
+            .filter(|m| m.media_type == "text/css")
+            .map(|m| m.path.clone())
             .collect();
 
         let mut out = String::new();
         out.push_str("---\n");
         if let Some(t) = &self.title {
-            out.push_str(&format!("title: \"{}\"\n", t.replace('"', "'")));
+            out.push_str(&format!("title: {}\n", yaml_string(t)));
         }
         if !self.authors.is_empty() {
             out.push_str(&format!(
-                "author: \"{}\"\n",
-                self.authors.join(", ").replace('"', "'")
+                "author: {}\n",
+                yaml_string(&self.authors.join(", "))
             ));
         }
         if let Some(l) = &self.language {
-            out.push_str(&format!("language: {l}\n"));
+            let plain = l.len() > 2
+                || !matches!(l.to_ascii_lowercase().as_str(), "no" | "on" | "y" | "n");
+            if plain && l.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
+                out.push_str(&format!("language: {l}\n"));
+            } else {
+                out.push_str(&format!("language: {}\n", yaml_string(l)));
+            }
         }
         out.push_str("---\n\n");
-
-        let mut names: HashMap<String, String> = HashMap::new(); // zip path -> file name
-        let mut order: Vec<String> = Vec::new();
 
         let chapters: Vec<String> = self
             .spine
@@ -181,46 +192,72 @@ impl Book {
             .map(|m| m.path.clone())
             .collect();
 
-        for path in chapters {
-            let bytes = self.read_bytes(&path)?;
-            let html = String::from_utf8_lossy(&bytes);
-            let body = body_of(&html);
-            let md = htmd::convert(body)
-                .map_err(|e| anyhow!("could not convert chapter {path}: {e}"))?;
+        let prep = Prep::new();
+        let mut styles = Styles::default();
+        for path in stylesheets {
+            if let Ok(bytes) = self.read_bytes(&path) {
+                styles.add_css(&String::from_utf8_lossy(&bytes));
+            }
+        }
+        let mut texts: Vec<String> = Vec::with_capacity(chapters.len());
+        for path in &chapters {
+            let bytes = self.read_bytes(path)?;
+            let html = String::from_utf8_lossy(&bytes).into_owned();
+            for css in prep.embedded_css(&html) {
+                styles.add_css(css);
+            }
+            texts.push(html);
+        }
+        let links = prep.links(
+            chapters
+                .iter()
+                .zip(&texts)
+                .map(|(p, t)| (p.as_str(), body_of(t))),
+        );
+        let converter = converter(Arc::new(styles));
 
-            let mut rewritten = String::with_capacity(md.len());
-            let mut last = 0;
-            for cap in img_re.captures_iter(&md) {
-                let whole = cap.get(0).unwrap();
-                let target = resolve(&path, &cap[2]);
-                rewritten.push_str(&md[last..whole.start()]);
-                last = whole.end();
-                if !known.contains_key(&target) {
-                    rewritten.push_str(whole.as_str());
-                    continue;
+        let mut names: HashMap<String, String> = HashMap::new(); // zip path -> file name
+        let mut taken: HashSet<String> = HashSet::new();
+        let mut order: Vec<String> = Vec::new();
+
+        for (path, html) in chapters.iter().zip(&texts) {
+            let mut image = |target: &str| -> Option<String> {
+                if !image_paths.contains(target) {
+                    return None;
                 }
-                let name = match names.get(&target) {
+                let name = match names.get(target) {
                     Some(n) => n.clone(),
                     None => {
                         let base = target.rsplit('/').next().unwrap_or("image").to_string();
-                        let taken = names.values().any(|v| v == &base);
-                        let n = if taken {
+                        let n = if taken.contains(&base) {
                             format!("{}-{}", names.len(), base)
                         } else {
                             base
                         };
-                        names.insert(target.clone(), n.clone());
-                        order.push(target.clone());
+                        taken.insert(n.clone());
+                        names.insert(target.to_string(), n.clone());
+                        order.push(target.to_string());
                         n
                     }
                 };
-                rewritten.push_str(&format!("![{}]({}/{})", &cap[1], images_dir, name));
-            }
-            rewritten.push_str(&md[last..]);
+                Some(format!("{images_dir}/{name}"))
+            };
+            let prepared = prep.rewrite(body_of(html), path, &links, &mut image);
+            let md = converter
+                .convert(prepared.as_str())
+                .map_err(|e| anyhow!("could not convert chapter {path}: {e}"))?;
+            let md = prep.finish(md.trim(), &links);
 
-            let trimmed = rewritten.trim();
-            if !trimmed.is_empty() {
-                out.push_str(trimmed);
+            let anchor = links.chapter_anchor(path);
+            if md.is_empty() && anchor.is_none() {
+                continue;
+            }
+            if let Some(a) = anchor {
+                out.push_str(&a);
+                out.push_str("\n\n");
+            }
+            if !md.is_empty() {
+                out.push_str(&md);
                 out.push_str("\n\n");
             }
         }

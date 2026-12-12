@@ -46,8 +46,13 @@ fn front_matter(md: &str) -> (HashMap<String, String>, &str) {
             return (map, &rest[offset + line.len()..]);
         }
         if let Some((k, v)) = line.split_once(':') {
-            let v = v.trim().trim_matches('"').trim_matches('\'');
-            map.insert(k.trim().to_lowercase(), v.to_string());
+            let v = v.trim();
+            let v = match v.strip_prefix('"').and_then(|v| v.strip_suffix('"')) {
+                // A double-quoted YAML scalar: undo `\"` and `\\`.
+                Some(inner) if v.len() >= 2 => inner.replace("\\\"", "\"").replace("\\\\", "\\"),
+                _ => v.trim_matches('"').trim_matches('\'').to_string(),
+            };
+            map.insert(k.trim().to_lowercase(), v);
         }
         offset += line.len();
     }

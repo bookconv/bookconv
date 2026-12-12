@@ -8,7 +8,7 @@ license = "MIT"
 [dependencies]
 anyhow = "1"
 clap = { version = "4", features = ["derive"] }
-htmd = "0.1"
+htmd = "0.7"
 flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 html5ever = "0.27"
 markup5ever_rcdom = "0.3"
