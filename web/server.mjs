@@ -66,7 +66,8 @@ const INPUT_FORMATS = new Map([
   ["azw3", "kindle"],
   ["prc", "kindle"],
 ]);
-const TARGETS = { epub: ["md", "txt", "htmlz", "mobi", "azw3", "docx", "kepub"], kepub: ["md", "txt"], txt: ["epub"], markdown: ["epub"], docx: ["epub"], html: ["epub"], cbz: ["epub"], fb2: ["epub"], kindle: ["epub", "md"] };
+const EPUB_EXPORTS = ["md", "txt", "htmlz", "mobi", "azw3", "docx"];
+const TARGETS = { epub: [...EPUB_EXPORTS, "kepub"], kepub: EPUB_EXPORTS, txt: ["epub"], markdown: ["epub"], docx: ["epub"], html: ["epub"], cbz: ["epub"], fb2: ["epub"], kindle: ["epub", "md"] };
 const FORMAT_LABEL = { epub: "EPUB", kepub: "Kobo KEPUB", markdown: "Markdown", txt: "TXT", docx: "DOCX", html: "HTML", cbz: "CBZ", fb2: "FictionBook", kindle: "Kindle" };
 const TARGET_LABEL = { epub: "EPUB", md: "Markdown", txt: "TXT", htmlz: "HTMLZ", mobi: "MOBI", azw3: "AZW3", docx: "DOCX", kepub: "KEPUB" };
 

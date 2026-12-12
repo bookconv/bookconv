@@ -94,19 +94,19 @@ pub fn convert_file(input: &Path, output: &Path, opts: &md2epub::Options) -> Res
         .to_string();
 
     match (from, to) {
-        (Format::Epub, Format::Kindle)
+        (Format::Epub | Format::Kepub, Format::Kindle)
             if output.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("mobi")) =>
         {
             mobiexport::export(input, output)
         }
-        (Format::Epub, Format::Kindle)
+        (Format::Epub | Format::Kepub, Format::Kindle)
             if output.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("azw3")) =>
         {
             mobiexport::export_azw3(input, output)
         }
         (Format::Epub, Format::Kepub) => kepub::export(input, output),
-        (Format::Epub, Format::Docx) => docxexport::export(input, output),
-        (Format::Epub, Format::Htmlz) => htmlz::export(input, output),
+        (Format::Epub | Format::Kepub, Format::Docx) => docxexport::export(input, output),
+        (Format::Epub | Format::Kepub, Format::Htmlz) => htmlz::export(input, output),
         (Format::Epub | Format::Kepub, Format::Text) => {
             plain::export(input, output, plain::ImageDescriptions::Include)
         }

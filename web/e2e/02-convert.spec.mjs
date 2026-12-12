@@ -115,7 +115,11 @@ test("EPUB exports a Kobo KEPUB that can be reopened", async ({ page, tmp }) => 
   await addFiles(page, got.file);
   const imported = rowFor(page, name);
   await expect(imported).toHaveAttribute("data-status", "ready");
-  await expect(imported.locator(".seg label")).toHaveText(["Markdown", "TXT"]);
+  await expect(imported.locator(".seg label")).toHaveText(["Markdown", "TXT", "HTMLZ", "MOBI", "AZW3", "DOCX"]);
+  await imported.locator(".seg label", { hasText: "TXT" }).click();
+  await convertRow(imported);
+  const plain = await saveDownload(page, tmp, () => imported.getByRole("link", { name: `Download ${book.stem}.txt` }).click());
+  expect(plain.bytes.length).toBeGreaterThan(0);
 });
 
 test("TXT imports as EPUB and exports as UTF-8 text", async ({ page, tmp }) => {

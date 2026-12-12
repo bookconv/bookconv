@@ -16,7 +16,7 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Cmd {
-    /// Convert one file (EPUB, Markdown, TXT, DOCX, FB2, HTML, CBZ, or Kindle MOBI/AZW/AZW3 as input)
+    /// Convert one ebook or manuscript
     Convert {
         input: PathBuf,
         output: PathBuf,
@@ -29,7 +29,7 @@ enum Cmd {
         /// Language code such as en or hi (Markdown, TXT, DOCX, FB2, HTML, or CBZ to EPUB)
         #[arg(long)]
         lang: Option<String>,
-        /// Exclude image alternative text when converting an EPUB to TXT
+        /// Exclude image alternative text when converting EPUB or KEPUB to TXT
         #[arg(long)]
         omit_image_descriptions: bool,
     },
@@ -49,7 +49,7 @@ enum Cmd {
         #[arg(long)]
         omit_image_descriptions: bool,
     },
-    /// Show metadata for an EPUB, DOCX, FB2, HTML, CBZ, or Kindle book
+    /// Show metadata for an ebook or manuscript
     Info { file: PathBuf },
 }
 
@@ -94,7 +94,7 @@ fn run(cli: Cli) -> Result<()> {
                     (Format::from_path(&input), Format::from_path(&output)),
                     (Some(Format::Epub | Format::Kepub), Some(Format::Text))
                 ) {
-                    bail!("--omit-image-descriptions requires EPUB input and TXT output");
+                    bail!("--omit-image-descriptions requires EPUB or KEPUB input and TXT output");
                 }
                 plain::export(&input, &output, plain::ImageDescriptions::Omit)?
             } else {
@@ -267,10 +267,10 @@ fn batch(
         Target::Md => (&[Format::Epub, Format::Kepub, Format::Kindle], "md"),
         Target::Txt => (&[Format::Epub, Format::Kepub], "txt"),
         Target::Kepub => (&[Format::Epub], "kepub.epub"),
-        Target::Htmlz => (&[Format::Epub], "htmlz"),
-        Target::Mobi => (&[Format::Epub], "mobi"),
-        Target::Docx => (&[Format::Epub], "docx"),
-        Target::Azw3 => (&[Format::Epub], "azw3"),
+        Target::Htmlz => (&[Format::Epub, Format::Kepub], "htmlz"),
+        Target::Mobi => (&[Format::Epub, Format::Kepub], "mobi"),
+        Target::Docx => (&[Format::Epub, Format::Kepub], "docx"),
+        Target::Azw3 => (&[Format::Epub, Format::Kepub], "azw3"),
     };
     let mut files = Vec::new();
     collect(dir, sources, &mut files)?;

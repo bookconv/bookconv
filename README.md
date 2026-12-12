@@ -26,7 +26,7 @@ Run these commands from the extracted folder. In Windows PowerShell, replace `./
 | Input | Output |
 | --- | --- |
 | EPUB | Markdown, plain text, HTMLZ, legacy MOBI, AZW3, DOCX, or Kobo KEPUB |
-| Kobo KEPUB (`.kepub.epub`, `.kepub`) | Markdown or plain text |
+| Kobo KEPUB (`.kepub.epub`, `.kepub`) | Markdown, plain text, HTMLZ, legacy MOBI, AZW3, or DOCX |
 | Markdown (`.md`, `.markdown`) | EPUB |
 | Plain text (`.txt`) | EPUB |
 | Word (`.docx`) | EPUB |
@@ -37,7 +37,7 @@ Run these commands from the extracted folder. In Windows PowerShell, replace `./
 
 Plain-text conversion and DOCX, FictionBook, HTML, and CBZ import are available when [building the current source](DEVELOPMENT.md#build-from-source). Run `bookconv convert manuscript.docx manuscript.epub` or `bookconv convert novel.fb2.zip novel.epub`. For HTML, run `bookconv convert index.html book.epub`. For comics, run `bookconv convert comic.cbz comic.epub`. Use `bookconv convert book.epub book.txt` or `bookconv convert book.txt book.epub` for plain text. Use `bookconv convert book.epub book.htmlz` to export a linked HTML archive. Extract it and open `index.html` to read the book. Use `bookconv convert book.epub book.mobi` or `bookconv batch ./books --to mobi` to write DRM-free legacy MOBI. Use `bookconv convert book.epub book.azw3` or `bookconv batch ./books --to azw3` to write standalone DRM-free KF8. Use `bookconv convert book.epub book.docx` or `bookconv batch ./books --to docx` to export an editable Word document. Use `bookconv convert book.epub book.kepub.epub` or `bookconv batch ./books --to kepub` for Kobo. The v0.1.0 archives predate these routes. Add `--omit-image-descriptions` to EPUB-to-TXT conversions to keep body text and captions without image alternative text. The flag also works with `bookconv batch ./books --to txt`.
 
-`info` reads EPUB, TXT, DOCX, FictionBook, HTML, CBZ, and Kindle metadata. Markdown exports with illustrations use a companion image folder.
+`info` reads EPUB, KEPUB, TXT, DOCX, FictionBook, HTML, CBZ, and Kindle metadata. Markdown exports with illustrations use a companion image folder.
 
 ## Browser interface
 

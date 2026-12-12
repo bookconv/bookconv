@@ -8,6 +8,7 @@ import csv
 from functools import partial
 import json
 from pathlib import Path
+import re
 import sys
 from xml.etree import ElementTree as ET
 from zipfile import ZipFile
@@ -17,6 +18,29 @@ from fidelity import archive_path, epub_content
 from run import ROOT, read_manifest
 
 TOOLS = ("bookconv", "calibre-kobo", "calibre")
+# Match the Bookconv writer's generated markup. This audit covers the pinned UTF-8
+# corpus. The authored Rust fixture separately covers prefixed XHTML and UTF-16.
+WRAPPER = re.compile(rb'(<div id="book-columns"><div id="book-inner">)(.*)(</div></div>)(?=</body>)', re.S)
+SPAN = re.compile(rb'<span class="koboSpan" id="kobo\.\d+\.\d+">(.*?)</span>', re.S)
+STYLE = re.compile(rb'<style type="text/css">(?:#book-inner \{ margin-top: 0; margin-bottom: 0; \}|'
+                   rb'\.koboSpan \{ -webkit-text-combine: inherit; \})</style>')
+
+
+def bookconv_xhtml(source, result, reading_paths):
+    exact, annotated, locations = 0, 0, 0
+    for path in reading_paths:
+        original = source.read(path)
+        output = result.read(path)
+        if output != original:
+            wrapper = WRAPPER.search(output)
+            if wrapper:
+                annotated += 1
+                inner, count = SPAN.subn(rb"\1", wrapper[2])
+                locations += count
+                output = STYLE.sub(b"", output[:wrapper.start()]) + inner + output[wrapper.end():]
+        exact += output == original
+    return exact, annotated, locations
+
 
 
 def resources(book):
@@ -70,11 +94,17 @@ def score(item, *, books_dir, outputs, source_reports, output_reports):
                     member in members and result.read(member) == source.read(member)
                     for member in toc_paths
                 )
+                exact_xhtml, annotated, locations = (
+                    bookconv_xhtml(source, result, reading_paths) if tool == "bookconv"
+                    else (None, None, None)
+                )
             rows.append(dict(id=item["id"], tool=tool, exact_words=int(words == result_words),
                              source_words=len(words), output_words=len(result_words),
                              source_images=len(images), retained_images=len(images & result_images),
                              exact_package=int(package_match), exact_toc=int(toc_match),
                              unchanged_nonreading_members=len(same), source_nonreading_members=len(assets),
+                             source_reading_xhtml=len(reading_paths), exact_reading_xhtml=exact_xhtml,
+                             annotated_reading_xhtml=annotated, kobo_locations=locations,
                              epubcheck_errors=None if errors is None else sum(errors.values()),
                              epubcheck_warnings=warnings,
                              new_errors=None if source_errors is None or errors is None
