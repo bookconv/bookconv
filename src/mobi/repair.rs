@@ -9,6 +9,7 @@ use percent_encoding::percent_decode_str;
 use regex::Regex;
 use std::ops::Range;
 use std::sync::LazyLock;
+use url::Url;
 
 const XHTML: &str = "http://www.w3.org/1999/xhtml";
 const OPS: &str = "http://www.idpf.org/2007/ops";
@@ -26,21 +27,6 @@ const VOCABULARIES: &[(&str, &str)] = &[
     ("z3998", "http://www.daisy.org/z3998/2012/vocab/structure/#"),
     ("media", "http://www.idpf.org/epub/vocab/overlays/#"),
 ];
-
-/// Resolve a relative reference against an absolute http(s) base URL.
-fn join_url(base: &str, reference: &str) -> String {
-    let scheme_end = base.find("://").map_or(0, |i| i + 3);
-    let origin_end = base[scheme_end..].find('/').map_or(base.len(), |i| scheme_end + i);
-    if reference.starts_with('/') {
-        return format!("{}{}", &base[..origin_end], reference);
-    }
-    let path_end = base.find(['?', '#']).unwrap_or(base.len());
-    let directory = match base[..path_end].rfind('/') {
-        Some(slash) if slash >= origin_end => &base[..=slash],
-        _ => return format!("{}/{}", &base[..origin_end], reference),
-    };
-    format!("{directory}{reference}")
-}
 
 /// The file a local reference points to, or `None` for remote, empty and same-document references.
 fn local_target(reference: &str) -> Option<String> {
@@ -80,7 +66,8 @@ pub(super) fn repair_document(document: &mut String, exists: &dyn Fn(&str) -> bo
         .descendants()
         .find(|node| node.has_tag_name((XHTML, "base")))
         .and_then(|node| node.attribute("href"))
-        .filter(|href| href.starts_with("http://") || href.starts_with("https://"));
+        .and_then(|href| Url::parse(href.trim()).ok())
+        .filter(|url| matches!(url.scheme(), "http" | "https"));
 
     for node in tree.descendants().filter(|node| node.is_element()) {
         let tag = node.tag_name();
@@ -147,10 +134,12 @@ pub(super) fn repair_document(document: &mut String, exists: &dyn Fn(&str) -> bo
                     }
                 }
                 "href" if name == "a" => {
-                    if let (Some(base), Some(target)) = (base, local_target(value)) {
+                    if let (Some(base), Some(target)) = (&base, local_target(value)) {
                         if !exists(&target) {
-                            let absolute = join_url(base, value).replace('&', "&amp;").replace('"', "&quot;");
-                            edits.push((attribute.range_value(), absolute));
+                            if let Ok(absolute) = base.join(value) {
+                                let escaped = crate::util::xml_escape(absolute.as_str()).replace('\'', "&apos;");
+                                edits.push((attribute.range_value(), escaped));
+                            }
                         }
                     }
                 }

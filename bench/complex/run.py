@@ -49,7 +49,7 @@ SEVERITIES = ("FATAL", "ERROR", "WARNING")
 def signature(message):
     """What makes two EPUBCheck messages 'the same defect' across two files."""
     text = re.sub(r'"[^"]*\.(?:x?html?|svg|css|png|jpe?g|gif|opf|ncx)"', '"…"', message["message"])
-    return message["ID"], re.sub(r"\s+", " ", text)[:90]
+    return message["ID"], re.sub(r"\s+", " ", text)
 
 
 def epubcheck(jar, epub, report):
@@ -136,8 +136,8 @@ def counts(found, baseline):
             warnings += n
         else:
             errors += n
-            if baseline is not None and (code, text) in baseline:
-                inherited += n
+            if baseline is not None:
+                inherited += min(n, baseline[(severity, code, text)])
         codes[code] += n
     return errors, inherited, warnings, " ".join(f"{code}x{n}" for code, n in sorted(codes.items()))
 
@@ -162,8 +162,14 @@ def main():
 
     def note(stage, name, found, baseline):
         for (severity, code, text), n in sorted(found.items()):
-            in_source = "" if baseline is None else ("yes" if (code, text) in baseline else "no")
-            messages.append([stage, name, severity, code, n, in_source, text])
+            if baseline is None:
+                messages.append([stage, name, severity, code, n, "", text])
+            else:
+                inherited = min(n, baseline[(severity, code, text)])
+                if inherited:
+                    messages.append([stage, name, severity, code, inherited, "yes", text])
+                if n > inherited:
+                    messages.append([stage, name, severity, code, n - inherited, "no", text])
 
     def epub_row(source):
         name = source.stem
@@ -173,7 +179,7 @@ def main():
         if found is None:
             row["source_check"] = "checker_error: " + problem
         else:
-            baseline = {(code, text) for (_, code, text) in found}
+            baseline = found
             errors, _, warnings, codes = counts(found, None)
             row.update(source_check="ok", source_errors=errors, source_warnings=warnings, source_codes=codes)
             note("source", source.name, found, None)
@@ -288,7 +294,19 @@ def main():
         except Exception:  # noqa: BLE001
             return "unavailable"
 
+    coverage = {}
+    with (HERE / "manifest.csv").open(newline="", encoding="utf-8") as manifest:
+        for item in csv.DictReader(manifest):
+            relative = Path(item["kind"]) / item["file"]
+            path = corpus / relative
+            if not path.is_file():
+                coverage[relative.as_posix()] = "missing"
+            elif hashlib.sha256(path.read_bytes()).hexdigest() != item["sha256"]:
+                coverage[relative.as_posix()] = "checksum_changed"
+            else:
+                coverage[relative.as_posix()] = "verified"
     run = {
+        "downloaded_input_coverage": coverage,
         "bookconv_sha256": hashlib.sha256(Path(bookconv).read_bytes()).hexdigest(),
         "commit": args.commit or output(["git", "rev-parse", "HEAD"]),
         "uncommitted_source_changes": bool(subprocess.run(

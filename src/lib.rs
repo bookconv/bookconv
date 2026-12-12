@@ -13,6 +13,7 @@ pub mod mobi;
 mod mobiexport;
 pub mod plain;
 pub mod publication;
+mod svg_bundle;
 pub mod util;
 
 use anyhow::{bail, Context, Result};

@@ -401,12 +401,15 @@ impl Book {
         // What the HTML parser sees: the body without scripts, style sheets or markup inside code.
         let bodies: Vec<std::borrow::Cow<'_, str>> =
             texts.iter().map(|html| strip_non_content(body_of(html))).collect();
-        let links = prep.links(
+        let mut links = prep.links(
             chapters
                 .iter()
                 .zip(&bodies)
                 .map(|(p, body)| (p.as_str(), body.as_ref())),
         );
+        for (path, html) in chapters.iter().zip(&texts) {
+            links.set_remote_base(path, html);
+        }
         let converter = converter(Arc::new(styles));
 
         let mut names: HashMap<String, String> = HashMap::new(); // zip path -> file name
@@ -488,8 +491,27 @@ impl Book {
         }
 
         let mut images = Vec::new();
+        let svg_pages: HashSet<_> = self.manifest.iter()
+            .filter(|item| item.media_type == "image/svg+xml")
+            .map(|item| item.path.clone())
+            .collect();
+        let embedded_resources: HashSet<_> = if svg_pages.is_empty() {
+            HashSet::new()
+        } else {
+            self.manifest.iter().map(|item| item.path.clone()).collect()
+        };
         for path in order {
             let bytes = self.read_bytes(&path)?;
+            let bytes = if svg_pages.contains(&path) {
+                crate::svg_bundle::embed(bytes, &path, |asset, limit| {
+                    if !embedded_resources.contains(asset) {
+                        return None;
+                    }
+                    self.read_bytes_limited(asset, limit).ok()
+                })
+            } else {
+                bytes
+            };
             images.push((names[&path].clone(), bytes));
         }
         Ok(MarkdownExport {

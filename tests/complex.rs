@@ -187,3 +187,81 @@ See [two](#two) and [the row](#row).\n\n\
     assert!(opf.contains("href=\"ch0002.xhtml\" media-type=\"application/xhtml+xml\" properties=\"mathml\""), "{opf}");
     assert!(!opf.contains("href=\"ch0001.xhtml\" media-type=\"application/xhtml+xml\" properties"), "{opf}");
 }
+
+#[test]
+fn remote_html_base_links_survive_the_markdown_roundtrip() {
+    let dir = tempfile::tempdir().unwrap();
+    let epub = dir.path().join("original.epub");
+    let one = page(r##"<h1 id="start">Start</h1>
+<p><a href="#start">Here</a>, <a href="next.xhtml#target">in book</a>,
+<a href="../art?x=1&amp;y=2#entry">relative</a>, <a href="/archive">root</a>,
+<a href="?print=1">query</a>, <a href="//museum.example/other">other</a>.</p>"##)
+        .replace("<title>", r#"<!-- <base href="https://ignored.example/"/> --><base href="https://example.org/a/b/index.html?old=1"/><title>"#);
+    let next = page(r#"<h1 id="target">End</h1>"#);
+    write_epub(&epub, &[
+        ("start.xhtml", "application/xhtml+xml", one.as_bytes()),
+        ("next.xhtml", "application/xhtml+xml", next.as_bytes()),
+    ]);
+
+    let md = dir.path().join("roundtrip.md");
+    convert_file(&epub, &md, &Options::default()).unwrap();
+    let text = std::fs::read_to_string(&md).unwrap();
+    for href in [
+        "[Here](#start)",
+        "[in book](#target)",
+        "https://example.org/a/art?x=1&y=2#entry",
+        "https://example.org/archive",
+        "https://example.org/a/b/index.html?print=1",
+        "https://museum.example/other",
+    ] {
+        assert!(text.contains(href), "missing {href} in {text}");
+    }
+
+    let output = dir.path().join("roundtrip.epub");
+    convert_file(&md, &output, &Options::default()).unwrap();
+    let (pages, _) = read_epub(&output);
+    assert_sound(&pages);
+    assert!(pages.iter().any(|(_, html)| html.contains("https://example.org/a/art?x=1&amp;y=2#entry")));
+}
+
+#[test]
+fn svg_pages_carry_their_raster_stylesheet_and_font_into_the_roundtrip() {
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("svg.epub");
+    let svg = br##"<?xml-stylesheet href="../img/page.css" type="text/css"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 10 10">
+  <style><![CDATA[.sample { fill: url(#tint); }]]></style>
+  <image xlink:href="../img/dot.png" width="10" height="10"/>
+  <text x="1" y="9">A page</text>
+</svg>"##;
+    let font = include_bytes!("fixtures/bookconv-fixture.ttf");
+    write_epub(
+        &input,
+        &[
+            ("pages/plate.svg", "image/svg+xml", svg),
+            ("img/dot.png", "image/png", PNG),
+            ("img/page.css", "text/css", b"@font-face {font-family: Test; src: url('plate.ttf');} text {font-family: Test;}"),
+            ("img/plate.ttf", "font/ttf", font),
+        ],
+    );
+
+    let md = dir.path().join("plates.md");
+    let output = dir.path().join("plates.epub");
+    convert_file(&input, &md, &Options::default()).unwrap();
+    convert_file(&md, &output, &Options::default()).unwrap();
+    let mut zip = zip::ZipArchive::new(std::fs::File::open(output).unwrap()).unwrap();
+    let mut svg = String::new();
+    zip.by_name("OEBPS/images/img0001.svg").unwrap().read_to_string(&mut svg).unwrap();
+    let tree = roxmltree::Document::parse(&svg).unwrap();
+    let raster = tree.descendants().find(|n| n.has_tag_name("image")).unwrap()
+        .attribute(("http://www.w3.org/1999/xlink", "href")).unwrap();
+    let uri = |mime: &str, bytes| {
+        use base64::Engine;
+        format!("data:{mime};base64,{}", base64::engine::general_purpose::STANDARD.encode(bytes))
+    };
+    assert_eq!(raster, uri("image/png", PNG));
+    assert!(svg.contains(&uri("font/ttf", font)));
+    assert!(svg.contains("url(#tint)") || svg.contains("url(&quot;#tint&quot;)"));
+    assert!(svg.contains(">A page</text>"));
+    assert!(!svg.contains("xml-stylesheet"));
+}

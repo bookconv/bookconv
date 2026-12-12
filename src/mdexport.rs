@@ -2,6 +2,8 @@
 //! internal links, anchors), and the element handlers layered over `htmd`.
 
 use crate::util::resolve;
+use html5ever::{parse_document, tendril::TendrilSink, ParseOpts};
+use markup5ever_rcdom::{NodeData, RcDom};
 use htmd::element_handler::{Context, ContextKind, Element, HandlerResult, Handlers};
 use htmd::node::Node;
 use htmd::options::Options;
@@ -10,6 +12,7 @@ use percent_encoding::percent_decode_str;
 use regex::Regex;
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, LazyLock};
+use url::Url;
 
 static CSS_COMMENTS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?s)/\*.*?\*/").unwrap());
 static CSS_RULE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"([^{}]+)\{([^{}]*)\}").unwrap());
@@ -197,6 +200,7 @@ impl Backgrounds {
 #[derive(Default)]
 pub struct Links {
     chapters: HashSet<String>,
+    remote_bases: HashMap<String, Url>,
     slugs: HashMap<(String, String), usize>,
     names: Vec<String>,
 }
@@ -204,6 +208,42 @@ pub struct Links {
 impl Links {
     fn slug(&self, path: &str, id: &str) -> Option<usize> {
         self.slugs.get(&(path.to_string(), id.to_string())).copied()
+    }
+
+    pub(crate) fn set_remote_base(&mut self, path: &str, html: &str) {
+        static BASE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)<base[\s/>]").unwrap());
+        if !BASE.is_match(html) {
+            return;
+        }
+
+        // Parse only when the chapter might have a base, so a comment or
+        // a code example cannot supply the document's URL.
+        let dom = parse_document(RcDom::default(), ParseOpts::default()).one(html);
+        let is_element = |node: &markup5ever_rcdom::Handle, tag| {
+            matches!(&node.data, NodeData::Element { name, .. } if name.local.as_ref() == tag)
+        };
+        let children = dom.document.children.borrow();
+        let Some(root) = children.iter().find(|node| is_element(node, "html")) else {
+            return;
+        };
+        let sections = root.children.borrow();
+        let Some(head) = sections.iter().find(|node| is_element(node, "head")) else {
+            return;
+        };
+        for node in head.children.borrow().iter().filter(|node| is_element(node, "base")) {
+            let NodeData::Element { attrs, .. } = &node.data else {
+                continue;
+            };
+            let attrs = attrs.borrow();
+            if let Some(href) = attrs.iter().find(|attr| attr.name.local.as_ref() == "href") {
+                if let Ok(base) = Url::parse(href.value.trim()) {
+                    if matches!(base.scheme(), "http" | "https") {
+                        self.remote_bases.insert(path.to_owned(), base);
+                    }
+                }
+                break;
+            }
+        }
     }
 
     /// The anchor to put at the top of a chapter that is linked to as a whole.
@@ -372,7 +412,7 @@ impl Prep {
         href: &str,
     ) -> Option<(String, String)> {
         let href = unescape_attr(href.trim());
-        if href.is_empty() || has_scheme(&href) {
+        if href.is_empty() || href.starts_with("//") || has_scheme(&href) {
             return None;
         }
         let (file, frag) = match href.split_once('#') {
@@ -536,6 +576,13 @@ impl Prep {
                                 .or_else(|| links.slug(&target, ""));
                             if let Some(i) = slug {
                                 edits.push((span.0, span.1, format!("#{}", links.names[i])));
+                            }
+                        } else if let Some(base) = links.remote_bases.get(path) {
+                            let href = unescape_attr(value.trim());
+                            if !href.is_empty() && !href.starts_with('#') && !has_scheme(&href) {
+                                if let Ok(absolute) = base.join(&href) {
+                                    edits.push((span.0, span.1, escape_attr(absolute.as_str())));
+                                }
                             }
                         }
                     }

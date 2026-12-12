@@ -132,7 +132,7 @@ Each defect below was reproduced on a corpus file, fixed, and given a regression
 | Removing a dead `<link>` also removed the ID that body links pointed at (found by the Gutenberg rerun, `pg9478`) | 1 Gutenberg KF8 | same test, second half |
 | MathML without its namespace; `epub:switch` and `epub:trigger` left as unknown elements; `<object>` with missing data | `linear-algebra` and both Wikisource exports (MathML), `hefty-water` (switch), `cc-shared-culture` (trigger), the two `-bindings` samples (object) | `restores_mathml_namespace_and_switch_fallback` |
 | `@font-face` rules with an empty `url()` | `israelsailing` (CSS-008) | `drops_font_faces_without_a_source` |
-| KindleGen's `Content-Type` meta value is not the one XHTML permits | `progit.mobi` | `mobi::kf8::head_tests::rewrites_content_type_declarations_to_the_permitted_value` |
+| KindleGen's `Content-Type` meta value is not the one XHTML permits | `progit.mobi` | `mobi::kf8::head_tests::normalizes_kindlegen_content_type_without_discarding_other_metadata` |
 | Contents labels without a target were attached to the wrong chapter | `childrens-literature` | `mobi::index::tests::unlinked_labels_follow_parent_links_and_sort_into_reading_order` |
 | Pages with a script were not declared `scripted`; NCX entries with one target had different `playOrder` | 5 AZW3 files (`scripted`); `childrens-literature` (`playOrder`) | `epubwrite::tests::declares_manifest_properties_and_shares_play_order_between_equal_targets` |
 | Style sheet and script text exported as paragraphs; a self-closing `<script/>` swallowed the text after it | 124 leaked lines across the corpus | `mdexport::tests::scripts_and_style_sheets_are_not_book_text`, `tests/complex.rs` |

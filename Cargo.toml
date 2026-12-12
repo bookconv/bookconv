@@ -24,6 +24,7 @@ cssparser = "0.31"
 imagesize = "0.14"
 tempfile = "3"
 image = { version = "0.25", default-features = false, features = ["bmp", "png"] }
+url = { version = "2.5.9", default-features = false }
 
 [profile.release]
 opt-level = 3

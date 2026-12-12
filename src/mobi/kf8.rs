@@ -170,14 +170,18 @@ mod head_tests {
     use super::normalize_document;
 
     #[test]
-    fn rewrites_content_type_declarations_to_the_permitted_value() {
+    fn normalizes_kindlegen_content_type_without_discarding_other_metadata() {
         let document = r#"<html xmlns="http://www.w3.org/1999/xhtml"><head><meta http-equiv="Content-Type" content="application/xml+xhtml; charset=UTF-8"/><meta name="generator" content="x"/><title>T</title></head><body><p>x</p></body></html>"#;
         let xhtml = normalize_document(document, "Test");
-        assert!(xhtml.contains(r#"<meta http-equiv="Content-Type" content="text/html; charset=utf-8"/>"#));
+        assert!(xhtml.contains(r#"<meta charset="utf-8"/>"#));
+        assert!(!xhtml.contains("http-equiv"));
         assert!(xhtml.contains(r#"<meta name="generator" content="x"/>"#));
 
         let valid = r#"<html xmlns="http://www.w3.org/1999/xhtml"><head><meta content='text/html; charset=UTF-8' http-equiv='content-type'/><title>T</title></head><body/></html>"#;
-        assert_eq!(normalize_document(valid, "Test"), valid);
+        assert_eq!(normalize_document(valid, "Test"), valid.replace(
+            "<meta content='text/html; charset=UTF-8' http-equiv='content-type'/>",
+            r#"<meta charset="utf-8"/>"#,
+        ));
     }
 }
 
@@ -215,24 +219,7 @@ fn normalize_document(xhtml: &str, title: &str) -> String {
             .replace_all(contents.as_str(), |meta: &Captures| {
                 let tag = &meta[0];
                 let mut tag_out = tag.to_string();
-                let unquoted = |value: &str| value[1..value.len() - 1].trim().to_ascii_lowercase();
-                let declares_content_type = ATTRIBUTES.captures_iter(tag).any(|attribute| {
-                    attribute[1].eq_ignore_ascii_case("http-equiv")
-                        && unquoted(&attribute[2]) == "content-type"
-                });
-                if declares_content_type {
-                    // kindlegen output can declare other types such as application/xml+xhtml;
-                    // XHTML content documents only permit this exact value.
-                    if let Some(value) = ATTRIBUTES
-                        .captures_iter(tag)
-                        .find(|attribute| attribute[1].eq_ignore_ascii_case("content"))
-                        .and_then(|attribute| attribute.get(2))
-                    {
-                        if unquoted(value.as_str()) != "text/html; charset=utf-8" {
-                            tag_out.replace_range(value.range(), "\"text/html; charset=utf-8\"");
-                        }
-                    }
-                } else if let Some(attribute) = ATTRIBUTES
+                if let Some(attribute) = ATTRIBUTES
                     .captures_iter(tag)
                     .find(|attribute| attribute[1].eq_ignore_ascii_case("charset"))
                 {
