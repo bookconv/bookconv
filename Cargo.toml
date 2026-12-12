@@ -1,0 +1,23 @@
+[package]
+name = "bookconv"
+version = "0.1.0"
+edition = "2021"
+description = "Fast native ebook conversion CLI"
+license = "MIT"
+
+[dependencies]
+anyhow = "1"
+clap = { version = "4", features = ["derive"] }
+htmd = "0.1"
+percent-encoding = "2"
+pulldown-cmark = { version = "0.12", default-features = false, features = ["html"] }
+rayon = "1"
+regex = "1"
+roxmltree = "0.20"
+zip = { version = "2", default-features = false, features = ["deflate"] }
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+strip = true

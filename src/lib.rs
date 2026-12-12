@@ -1,0 +1,95 @@
+pub mod epub;
+pub mod md2epub;
+pub mod util;
+
+use anyhow::{bail, Context, Result};
+use std::path::Path;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Format {
+    Epub,
+    Markdown,
+}
+
+impl Format {
+    pub fn from_path(p: &Path) -> Option<Format> {
+        match p.extension()?.to_str()?.to_lowercase().as_str() {
+            "epub" => Some(Format::Epub),
+            "md" | "markdown" => Some(Format::Markdown),
+            _ => None,
+        }
+    }
+    pub fn extension(self) -> &'static str {
+        match self {
+            Format::Epub => "epub",
+            Format::Markdown => "md",
+        }
+    }
+}
+
+/// Convert one file. Returns a short human-readable summary.
+pub fn convert_file(input: &Path, output: &Path, opts: &md2epub::Options) -> Result<String> {
+    let from = Format::from_path(input).with_context(|| {
+        format!(
+            "unsupported input type: {} (supported: .epub, .md)",
+            input.display()
+        )
+    })?;
+    let to = Format::from_path(output).with_context(|| {
+        format!(
+            "unsupported output type: {} (supported: .epub, .md)",
+            output.display()
+        )
+    })?;
+    let stem = output
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("book")
+        .to_string();
+
+    match (from, to) {
+        (Format::Epub, Format::Markdown) => {
+            let mut book = epub::Book::open(input)?;
+            let images_dir = format!("{stem}_images");
+            let export = book.to_markdown(&images_dir)?;
+            std::fs::write(output, &export.markdown)
+                .with_context(|| format!("cannot write {}", output.display()))?;
+            if !export.images.is_empty() {
+                let dir = output.with_file_name(&images_dir);
+                std::fs::create_dir_all(&dir)
+                    .with_context(|| format!("cannot create {}", dir.display()))?;
+                for (name, bytes) in &export.images {
+                    std::fs::write(dir.join(name), bytes)
+                        .with_context(|| format!("cannot write image {name}"))?;
+                }
+            }
+            Ok(format!(
+                "{} chapters, {} images",
+                book.spine.len(),
+                export.images.len()
+            ))
+        }
+        (Format::Markdown, Format::Epub) => {
+            let md = std::fs::read_to_string(input)
+                .with_context(|| format!("cannot read {}", input.display()))?;
+            let base = input.parent().unwrap_or(Path::new("."));
+            let fallback = input
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or("Untitled");
+            let stats = md2epub::convert(&md, base, fallback, opts, output)?;
+            let mut s = format!("{} chapters, {} images", stats.chapters, stats.images);
+            if !stats.missing_images.is_empty() {
+                s.push_str(&format!(
+                    " (images not found, left as links: {})",
+                    stats.missing_images.join(", ")
+                ));
+            }
+            Ok(s)
+        }
+        _ => bail!(
+            "nothing to do: input and output are both {}",
+            from.extension()
+        ),
+    }
+}

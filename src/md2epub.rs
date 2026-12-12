@@ -1,0 +1,347 @@
+//! Markdown to EPUB 3 writer.
+
+use crate::util::{content_uuid, utc_now_iso, xml_escape};
+use anyhow::{Context, Result};
+use percent_encoding::percent_decode_str;
+use pulldown_cmark::{html, CowStr, Event, Options as MdOptions, Parser, Tag};
+use std::collections::HashMap;
+use std::fs::File;
+use std::io::Write;
+use std::path::Path;
+use zip::write::SimpleFileOptions;
+use zip::{CompressionMethod, ZipWriter};
+
+#[derive(Default, Clone)]
+pub struct Options {
+    pub title: Option<String>,
+    pub author: Option<String>,
+    pub language: Option<String>,
+}
+
+pub struct Stats {
+    pub chapters: usize,
+    pub images: usize,
+    pub missing_images: Vec<String>,
+}
+
+const CSS: &str = "body{line-height:1.5;margin:1em}h1,h2,h3{line-height:1.2}\
+img{max-width:100%;height:auto}pre{white-space:pre-wrap;font-size:.9em}\
+blockquote{margin-left:1em;padding-left:1em;border-left:2px solid #999}\
+table{border-collapse:collapse}td,th{border:1px solid #999;padding:.3em .6em}";
+
+struct Chapter {
+    title: String,
+    body: String,
+}
+
+/// Split leading `---` front matter into simple key/value pairs.
+fn front_matter(md: &str) -> (HashMap<String, String>, &str) {
+    let mut map = HashMap::new();
+    let Some(rest) = md.strip_prefix("---\n").or_else(|| md.strip_prefix("---\r\n")) else {
+        return (map, md);
+    };
+    let mut offset = 0;
+    for line in rest.split_inclusive('\n') {
+        if line.trim_end() == "---" {
+            return (map, &rest[offset + line.len()..]);
+        }
+        if let Some((k, v)) = line.split_once(':') {
+            let v = v.trim().trim_matches('"').trim_matches('\'');
+            map.insert(k.trim().to_lowercase(), v.to_string());
+        }
+        offset += line.len();
+    }
+    (HashMap::new(), md) // unterminated: treat as ordinary text
+}
+
+/// Count headings of the given level outside code fences.
+fn count_headings(md: &str, marker: &str) -> usize {
+    let mut fence: Option<&str> = None;
+    let mut n = 0;
+    for line in md.lines() {
+        let t = line.trim_start();
+        if let Some(f) = fence {
+            if t.starts_with(f) {
+                fence = None;
+            }
+        } else if t.starts_with("```") {
+            fence = Some("```");
+        } else if t.starts_with("~~~") {
+            fence = Some("~~~");
+        } else if line.starts_with(marker) {
+            n += 1;
+        }
+    }
+    n
+}
+
+/// Start a new chapter at every chapter heading outside code fences. Chapters
+/// are `# ` headings, or `## ` headings when the book has fewer than two `# `.
+fn split_chapters(md: &str, book_title: &str) -> Vec<Chapter> {
+    let marker = if count_headings(md, "# ") < 2 && count_headings(md, "## ") >= 2 {
+        "## "
+    } else {
+        "# "
+    };
+    let mut chapters = Vec::new();
+    let mut title = book_title.to_string();
+    let mut body = String::new();
+    let mut fence: Option<&str> = None;
+    for line in md.lines() {
+        let t = line.trim_start();
+        if let Some(f) = fence {
+            if t.starts_with(f) {
+                fence = None;
+            }
+        } else if t.starts_with("```") {
+            fence = Some("```");
+        } else if t.starts_with("~~~") {
+            fence = Some("~~~");
+        } else if line.starts_with(marker) {
+            if !body.trim().is_empty() {
+                chapters.push(Chapter {
+                    title: std::mem::take(&mut title),
+                    body: std::mem::take(&mut body),
+                });
+            }
+            body.clear();
+            title = line[marker.len()..]
+                .trim()
+                .trim_end_matches('#')
+                .trim()
+                .to_string();
+        }
+        body.push_str(line);
+        body.push('\n');
+    }
+    if !body.trim().is_empty() {
+        chapters.push(Chapter { title, body });
+    }
+    chapters
+}
+
+fn media_type(ext: &str) -> Option<&'static str> {
+    Some(match ext {
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "gif" => "image/gif",
+        "svg" => "image/svg+xml",
+        "webp" => "image/webp",
+        _ => return None,
+    })
+}
+
+pub fn convert(
+    md: &str,
+    base_dir: &Path,
+    fallback_title: &str,
+    opts: &Options,
+    out: &Path,
+) -> Result<Stats> {
+    let (fm, text) = front_matter(md);
+    let first_h1 = text
+        .lines()
+        .find(|l| l.starts_with("# "))
+        .map(|l| l[2..].trim().to_string());
+    let title = opts
+        .title
+        .clone()
+        .or_else(|| fm.get("title").cloned())
+        .or(first_h1)
+        .unwrap_or_else(|| fallback_title.to_string());
+    let author = opts.author.clone().or_else(|| fm.get("author").cloned());
+    let lang = opts
+        .language
+        .clone()
+        .or_else(|| fm.get("language").cloned())
+        .or_else(|| fm.get("lang").cloned())
+        .unwrap_or_else(|| "en".to_string());
+
+    let chapters = split_chapters(text, &title);
+    anyhow::ensure!(!chapters.is_empty(), "the Markdown file has no content");
+
+    let mut md_opts = MdOptions::empty();
+    md_opts.insert(MdOptions::ENABLE_TABLES);
+    md_opts.insert(MdOptions::ENABLE_STRIKETHROUGH);
+    md_opts.insert(MdOptions::ENABLE_FOOTNOTES);
+
+    // source path -> (name inside the book, media type, bytes)
+    let mut images: Vec<(String, &'static str, Vec<u8>)> = Vec::new();
+    let mut image_names: HashMap<String, String> = HashMap::new();
+    let mut missing: Vec<String> = Vec::new();
+
+    let mut rendered: Vec<String> = Vec::with_capacity(chapters.len());
+    for ch in &chapters {
+        let parser = Parser::new_ext(&ch.body, md_opts).map(|ev| match ev {
+            Event::Start(Tag::Image {
+                link_type,
+                dest_url,
+                title,
+                id,
+            }) => {
+                let src = dest_url.to_string();
+                let remote = src.contains("://") || src.starts_with("data:");
+                let mut new_dest = dest_url;
+                if !remote {
+                    if let Some(name) = image_names.get(&src) {
+                        new_dest = CowStr::from(name.clone());
+                    } else {
+                        let decoded = percent_decode_str(&src).decode_utf8_lossy().to_string();
+                        let path = base_dir.join(&decoded);
+                        let ext = path
+                            .extension()
+                            .and_then(|e| e.to_str())
+                            .unwrap_or("")
+                            .to_lowercase();
+                        match (media_type(&ext), std::fs::read(&path)) {
+                            (Some(mt), Ok(bytes)) => {
+                                let name = format!("images/img{:04}.{}", images.len() + 1, ext);
+                                images.push((name.clone(), mt, bytes));
+                                image_names.insert(src.clone(), name.clone());
+                                new_dest = CowStr::from(name);
+                            }
+                            _ => missing.push(src.clone()),
+                        }
+                    }
+                }
+                Event::Start(Tag::Image {
+                    link_type,
+                    dest_url: new_dest,
+                    title,
+                    id,
+                })
+            }
+            other => other,
+        });
+        let mut body = String::new();
+        html::push_html(&mut body, parser);
+        rendered.push(body);
+    }
+
+    let file =
+        File::create(out).with_context(|| format!("cannot create {}", out.display()))?;
+    let mut zip = ZipWriter::new(file);
+    let stored = SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
+    let deflated = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+
+    // The mimetype entry must come first and be uncompressed.
+    zip.start_file("mimetype", stored)?;
+    zip.write_all(b"application/epub+zip")?;
+
+    zip.start_file("META-INF/container.xml", deflated)?;
+    zip.write_all(
+        br#"<?xml version="1.0" encoding="UTF-8"?>
+<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
+  <rootfiles>
+    <rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/>
+  </rootfiles>
+</container>
+"#,
+    )?;
+
+    let uid = format!("urn:uuid:{}", content_uuid(&[&title, md]));
+    let (etitle, elang) = (xml_escape(&title), xml_escape(&lang));
+
+    let mut opf = String::new();
+    opf.push_str(&format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
+<package xmlns=\"http://www.idpf.org/2007/opf\" version=\"3.0\" unique-identifier=\"uid\" xml:lang=\"{elang}\">\n\
+<metadata xmlns:dc=\"http://purl.org/dc/elements/1.1/\">\n\
+<dc:identifier id=\"uid\">{uid}</dc:identifier>\n\
+<dc:title>{etitle}</dc:title>\n\
+<dc:language>{elang}</dc:language>\n"
+    ));
+    if let Some(a) = &author {
+        opf.push_str(&format!("<dc:creator>{}</dc:creator>\n", xml_escape(a)));
+    }
+    opf.push_str(&format!(
+        "<meta property=\"dcterms:modified\">{}</meta>\n</metadata>\n<manifest>\n\
+<item id=\"nav\" href=\"nav.xhtml\" media-type=\"application/xhtml+xml\" properties=\"nav\"/>\n\
+<item id=\"ncx\" href=\"toc.ncx\" media-type=\"application/x-dtbncx+xml\"/>\n\
+<item id=\"css\" href=\"style.css\" media-type=\"text/css\"/>\n",
+        utc_now_iso()
+    ));
+    for i in 0..chapters.len() {
+        opf.push_str(&format!(
+            "<item id=\"ch{0}\" href=\"ch{0:04}.xhtml\" media-type=\"application/xhtml+xml\"/>\n",
+            i + 1
+        ));
+    }
+    for (i, (name, mt, _)) in images.iter().enumerate() {
+        opf.push_str(&format!(
+            "<item id=\"img{}\" href=\"{}\" media-type=\"{}\"/>\n",
+            i + 1,
+            name,
+            mt
+        ));
+    }
+    opf.push_str("</manifest>\n<spine toc=\"ncx\">\n");
+    for i in 0..chapters.len() {
+        opf.push_str(&format!("<itemref idref=\"ch{}\"/>\n", i + 1));
+    }
+    opf.push_str("</spine>\n</package>\n");
+    zip.start_file("OEBPS/content.opf", deflated)?;
+    zip.write_all(opf.as_bytes())?;
+
+    let mut nav = format!(
+        "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<!DOCTYPE html>\n\
+<html xmlns=\"http://www.w3.org/1999/xhtml\" xmlns:epub=\"http://www.idpf.org/2007/ops\" lang=\"{elang}\">\n\
+<head><meta charset=\"utf-8\"/><title>{etitle}</title></head>\n<body>\n\
+<nav epub:type=\"toc\" id=\"toc\"><h1>Contents</h1><ol>\n"
+    );
+    let mut ncx = format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
+<ncx xmlns=\"http://www.daisy.org/z3986/2005/ncx/\" version=\"2005-1\">\n\
+<head><meta name=\"dtb:uid\" content=\"{uid}\"/></head>\n\
+<docTitle><text>{etitle}</text></docTitle>\n<navMap>\n"
+    );
+    for (i, ch) in chapters.iter().enumerate() {
+        let t = xml_escape(&ch.title);
+        nav.push_str(&format!(
+            "<li><a href=\"ch{:04}.xhtml\">{}</a></li>\n",
+            i + 1,
+            t
+        ));
+        ncx.push_str(&format!(
+            "<navPoint id=\"n{0}\" playOrder=\"{0}\"><navLabel><text>{1}</text></navLabel>\
+<content src=\"ch{0:04}.xhtml\"/></navPoint>\n",
+            i + 1,
+            t
+        ));
+    }
+    nav.push_str("</ol></nav>\n</body>\n</html>\n");
+    ncx.push_str("</navMap>\n</ncx>\n");
+    zip.start_file("OEBPS/nav.xhtml", deflated)?;
+    zip.write_all(nav.as_bytes())?;
+    zip.start_file("OEBPS/toc.ncx", deflated)?;
+    zip.write_all(ncx.as_bytes())?;
+    zip.start_file("OEBPS/style.css", deflated)?;
+    zip.write_all(CSS.as_bytes())?;
+
+    for (i, (ch, body)) in chapters.iter().zip(&rendered).enumerate() {
+        let page = format!(
+            "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<!DOCTYPE html>\n\
+<html xmlns=\"http://www.w3.org/1999/xhtml\" lang=\"{elang}\">\n\
+<head><meta charset=\"utf-8\"/><title>{}</title>\
+<link rel=\"stylesheet\" type=\"text/css\" href=\"style.css\"/></head>\n<body>\n{}</body>\n</html>\n",
+            xml_escape(&ch.title),
+            body
+        );
+        zip.start_file(format!("OEBPS/ch{:04}.xhtml", i + 1), deflated)?;
+        zip.write_all(page.as_bytes())?;
+    }
+    for (name, _, bytes) in &images {
+        // Images are already compressed; storing them is faster.
+        zip.start_file(format!("OEBPS/{name}"), stored)?;
+        zip.write_all(bytes)?;
+    }
+    zip.finish()?;
+
+    missing.sort();
+    missing.dedup();
+    Ok(Stats {
+        chapters: chapters.len(),
+        images: images.len(),
+        missing_images: missing,
+    })
+}
