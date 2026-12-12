@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compare bookconv and Calibre on the pinned EPUB, Kindle, Markdown, DOCX, FictionBook, or HTML inputs."""
+"""Compare bookconv and Calibre on the pinned EPUB, Kindle, Markdown, DOCX, FictionBook, HTML, or CBZ inputs."""
 
 import argparse
 import csv
@@ -26,6 +26,7 @@ from corpus.fetch import MANIFEST, matches, read_manifest, sha256
 DOCX_MANIFEST = BENCH / "docx" / "inputs.csv"
 FB2_MANIFEST = BENCH / "fb2" / "inputs.csv"
 HTML_MANIFEST = BENCH / "html" / "inputs.csv"
+CBZ_MANIFEST = BENCH / "cbz" / "inputs.csv"
 KINDLE_MANIFEST = BENCH / "kindle-baseline" / "inputs.csv"
 KINDLE_EDITIONS = {"legacy": "MOBI", "kf8": "AZW3"}
 FIELDS = (
@@ -137,7 +138,7 @@ def convert(tool, binary, book, input_path, scratch, run_dir, repeat, position, 
     edition = book.get("edition")
     markdown_output = {"bookconv": "output.md", "calibre": "output.txt"}
     markdown_input = input_path.suffix == ".md"
-    book_input = input_path.name.endswith((".docx", ".fb2", ".fb2.zip", ".htmlz"))
+    book_input = input_path.name.endswith((".docx", ".fb2", ".fb2.zip", ".htmlz", ".cbz"))
     output = scratch / ("output.epub" if edition or markdown_input or book_input else markdown_output[tool])
     if tool == "bookconv":
         command = [binary, "convert", str(input_path), str(output)]
@@ -147,6 +148,8 @@ def convert(tool, binary, book, input_path, scratch, run_dir, repeat, position, 
             command.extend(["--formatting-type", "markdown", "--paragraph-type", "off",
                             "--markdown-extensions", "footnotes,tables,toc,fenced_code,attr_list",
                             "--epub-version", "3"])
+        elif input_path.suffix == ".cbz":
+            command.extend(["--no-process", "--epub-version", "3", "--no-default-epub-cover"])
         elif book_input:
             command.extend(["--epub-version", "3", "--no-default-epub-cover"])
         elif not edition:
@@ -254,6 +257,7 @@ def main():
     route.add_argument("--docx", action="store_true", help="convert the pinned DOCX fixtures to EPUB")
     route.add_argument("--fb2", action="store_true", help="convert the pinned FictionBook inputs to EPUB")
     route.add_argument("--html", action="store_true", help="convert the pinned HTMLZ inputs to EPUB")
+    route.add_argument("--cbz", action="store_true", help="convert the pinned CBZ inputs to EPUB")
     parser.add_argument("--books-dir", type=Path, help="override the input directory for the selected corpus")
     parser.add_argument("--out-dir", type=Path, help="new directory for this run (default: unique dir in bench/runs)")
     parser.add_argument("--timeout", type=float, default=120, help="seconds allowed per invocation")
@@ -278,6 +282,8 @@ def main():
             manifest, default_directory = DOCX_MANIFEST, "docx"
         elif args.fb2:
             manifest, default_directory = FB2_MANIFEST, "fb2"
+        elif args.cbz:
+            manifest, default_directory = CBZ_MANIFEST, "cbz"
         elif args.html:
             manifest, default_directory = HTML_MANIFEST, "html"
         else:
@@ -287,6 +293,7 @@ def main():
             DOCX_MANIFEST: ((".docx",), "DOCX"),
             FB2_MANIFEST: ((".fb2", ".fb2.zip"), "FictionBook"),
             HTML_MANIFEST: ((".htmlz",), "HTMLZ"),
+            CBZ_MANIFEST: ((".cbz",), "CBZ"),
         }
         if manifest in named_inputs:
             suffixes, route_label = named_inputs[manifest]

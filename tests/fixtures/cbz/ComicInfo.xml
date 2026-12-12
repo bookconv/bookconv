@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ComicInfo>
+  <Title>Night Signals</Title>
+  <Writer>Ada Tester, Sol Reader</Writer>
+  <Penciller>Sam Sketch</Penciller>
+  <Editor>Em Story</Editor>
+  <Translator>Lin Voice</Translator>
+  <Publisher>Bookconv Fixtures</Publisher>
+  <Summary>A test comic with a landscape spread.</Summary>
+  <Genre>Adventure, Science Fiction</Genre>
+  <LanguageISO>en</LanguageISO>
+  <Manga>YesAndRightToLeft</Manga>
+  <Pages>
+    <Page Image="0" Type="Story" Bookmark="First signal"/>
+    <Page Image="1" Type="FrontCover" DoublePage="true" Bookmark="Night sky"/>
+    <Page Image="99" Type="FrontCover" Bookmark="Invalid"/>
+  </Pages>
+</ComicInfo>

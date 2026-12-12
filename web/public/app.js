@@ -10,6 +10,7 @@ const KIND_BY_EXT = {
   html: "html",
   xhtml: "html",
   htmlz: "html",
+  cbz: "cbz",
   fb2: "fb2",
   "fb2.zip": "fb2",
   mobi: "kindle",
@@ -248,7 +249,7 @@ function reasonSentence(message, name) {
 
 // ---------------------------------------------------------------- adding files
 
-const SUPPORTED = "Supported: EPUB, Markdown, DOCX, FB2, FB2.ZIP, HTML, HTMLZ, MOBI, AZW, AZW3, PRC.";
+const SUPPORTED = "Supported: EPUB, Markdown, DOCX, FB2, FB2.ZIP, HTML, HTMLZ, CBZ, MOBI, AZW, AZW3, PRC.";
 const mono = (text) => el("span", { class: "mono", translate: "no", text });
 /** Dot files (.DS_Store and the like) and archive leftovers are never books and are passed over silently. */
 const isHiddenName = (name) => name.startsWith(".") || name === "__MACOSX";
@@ -336,8 +337,8 @@ function addFiles(files, folders = []) {
           `${plural(other, "file", "files")} in `,
           mono(name),
           other === 1
-            ? " was not added because it is not an EPUB, Markdown, DOCX, FictionBook, HTML, or Kindle book."
-            : " were not added because they are not EPUB, Markdown, DOCX, FictionBook, HTML, or Kindle books.",
+            ? " was not added because it is not an EPUB, Markdown, DOCX, FictionBook, HTML, CBZ, or Kindle book."
+            : " were not added because they are not EPUB, Markdown, DOCX, FictionBook, HTML, CBZ, or Kindle books.",
         ]),
       );
     }
