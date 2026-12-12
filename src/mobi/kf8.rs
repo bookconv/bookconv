@@ -10,6 +10,35 @@ use regex::{bytes, Captures, Regex};
 use std::ops::Range;
 use std::sync::LazyLock;
 
+/// An SVG loaded via an HTML image cannot fetch its own external raster.
+/// Return the raster directly for the simple, full-page wrappers Kindle emits.
+fn raster_wrapper(svg: &str) -> Option<String> {
+    const SVG: &str = "http://www.w3.org/2000/svg";
+    const XLINK: &str = "http://www.w3.org/1999/xlink";
+    let doc = roxmltree::Document::parse(svg).ok()?;
+    let root = doc.root_element();
+    let mut children = root.children().filter(|node| node.is_element());
+    let image = children.next()?;
+    if !root.has_tag_name((SVG, "svg"))
+        || !image.has_tag_name((SVG, "image"))
+        || children.next().is_some()
+        || root.attributes().any(|attribute| matches!(attribute.name(), "transform" | "style"))
+        || image.attributes().any(|attribute| {
+            !matches!(attribute.name(), "width" | "height" | "href")
+        })
+    {
+        return None;
+    }
+    image.attribute((XLINK, "href")).or_else(|| image.attribute("href")).map(str::to_owned)
+}
+
+#[test]
+fn finds_raster_in_an_image_only_svg_wrapper() {
+    let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"><image width="1600" height="2400" xlink:href="images/cover.jpg"/></svg>"#;
+    assert_eq!(raster_wrapper(svg).as_deref(), Some("images/cover.jpg"));
+    assert!(raster_wrapper(&svg.replace("</svg>", "<rect/></svg>")).is_none());
+}
+
 fn find(hay: &[u8], needle: u8, from: usize) -> Option<usize> {
     hay.get(from..)?
         .iter()
@@ -348,12 +377,33 @@ pub(super) fn build(c: &Container, main: &Header, h: &Header) -> Result<Publicat
 
     let (title, authors, language, identifier) = metadata(main, h);
     let chapter_title = if title.is_empty() { "Untitled" } else { &title };
+    let covers: std::collections::HashMap<_, _> = decoded_flows
+        .iter()
+        .enumerate()
+        .filter_map(|(i, flow)| {
+            let name = flow_name(i + 1)?;
+            if !name.ends_with(".svg") {
+                return None;
+            }
+            let svg = rewrite(flow, false);
+            let raster = raster_wrapper(&svg)?;
+            res.items.iter().any(|item| item.name == raster && item.media_type.starts_with("image/"))
+                .then_some((name, raster))
+        })
+        .collect();
+    let svg_src = Regex::new(r#"(?i)(<img\b[^>]*?\ssrc\s*=\s*["'])(flow\d+\.svg)(["'])"#).unwrap();
     let out_parts: Vec<Part> = decoded_parts
         .iter()
         .enumerate()
-        .map(|(i, p)| Part {
-            name: part_name(i),
-            xhtml: normalize_document(&rewrite(p, true), chapter_title),
+        .map(|(i, p)| {
+            let xhtml = rewrite(p, true);
+            let xhtml = svg_src.replace_all(&xhtml, |m: &Captures| {
+                format!("{}{}{}", &m[1], covers.get(&m[2]).map_or(&m[2], String::as_str), &m[3])
+            });
+            Part {
+                name: part_name(i),
+                xhtml: normalize_document(&xhtml, chapter_title),
+            }
         })
         .collect();
     let styles: Vec<Style> = decoded_flows

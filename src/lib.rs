@@ -1,6 +1,7 @@
 pub mod epub;
 pub mod epubwrite;
 pub mod md2epub;
+pub mod mdexport;
 pub mod mobi;
 pub mod publication;
 pub mod util;

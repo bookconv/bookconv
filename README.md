@@ -33,6 +33,8 @@ The timed paths use bookconv's own readers and exporters. EPUB chapters are read
 
 The Gutenberg Kindle corpus uses PalmDOC. The separate libmobi fixtures exercise HUFF/CDIC, combo packaging, nested navigation, and embedded fonts.
 
+The [fidelity rerun](bench/KINDLE.md#fidelity-rerun) verified cover images on all 300 KF8 outputs, table anchor placement in all 300 legacy MOBI outputs, and contributor credits and headerless tables in the Markdown corpus.
+
 ## Build and use
 
 ```sh

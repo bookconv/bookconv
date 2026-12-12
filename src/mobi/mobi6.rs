@@ -8,6 +8,7 @@ use crate::publication::{Part, Publication, Style, TocEntry};
 use anyhow::Result;
 use regex::{bytes, Captures, Regex};
 use std::collections::{BTreeSet, HashMap};
+use std::sync::LazyLock;
 
 const CSS: &str = "body{line-height:1.4;margin:1em}img{max-width:100%;height:auto}";
 
@@ -26,6 +27,59 @@ fn tag_safe(raw: &[u8], pos: usize) -> usize {
         }
     }
     pos
+}
+
+/// HTML parsers move inline elements outside a table when they occur between
+/// rows or cells. Put those targets inside the next cell before parsing.
+fn keep_table_anchors(raw: &[u8], inserts: &mut [(usize, usize)]) {
+    static TABLE_TAG: LazyLock<bytes::Regex> = LazyLock::new(|| {
+        bytes::Regex::new(r#"(?i-u)<(/?)(table|thead|tbody|tfoot|tr|td|th|caption)\b(?:[^>"']|"[^"]*"|'[^']*')*>"#).unwrap()
+    });
+    let mut tables = Vec::new();
+    let mut seen = 0;
+    let mut pending = None;
+    for tag in TABLE_TAG.captures_iter(raw) {
+        let whole = tag.get(0).unwrap();
+        let cell_open = tables.last() == Some(&true);
+        let before = seen;
+        while seen < inserts.len() && inserts[seen].0 <= whole.start() {
+            seen += 1;
+        }
+        if !tables.is_empty() && !cell_open && seen > before && pending.is_none() {
+            pending = Some(before);
+        }
+        let closing = &tag[1] == b"/";
+        let name = &tag[2];
+        if name.eq_ignore_ascii_case(b"table") {
+            if closing {
+                tables.pop();
+            } else {
+                tables.push(false);
+            }
+        } else if let Some(cell) = tables.last_mut() {
+            *cell = !closing && [b"td".as_slice(), b"th", b"caption"]
+                .iter()
+                .any(|part| name.eq_ignore_ascii_case(part));
+        }
+        if (tables.is_empty() || tables.last() == Some(&true)) && pending.is_some() {
+            let start = pending.take().unwrap();
+            for insert in &mut inserts[start..seen] {
+                insert.0 = whole.end();
+            }
+        }
+    }
+}
+
+#[test]
+fn a_table_row_target_stays_with_its_cell_after_html_parsing() {
+    let raw = b"<table><tr><td>first</td></tr><tr><td>second</td></tr></table>";
+    let offset = raw.windows(b"<tr><td>second".len()).position(|s| s == b"<tr><td>second").unwrap();
+    let mut inserts = [(offset, offset)];
+    keep_table_anchors(raw, &mut inserts);
+    let at = inserts[0].0;
+    let body = format!("{}<span id=\"target\"></span>{}", std::str::from_utf8(&raw[..at]).unwrap(),
+        std::str::from_utf8(&raw[at..]).unwrap());
+    assert!(body_xhtml(&body).contains(r#"<td><span id="target"></span>second</td>"#));
 }
 
 pub(super) fn build(c: &Container, h: &Header) -> Result<Publication> {
@@ -63,6 +117,8 @@ pub(super) fn build(c: &Container, h: &Header) -> Result<Publication> {
         .filter(|&&t| t <= raw.len())
         .map(|&t| (tag_safe(&raw, t), t))
         .collect();
+    inserts.sort();
+    keep_table_anchors(&raw, &mut inserts);
     inserts.sort();
     let mut marked = Vec::with_capacity(raw.len() + inserts.len() * 28);
     let mut last = 0;

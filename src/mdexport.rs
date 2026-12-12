@@ -1,0 +1,1374 @@
+//! EPUB chapter to Markdown: stylesheet hints, XHTML preparation (images,
+//! internal links, anchors), and the element handlers layered over `htmd`.
+
+use crate::util::resolve;
+use htmd::element_handler::{Context, ContextKind, Element, HandlerResult, Handlers};
+use htmd::node::Node;
+use htmd::options::Options;
+use htmd::HtmlToMarkdown;
+use percent_encoding::percent_decode_str;
+use regex::Regex;
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
+
+/// What a stylesheet says about an element, as far as Markdown can express it.
+#[derive(Default, Clone, Copy, PartialEq, Debug)]
+pub struct Hint {
+    pub italic: bool,
+    pub bold: bool,
+    pub hidden: bool,
+    /// `display: block` on an inline element: it sits on a line of its own.
+    pub block: bool,
+}
+
+fn hint_of(declarations: &str) -> Hint {
+    let mut hint = Hint::default();
+    for decl in declarations.to_ascii_lowercase().split(';') {
+        let Some((key, value)) = decl.split_once(':') else {
+            continue;
+        };
+        let value = value.trim().trim_end_matches("!important").trim();
+        match key.trim() {
+            "font-style" => hint.italic = value == "italic" || value == "oblique",
+            "font-weight" => {
+                hint.bold = matches!(value, "bold" | "bolder" | "600" | "700" | "800" | "900")
+            }
+            "display" => {
+                hint.hidden = value == "none";
+                hint.block = value == "block";
+            }
+            _ => {}
+        }
+    }
+    hint
+}
+
+/// Class rules (`.name` or `tag.name`) that set italics, bold or `display: none`.
+#[derive(Default)]
+pub struct Styles {
+    rules: HashMap<String, Vec<(Option<String>, Hint)>>,
+}
+
+impl Styles {
+    pub fn add_css(&mut self, css: &str) {
+        let comment = Regex::new(r"(?s)/\*.*?\*/").unwrap();
+        let rule = Regex::new(r"([^{}]+)\{([^{}]*)\}").unwrap();
+        let selector = Regex::new(r"^([A-Za-z][A-Za-z0-9]*)?\.([A-Za-z0-9_-]+)$").unwrap();
+        let css = comment.replace_all(css, "");
+        for cap in rule.captures_iter(&css) {
+            let hint = hint_of(&cap[2]);
+            if hint == Hint::default() {
+                continue;
+            }
+            for sel in cap[1].split(',') {
+                let sel = sel.trim();
+                // For a descendant selector (`.poem span.i0`) only the line
+                // layout is taken from its last part; the rest depends on
+                // context this converter does not track.
+                let last = sel.rsplit([' ', '>']).next().unwrap_or(sel);
+                let hint = if last.len() == sel.len() {
+                    hint
+                } else {
+                    Hint {
+                        block: hint.block,
+                        ..Hint::default()
+                    }
+                };
+                if hint == Hint::default() {
+                    continue;
+                }
+                if let Some(c) = selector.captures(last) {
+                    let tag = c.get(1).map(|t| t.as_str().to_ascii_lowercase());
+                    self.rules
+                        .entry(c[2].to_string())
+                        .or_default()
+                        .push((tag, hint));
+                }
+            }
+        }
+    }
+
+    fn lookup(&self, tag: &str, class: Option<&str>, style: Option<&str>) -> Hint {
+        let mut hint = style.map(hint_of).unwrap_or_default();
+        if self.rules.is_empty() {
+            return hint;
+        }
+        for class in class.unwrap_or("").split_whitespace() {
+            for (rule_tag, h) in self.rules.get(class).map(Vec::as_slice).unwrap_or(&[]) {
+                if rule_tag.as_deref().is_none_or(|t| t == tag) {
+                    hint.italic |= h.italic;
+                    hint.bold |= h.bold;
+                    hint.hidden |= h.hidden;
+                    hint.block |= h.block;
+                }
+            }
+        }
+        hint
+    }
+}
+
+/// Link targets inside the book, and the anchor name each one gets in the
+/// Markdown. The key is (chapter zip path, fragment id); an empty id is the
+/// start of the chapter.
+#[derive(Default)]
+pub struct Links {
+    chapters: HashSet<String>,
+    slugs: HashMap<(String, String), usize>,
+    names: Vec<String>,
+}
+
+impl Links {
+    fn slug(&self, path: &str, id: &str) -> Option<usize> {
+        self.slugs.get(&(path.to_string(), id.to_string())).copied()
+    }
+
+    /// The anchor to put at the top of a chapter that is linked to as a whole.
+    pub fn chapter_anchor(&self, path: &str) -> Option<String> {
+        self.slug(path, "").map(|i| anchor(&self.names[i]))
+    }
+}
+
+fn anchor(name: &str) -> String {
+    format!("<a id=\"{name}\"></a>")
+}
+
+fn slugify(id: &str) -> String {
+    let s: String = id
+        .chars()
+        .map(|c| {
+            if c.is_alphanumeric() || matches!(c, '_' | '-' | '.' | ':') {
+                c
+            } else {
+                '-'
+            }
+        })
+        .collect();
+    if s.is_empty() {
+        "a".to_string()
+    } else {
+        s
+    }
+}
+
+const TOKEN_PREFIX: &str = "BCANCHOR";
+
+fn token(index: usize) -> String {
+    format!("{TOKEN_PREFIX}{index}Z")
+}
+
+fn is_heading(name: &str) -> bool {
+    matches!(name, "h1" | "h2" | "h3" | "h4" | "h5" | "h6")
+}
+
+/// Elements that XHTML may write as `<x/>` but HTML parses as an open tag.
+fn needs_end_tag(name: &str) -> bool {
+    is_heading(name)
+        || matches!(
+            name,
+            "a" | "span"
+                | "div"
+                | "p"
+                | "i"
+                | "b"
+                | "em"
+                | "strong"
+                | "td"
+                | "th"
+                | "li"
+                | "sup"
+                | "sub"
+                | "small"
+                | "big"
+                | "cite"
+                | "tt"
+                | "u"
+                | "s"
+                | "blockquote"
+        )
+}
+
+/// Elements that cannot hold text directly, so an anchor goes in front.
+fn anchor_goes_before(name: &str) -> bool {
+    matches!(
+        name,
+        "table" | "thead" | "tbody" | "tfoot" | "tr" | "ul" | "ol" | "dl" | "colgroup"
+    )
+}
+
+fn has_scheme(href: &str) -> bool {
+    let Some(colon) = href.find(':') else {
+        return false;
+    };
+    let scheme = &href[..colon];
+    !scheme.is_empty()
+        && scheme
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '.' | '-'))
+}
+
+fn unescape_attr(value: &str) -> String {
+    if !value.contains('&') {
+        return value.to_string();
+    }
+    value
+        .replace("&amp;", "&")
+        .replace("&quot;", "\"")
+        .replace("&#39;", "'")
+        .replace("&apos;", "'")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+}
+
+fn escape_attr(value: &str) -> String {
+    value
+        .replace('&', "&amp;")
+        .replace('"', "&quot;")
+        .replace('<', "&lt;")
+}
+
+/// Prepares chapter XHTML for conversion.
+pub struct Prep {
+    tag: Regex,
+    attr: Regex,
+    style: Regex,
+    token: Regex,
+}
+
+impl Default for Prep {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Prep {
+    pub fn new() -> Self {
+        Prep {
+            tag: Regex::new(r"<(/?)([A-Za-z][A-Za-z0-9:_-]*)([^<>]*)>").unwrap(),
+            attr: Regex::new(r#"([A-Za-z_:][-A-Za-z0-9_:.]*)\s*=\s*(?:"([^"]*)"|'([^']*)')"#)
+                .unwrap(),
+            style: Regex::new(r"(?is)<style\b[^>]*>(.*?)</style>").unwrap(),
+            token: Regex::new(r"BCANCHOR(\d+)Z").unwrap(),
+        }
+    }
+
+    /// Stylesheets embedded in a chapter's `<head>`.
+    pub fn embedded_css<'a>(&'a self, html: &'a str) -> impl Iterator<Item = &'a str> {
+        self.style
+            .captures_iter(html)
+            .map(|c| c.get(1).unwrap().as_str())
+    }
+
+    /// (chapter path, fragment) of a link that stays inside the book.
+    fn internal_target(
+        &self,
+        chapters: &HashSet<String>,
+        path: &str,
+        href: &str,
+    ) -> Option<(String, String)> {
+        let href = unescape_attr(href.trim());
+        if href.is_empty() || has_scheme(&href) {
+            return None;
+        }
+        let (file, frag) = match href.split_once('#') {
+            Some((f, g)) => (f, percent_decode_str(g).decode_utf8_lossy().to_string()),
+            None => (href.as_str(), String::new()),
+        };
+        let target = if file.is_empty() {
+            path.to_string()
+        } else {
+            resolve(path, file)
+        };
+        chapters.contains(&target).then_some((target, frag))
+    }
+
+    /// Work out which ids are link targets. `bodies` is (zip path, body XHTML)
+    /// for every chapter in reading order.
+    pub fn links<'a>(&self, bodies: impl Iterator<Item = (&'a str, &'a str)> + Clone) -> Links {
+        let chapters: HashSet<String> = bodies.clone().map(|(p, _)| p.to_string()).collect();
+        let mut wanted: HashSet<(String, String)> = HashSet::new();
+        let mut ids: Vec<(String, String)> = Vec::new();
+        let mut order: Vec<String> = Vec::new();
+        for (path, body) in bodies {
+            order.push(path.to_string());
+            for m in self.tag.captures_iter(body) {
+                if &m[1] == "/" {
+                    continue;
+                }
+                let is_a = m[2].eq_ignore_ascii_case("a");
+                for a in self.attr.captures_iter(&m[3]) {
+                    let key = a[1].to_ascii_lowercase();
+                    let value = a.get(2).or(a.get(3)).map_or("", |v| v.as_str());
+                    if key == "id" || (is_a && key == "name") {
+                        ids.push((path.to_string(), unescape_attr(value)));
+                    } else if is_a && key == "href" {
+                        if let Some(t) = self.internal_target(&chapters, path, value) {
+                            wanted.insert(t);
+                        }
+                    }
+                }
+            }
+        }
+
+        let existing: HashSet<&(String, String)> = ids.iter().collect();
+        let mut starts: HashSet<&str> = HashSet::new();
+        for (path, frag) in &wanted {
+            if frag.is_empty() || !existing.contains(&(path.clone(), frag.clone())) {
+                starts.insert(path);
+            }
+        }
+
+        let mut links = Links {
+            chapters,
+            ..Default::default()
+        };
+        let mut used: HashSet<String> = HashSet::new();
+        let mut add = |links: &mut Links, key: (String, String), base: String| {
+            if links.slugs.contains_key(&key) {
+                return;
+            }
+            let mut name = base.clone();
+            let mut n = 2;
+            while !used.insert(name.clone()) {
+                name = format!("{base}-{n}");
+                n += 1;
+            }
+            links.slugs.insert(key, links.names.len());
+            links.names.push(name);
+        };
+        for key in ids {
+            if wanted.contains(&key) {
+                let base = slugify(&key.1);
+                add(&mut links, key, base);
+            }
+        }
+        for (i, path) in order.iter().enumerate() {
+            if starts.contains(path.as_str()) {
+                add(
+                    &mut links,
+                    (path.clone(), String::new()),
+                    format!("chapter-{}", i + 1),
+                );
+            }
+        }
+        links
+    }
+
+    /// Rewrite one chapter body: image sources point at the exported files,
+    /// links inside the book point at anchors, link targets get an anchor
+    /// placeholder, and XHTML-only syntax is made safe for an HTML parser.
+    /// `image` maps the zip path of an image to its exported location.
+    pub fn rewrite(
+        &self,
+        body: &str,
+        path: &str,
+        links: &Links,
+        image: &mut dyn FnMut(&str) -> Option<String>,
+    ) -> String {
+        let mut out = String::with_capacity(body.len() + body.len() / 16);
+        let mut last = 0;
+        let mut in_heading = false;
+        for m in self.tag.captures_iter(body) {
+            let whole = m.get(0).unwrap();
+            out.push_str(&body[last..whole.start()]);
+            last = whole.end();
+            let name = m[2].to_ascii_lowercase();
+            if &m[1] == "/" {
+                if is_heading(&name) {
+                    in_heading = false;
+                }
+                // `<br></br>` is one break in XHTML but two to an HTML parser.
+                if !matches!(name.as_str(), "br" | "hr" | "img") {
+                    out.push_str(whole.as_str());
+                }
+                continue;
+            }
+            let rest = m.get(3).unwrap();
+            let self_closing = rest.as_str().trim_end().ends_with('/');
+            if is_heading(&name) {
+                in_heading = !self_closing;
+            }
+            // A line break inside a heading would end the Markdown heading.
+            if name == "br" && in_heading {
+                out.push(' ');
+                continue;
+            }
+
+            let mut edits: Vec<(usize, usize, String)> = Vec::new();
+            let mut anchors: Vec<usize> = Vec::new();
+            let mut svg_image: Option<String> = None;
+            let mut has_href = false;
+            for a in self.attr.captures_iter(rest.as_str()) {
+                let key = a[1].to_ascii_lowercase();
+                let v = a.get(2).or(a.get(3)).unwrap();
+                let value = v.as_str();
+                let span = (rest.start() + v.start(), rest.start() + v.end());
+                match (name.as_str(), key.as_str()) {
+                    ("img", "src") => {
+                        let src = unescape_attr(value.trim());
+                        if !has_scheme(&src) {
+                            if let Some(new) = image(&resolve(path, &src)) {
+                                edits.push((span.0, span.1, escape_attr(&new)));
+                            }
+                        }
+                    }
+                    ("image", "href" | "xlink:href") => {
+                        let src = unescape_attr(value.trim());
+                        if !has_scheme(&src) {
+                            svg_image = image(&resolve(path, &src));
+                        }
+                    }
+                    ("a", "href") => {
+                        has_href = true;
+                        if let Some((target, frag)) =
+                            self.internal_target(&links.chapters, path, value)
+                        {
+                            let slug = links
+                                .slug(&target, &frag)
+                                .or_else(|| links.slug(&target, ""));
+                            if let Some(i) = slug {
+                                edits.push((span.0, span.1, format!("#{}", links.names[i])));
+                            }
+                        }
+                    }
+                    (_, "id") | ("a", "name") => {
+                        if let Some(i) = links.slug(path, &unescape_attr(value)) {
+                            if !anchors.contains(&i) {
+                                anchors.push(i);
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+
+            // An SVG wrapper around a picture (common for covers) becomes a
+            // plain image, which Markdown can express.
+            if let Some(src) = svg_image {
+                out.push_str(&format!("<img src=\"{}\" alt=\"\"/>", escape_attr(&src)));
+                continue;
+            }
+
+            let mut tag = whole.as_str().to_string();
+            edits.sort_by_key(|e| std::cmp::Reverse(e.0));
+            for (start, end, new) in edits {
+                tag.replace_range(start - whole.start()..end - whole.start(), &new);
+            }
+            // An anchor on a link itself goes in front, not into the link text.
+            let before = anchor_goes_before(&name) || (name == "a" && has_href);
+            if before {
+                for &i in &anchors {
+                    out.push_str(&token(i));
+                }
+            }
+            if self_closing && needs_end_tag(&name) {
+                let open = tag.trim_end_matches('>').trim_end().trim_end_matches('/');
+                out.push_str(open.trim_end());
+                out.push_str("></");
+                out.push_str(&name);
+                out.push('>');
+            } else {
+                out.push_str(&tag);
+            }
+            if !before {
+                for &i in &anchors {
+                    out.push_str(&token(i));
+                }
+            }
+        }
+        out.push_str(&body[last..]);
+        out
+    }
+
+    /// Finish the converted Markdown of one chapter: turn anchor placeholders
+    /// into anchors, and escape characters that would start a heading, list or
+    /// quote on the line after a hard line break.
+    pub fn finish(&self, md: &str, links: &Links) -> String {
+        let mut out = String::with_capacity(md.len() + 16);
+        let mut after_break = false;
+        let mut quote_depth = 0; // `>` markers that opened the previous line
+        let mut blank = false;
+        let mut in_fence = false;
+        let mut fence_start = 0;
+        let mut fence_anchors = String::new();
+        let has_tokens = md.contains(TOKEN_PREFIX);
+        let anchor_for = |c: &regex::Captures| match c[1]
+            .parse::<usize>()
+            .ok()
+            .and_then(|i| links.names.get(i))
+        {
+            Some(name) => anchor(name),
+            None => c[0].to_string(),
+        };
+        for line in md.split('\n') {
+            // Anchor placeholders become anchors. Inside a code block HTML
+            // would print literally, so those anchors go in front of the block.
+            let replaced;
+            let line = if has_tokens && line.contains(TOKEN_PREFIX) {
+                if in_fence {
+                    for c in self.token.captures_iter(line) {
+                        fence_anchors.push_str(&anchor_for(&c));
+                    }
+                    replaced = self.token.replace_all(line, "");
+                } else {
+                    replaced = self.token.replace_all(line, anchor_for);
+                }
+                replaced.as_ref()
+            } else {
+                line
+            };
+            let fence = line.trim_start().starts_with("```") || line.trim_start().starts_with("~~~");
+            if fence {
+                in_fence = !in_fence;
+                if in_fence {
+                    fence_start = out.len();
+                } else if !fence_anchors.is_empty() {
+                    fence_anchors.push_str("\n\n");
+                    out.insert_str(fence_start, &fence_anchors);
+                    fence_anchors.clear();
+                }
+            }
+            if in_fence || fence {
+                out.push_str(line);
+                out.push('\n');
+                after_break = false;
+                blank = false;
+                continue;
+            }
+            // Lines of only spaces carry nothing; runs of blank lines add nothing.
+            if line.bytes().all(|b| b == b' ' || b == b'\t') {
+                if !blank {
+                    out.push('\n');
+                }
+                blank = true;
+                after_break = false;
+                quote_depth = 0;
+                continue;
+            }
+            // One to three leading spaces mean nothing to Markdown, so a
+            // paragraph written ` 1. The present` would still start a list.
+            let indent = line.len() - line.trim_start_matches(' ').len();
+            let loose_start = blank && (1..=3).contains(&indent);
+            blank = false;
+            let (prefix, text) = split_quote_prefix(line, if after_break { quote_depth } else { usize::MAX });
+            out.push_str(prefix);
+            if after_break || (loose_start && prefix.is_empty()) {
+                let trimmed = text.trim_start();
+                out.push_str(&text[..text.len() - trimmed.len()]);
+                out.push_str(&escape_block_start(trimmed));
+            } else {
+                out.push_str(text);
+            }
+            out.push('\n');
+            quote_depth = prefix.bytes().filter(|b| *b == b'>').count();
+            after_break = line.ends_with("  ") || line.ends_with('\\');
+        }
+        if !fence_anchors.is_empty() {
+            fence_anchors.push_str("\n\n");
+            out.insert_str(fence_start, &fence_anchors);
+        }
+        while out.ends_with('\n') {
+            out.pop();
+        }
+        unescape_ampersands(&out)
+    }
+}
+
+/// Split off up to `max` leading block-quote markers (`> > text`).
+fn split_quote_prefix(line: &str, max: usize) -> (&str, &str) {
+    let bytes = line.as_bytes();
+    let mut end = 0;
+    let mut i = 0;
+    let mut count = 0;
+    while count < max {
+        let mut j = i;
+        while j < bytes.len() && bytes[j] == b' ' && j - i < 3 {
+            j += 1;
+        }
+        if bytes.get(j) != Some(&b'>') {
+            break;
+        }
+        j += 1;
+        if bytes.get(j) == Some(&b' ') {
+            j += 1;
+        }
+        count += 1;
+        i = j;
+        end = j;
+    }
+    line.split_at(end)
+}
+
+/// `\&` is only needed in front of something that reads as an entity.
+fn unescape_ampersands(md: &str) -> String {
+    if !md.contains("\\&") {
+        return md.to_string();
+    }
+    let mut out = String::with_capacity(md.len());
+    let mut rest = md;
+    while let Some(at) = rest.find("\\&") {
+        out.push_str(&rest[..at]);
+        let after = &rest[at + 2..];
+        let name = after
+            .bytes()
+            .take_while(|b| b.is_ascii_alphanumeric() || *b == b'#')
+            .count();
+        let escaped_backslash = rest[..at].bytes().rev().take_while(|b| *b == b'\\').count() % 2 == 1;
+        let entity = name > 0 && after.as_bytes().get(name) == Some(&b';');
+        out.push_str(if entity || escaped_backslash { "\\&" } else { "&" });
+        rest = after;
+    }
+    out.push_str(rest);
+    out
+}
+
+/// Escape a leading `#`, `>`, bullet or `1.` so the line stays paragraph text.
+fn escape_block_start(text: &str) -> std::borrow::Cow<'_, str> {
+    let bytes = text.as_bytes();
+    let Some(&first) = bytes.first() else {
+        return text.into();
+    };
+    let space_or_end = |i: usize| bytes.get(i).is_none_or(|b| *b == b' ' || *b == b'\t');
+    match first {
+        b'#' => {
+            let hashes = bytes.iter().take_while(|b| **b == b'#').count();
+            if hashes <= 6 && space_or_end(hashes) {
+                return format!("\\{text}").into();
+            }
+        }
+        b'>' => return format!("\\{text}").into(),
+        // A line of only `=` or `-` would turn the line above into a heading.
+        b'=' | b'-' if text.trim_end().bytes().all(|b| b == first) => {
+            return format!("\\{text}").into();
+        }
+        b'-' | b'+' | b'*' if space_or_end(1) && bytes.len() > 1 => {
+            return format!("\\{text}").into();
+        }
+        b'0'..=b'9' => {
+            let digits = bytes.iter().take_while(|b| b.is_ascii_digit()).count();
+            if digits <= 9
+                && matches!(bytes.get(digits), Some(b'.') | Some(b')'))
+                && space_or_end(digits + 1)
+            {
+                return format!("{}\\{}", &text[..digits], &text[digits..]).into();
+            }
+        }
+        _ => {}
+    }
+    text.into()
+}
+
+fn has_ancestor(node: &Node<'_>, tags: &[&str]) -> bool {
+    let mut current = node.parent();
+    while let Some(n) = current {
+        if n.tag_name().is_some_and(|t| tags.contains(&t)) {
+            return true;
+        }
+        current = n.parent();
+    }
+    false
+}
+
+fn inline(context: Context) -> Context {
+    Context {
+        kind: ContextKind::Inline,
+        ..context
+    }
+}
+
+/// Wrap `content` in an emphasis marker, keeping surrounding whitespace outside.
+fn emphasize(content: &str, marker: &str) -> String {
+    let inner = content.trim();
+    if inner.is_empty() || inner.contains("\n\n") {
+        return content.to_string();
+    }
+    let lead = &content[..content.len() - content.trim_start().len()];
+    let trail = &content[content.trim_end().len()..];
+    format!("{lead}{marker}{inner}{marker}{trail}")
+}
+
+fn edge_char(node: Option<Node<'_>>, last: bool) -> Option<char> {
+    let node = node?;
+    let text = node.text()?;
+    if last {
+        text.chars().next_back()
+    } else {
+        text.chars().next()
+    }
+}
+
+fn is_punctuation(c: char) -> bool {
+    !c.is_alphanumeric() && !c.is_whitespace()
+}
+
+/// CommonMark will not open emphasis in `am*[Rising.*` (a letter before the
+/// marker, punctuation after) nor close the mirror image. Only HTML works there.
+fn markers_would_fail(node: &Node<'_>, inner: &str) -> bool {
+    let opens_badly = inner.chars().next().is_some_and(is_punctuation)
+        && edge_char(node.prev_sibling(), true).is_some_and(char::is_alphanumeric);
+    let closes_badly = inner.chars().next_back().is_some_and(is_punctuation)
+        && edge_char(node.next_sibling(), false).is_some_and(char::is_alphanumeric);
+    opens_badly || closes_badly
+}
+
+fn html_emphasis(inner: &str, marker: usize) -> String {
+    match marker {
+        1 => format!("<em>{inner}</em>"),
+        2 => format!("<strong>{inner}</strong>"),
+        _ => format!("<em><strong>{inner}</strong></em>"),
+    }
+}
+
+/// Wrap every run of non-blank lines in `marker`, leaving blank lines and
+/// trailing hard-break spaces outside the markers.
+fn emphasize_paragraphs(inner: &str, marker: &str) -> String {
+    let mut out = String::with_capacity(inner.len() + 16);
+    let mut open = false;
+    let lines: Vec<&str> = inner.split('\n').collect();
+    for (i, line) in lines.iter().enumerate() {
+        let text = line.trim();
+        let next_blank = lines.get(i + 1).is_none_or(|l| l.trim().is_empty());
+        if text.is_empty() {
+            out.push_str(line);
+        } else {
+            out.push_str(&line[..line.len() - line.trim_start().len()]);
+            if !open {
+                out.push_str(marker);
+                open = true;
+            }
+            out.push_str(text);
+            if next_blank {
+                out.push_str(marker);
+                open = false;
+            }
+            out.push_str(&line[line.trim_end().len()..]);
+        }
+        if i + 1 < lines.len() {
+            out.push('\n');
+        }
+    }
+    out
+}
+
+/// `<i>`, `<b>` and friends: Markdown markers, or HTML where markers cannot work.
+fn emphasis_handler(handlers: &dyn Handlers, element: &Element) -> Option<HandlerResult> {
+    let result = handlers.fallback(element)?;
+    let content = result.content.as_str();
+    let trimmed = content.trim();
+    let marker = trimmed.bytes().take_while(|b| *b == b'*').count();
+    if marker == 0 || trimmed.len() <= 2 * marker || content.len() != trimmed.len() {
+        return Some(result);
+    }
+    let inner = &trimmed[marker..trimmed.len() - marker];
+    // Inside a code block the markers would print as asterisks.
+    if has_ancestor(element.node, &["pre"]) {
+        return Some(inner.to_string().into());
+    }
+    // Emphasis cannot span a blank line: mark each paragraph of it.
+    if inner.lines().any(|l| l.trim().is_empty()) {
+        return Some(emphasize_paragraphs(inner, &trimmed[..marker]).into());
+    }
+    if !markers_would_fail(element.node, inner) {
+        return Some(result);
+    }
+    Some(html_emphasis(inner, marker).into())
+}
+
+fn hint_for(styles: &Styles, element: &Element) -> Option<Hint> {
+    let class = element.node.attr("class");
+    let style = element.node.attr("style");
+    if class.is_none() && style.is_none() {
+        return None;
+    }
+    let hint = styles.lookup(element.tag, class.as_deref(), style.as_deref());
+    (hint != Hint::default()).then_some(hint)
+}
+
+fn span_handler(
+    styles: &Styles,
+    handlers: &dyn Handlers,
+    element: &Element,
+) -> Option<HandlerResult> {
+    let Some(hint) = hint_for(styles, element) else {
+        return handlers.fallback(element);
+    };
+    if has_ancestor(element.node, &["pre"]) {
+        return handlers.fallback(element);
+    }
+    // Hidden text is kept: books hide the first letter of a chapter behind a
+    // decorative image, and dropping it would leave "he new house".
+    let italic = hint.italic && !has_ancestor(element.node, &["i", "em", "cite"]);
+    let bold = hint.bold
+        && !has_ancestor(
+            element.node,
+            &["b", "strong", "th", "h1", "h2", "h3", "h4", "h5", "h6"],
+        );
+    let marker = match (italic, bold) {
+        (true, true) => "***",
+        (true, false) => "*",
+        (false, true) => "**",
+        (false, false) if !hint.block => return handlers.fallback(element),
+        (false, false) => "",
+    };
+    let content = handlers.walk_children_content(element.node, inline(element.context));
+    let inner = content.trim();
+    let mut content = if !marker.is_empty() && !inner.is_empty() && markers_would_fail(element.node, inner) {
+        html_emphasis(inner, marker.len())
+    } else {
+        emphasize(&content, marker)
+    };
+    // A verse line: end it with a hard line break unless it already has one.
+    if hint.block && !content.trim().is_empty() && !content.trim_end_matches(' ').ends_with('\n') {
+        content = format!("{}  \n", content.trim_end());
+    }
+    Some(content.into())
+}
+
+/// A rule the stylesheet hides is not drawn. (Hidden text is another matter;
+/// see `span_handler`.)
+fn hidden_rule_handler(
+    styles: &Styles,
+    handlers: &dyn Handlers,
+    element: &Element,
+) -> Option<HandlerResult> {
+    match hint_for(styles, element) {
+        Some(h) if h.hidden => Some("".into()),
+        _ => handlers.fallback(element),
+    }
+}
+
+/// Superscripts and subscripts have no Markdown form; dropping the tag turns
+/// `x<sup>2</sup>` into `x2`, so they are kept as inline HTML.
+fn sup_sub_handler(handlers: &dyn Handlers, element: &Element) -> Option<HandlerResult> {
+    let content = handlers.walk_children_content(element.node, inline(element.context));
+    let inner = content.trim();
+    if inner.is_empty() || inner.contains('\n') || has_ancestor(element.node, &["pre"]) {
+        return Some(content.into());
+    }
+    Some(format!("<{0}>{1}</{0}>", element.tag, inner).into())
+}
+
+fn starts_block(line: &str) -> bool {
+    line.starts_with('|')
+        || line.starts_with("```")
+        || line.starts_with("~~~")
+        || !matches!(escape_block_start(line), std::borrow::Cow::Borrowed(_))
+}
+
+/// One table cell as a single line, or `None` when it holds something a
+/// table cell cannot (a list, heading, quote or code block).
+fn cell_text(raw: &str) -> Option<String> {
+    let mut out = String::new();
+    let mut blank = false;
+    let mut prev_hard = false;
+    for line in raw.trim().split('\n') {
+        let hard = line.ends_with("  ") || line.ends_with('\\');
+        let text = line.trim().trim_end_matches('\\').trim_end();
+        if text.is_empty() {
+            blank = !out.is_empty();
+            continue;
+        }
+        if starts_block(text) {
+            return None;
+        }
+        if !out.is_empty() {
+            out.push_str(if blank {
+                "<br><br>"
+            } else if prev_hard {
+                "<br>"
+            } else {
+                " "
+            });
+        }
+        let mut escaped = false;
+        for c in text.chars() {
+            if c == '|' && !escaped {
+                out.push('\\');
+            }
+            escaped = c == '\\' && !escaped;
+            out.push(c);
+        }
+        blank = false;
+        prev_hard = hard;
+    }
+    // A long cell, or one with many line breaks, is a page laid out with a
+    // table (verse beside a picture), not a table of data.
+    (out.len() <= 1000 && out.matches("<br>").count() <= 3).then_some(out)
+}
+
+struct Row {
+    cells: Vec<String>,
+    header: bool,
+}
+
+fn collect_rows(
+    handlers: &dyn Handlers,
+    node: &Node<'_>,
+    context: Context,
+    rows: &mut Vec<Row>,
+    caption: &mut String,
+) -> bool {
+    for child in &node.children() {
+        match child.tag_name() {
+            Some("thead" | "tbody" | "tfoot") => {
+                if !collect_rows(handlers, &child, context, rows, caption) {
+                    return false;
+                }
+            }
+            Some("tr") => {
+                let mut row = Row {
+                    cells: Vec::new(),
+                    header: true,
+                };
+                for cell in &child.children() {
+                    let Some(tag @ ("td" | "th")) = cell.tag_name() else {
+                        continue;
+                    };
+                    row.header &= tag == "th";
+                    let raw = handlers.walk_children_content(
+                        &cell,
+                        Context {
+                            kind: ContextKind::Block,
+                            ..context
+                        },
+                    );
+                    match cell_text(&raw) {
+                        Some(text) => row.cells.push(text),
+                        None => return false,
+                    }
+                }
+                if !row.cells.is_empty() {
+                    rows.push(row);
+                }
+            }
+            Some("caption") => {
+                *caption = handlers
+                    .walk_children_content(&child, inline(context))
+                    .trim()
+                    .replace('\n', " ");
+            }
+            _ => {}
+        }
+    }
+    true
+}
+
+fn unwrap_cells(handlers: &dyn Handlers, node: &Node<'_>, context: Context, out: &mut Vec<String>) {
+    for child in &node.children() {
+        match child.tag_name() {
+            Some("thead" | "tbody" | "tfoot" | "tr") => unwrap_cells(handlers, &child, context, out),
+            Some("td" | "th" | "caption") => {
+                let content = handlers.walk_children_content(&child, context);
+                let content = content.trim();
+                if !content.is_empty() {
+                    out.push(content.to_string());
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// A table used for layout, or one whose cells hold headings, lists or other
+/// blocks: its cells in reading order, each as ordinary block content.
+fn unwrapped_table(handlers: &dyn Handlers, element: &Element) -> HandlerResult {
+    let mut cells = Vec::new();
+    let context = Context {
+        kind: ContextKind::Block,
+        ..element.context
+    };
+    unwrap_cells(handlers, element.node, context, &mut cells);
+    format!("\n\n{}\n\n", cells.join("\n\n")).into()
+}
+
+/// Pipe tables require a header. Keep headerless data tables as HTML so their
+/// first row retains its original role.
+fn table_handler(handlers: &dyn Handlers, element: &Element) -> Option<HandlerResult> {
+    let node = element.node;
+    let mut rows = Vec::new();
+    let mut caption = String::new();
+    if !collect_rows(handlers, node, element.context, &mut rows, &mut caption) {
+        return Some(unwrapped_table(handlers, element));
+    }
+    let columns = rows.iter().map(|r| r.cells.len()).max().unwrap_or(0);
+    if rows.len() < 2 || columns < 2 {
+        return Some(unwrapped_table(handlers, element));
+    }
+    if !rows[0].header {
+        let html = node.html().replace(['\n', '\r'], " ");
+        return Some(format!("\n\n{html}\n\n").into());
+    }
+    let header = rows.remove(0).cells;
+    let mut out = String::from("\n\n");
+    if !caption.is_empty() {
+        out.push_str(&caption);
+        out.push_str("\n\n");
+    }
+    let mut line = |cells: &[String]| {
+        out.push('|');
+        for i in 0..columns {
+            out.push(' ');
+            out.push_str(cells.get(i).map_or("", String::as_str));
+            out.push_str(" |");
+        }
+        out.push('\n');
+    };
+    line(&header);
+    line(&vec!["---".to_string(); columns]);
+    for row in &rows {
+        line(&row.cells);
+    }
+    out.push('\n');
+    Some(out.into())
+}
+
+/// A definition list: each term starts a paragraph and its description
+/// follows on the same one (Gutenberg sets footnotes this way).
+fn dl_handler(handlers: &dyn Handlers, element: &Element) -> Option<HandlerResult> {
+    let content = handlers.walk_children_content(element.node, element.context);
+    let content = content.trim();
+    if content.is_empty() {
+        return Some("".into());
+    }
+    Some(if element.tag == "dt" {
+        format!("\n\n{}", escape_block_start(content))
+    } else {
+        format!(" {content}\n\n")
+    }
+    .into())
+}
+
+/// The HTML to Markdown converter used for every chapter of a book.
+pub fn converter(styles: Arc<Styles>) -> HtmlToMarkdown {
+    let for_span = styles.clone();
+    let for_blocks = styles;
+    HtmlToMarkdown::builder()
+        .options(Options {
+            bare_pre_as_code_block: true,
+            ..Default::default()
+        })
+        .add_handler(vec!["dt", "dd"], dl_handler)
+        .add_handler(vec!["i", "em", "b", "strong"], emphasis_handler)
+        .add_handler(
+            vec!["span"],
+            move |handlers: &dyn Handlers, element: &Element| {
+                span_handler(&for_span, handlers, element)
+            },
+        )
+        .add_handler(
+            vec!["hr"],
+            move |handlers: &dyn Handlers, element: &Element| {
+                hidden_rule_handler(&for_blocks, handlers, element)
+            },
+        )
+        .add_handler(vec!["sup", "sub"], sup_sub_handler)
+        .add_handler(vec!["table"], table_handler)
+        .build()
+}
+
+/// A double-quoted YAML scalar.
+pub fn yaml_string(value: &str) -> String {
+    let mut out = String::with_capacity(value.len() + 2);
+    out.push('"');
+    for c in value.chars() {
+        match c {
+            '\\' => out.push_str("\\\\"),
+            '"' => out.push_str("\\\""),
+            '\n' | '\r' | '\t' => out.push(' '),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Convert chapters the way `Book::to_markdown` does. Images named in
+    /// `images` are exported under `img/`.
+    fn convert_book(chapters: &[(&str, &str)], css: &str, images: &[&str]) -> Vec<String> {
+        let prep = Prep::new();
+        let mut styles = Styles::default();
+        styles.add_css(css);
+        let links = prep.links(chapters.iter().copied());
+        let conv = converter(Arc::new(styles));
+        chapters
+            .iter()
+            .map(|(path, body)| {
+                let mut image = |p: &str| {
+                    images
+                        .contains(&p)
+                        .then(|| format!("img/{}", p.rsplit('/').next().unwrap()))
+                };
+                let html = prep.rewrite(body, path, &links, &mut image);
+                let md = conv.convert(html.as_str()).unwrap();
+                prep.finish(md.trim(), &links)
+            })
+            .collect()
+    }
+
+    fn convert(body: &str) -> String {
+        convert_book(&[("c1.xhtml", body)], "", &[]).remove(0)
+    }
+
+    #[test]
+    fn decimals_keep_every_digit() {
+        let md = convert("<ul><li>31.2 per cent are Buddhists,</li></ul><p>59.78 ° at noon</p>");
+        assert!(md.contains("31.2 per cent"), "{md}");
+        assert!(md.contains("59.78 °"), "{md}");
+    }
+
+    #[test]
+    fn exclamation_mark_before_a_link_stays_a_link() {
+        let chapters = [
+            ("c1.xhtml", "<p>denied a grave!<a href=\"c2.xhtml#n42\">42</a></p>"),
+            ("c2.xhtml", "<p id=\"n42\">The note.</p>"),
+        ];
+        let md = convert_book(&chapters, "", &[]);
+        assert!(md[0].contains("grave\\![42](#n42)"), "{}", md[0]);
+        assert!(!md[0].contains("img/"), "{}", md[0]);
+    }
+
+    #[test]
+    fn angle_bracket_text_is_escaped() {
+        let md = convert("<p>&lt;A rapid and intense whisper-chorus.&gt;</p>");
+        assert!(md.contains("\\<A rapid"), "{md}");
+    }
+
+    #[test]
+    fn double_encoded_ampersand_is_decoded_once() {
+        let md = convert("<p>R&amp;amp;D</p>");
+        assert!(md.contains("R\\&amp;D") || md.contains("R&amp;amp;D"), "{md}");
+    }
+
+    #[test]
+    fn italics_inside_a_word_use_asterisks() {
+        let md = convert("<p>Tripi<i>t</i>aka and <i>Oktav</i>band</p>");
+        assert_eq!(md, "Tripi*t*aka and *Oktav*band");
+    }
+
+    #[test]
+    fn space_between_inline_elements_is_kept() {
+        let md = convert("<p>book of <i>Paradise Lost</i> without</p><p><i>Enter</i> <b>Edward</b></p>");
+        assert!(md.contains("book of *Paradise Lost* without"), "{md}");
+        assert!(md.contains("*Enter* **Edward**"), "{md}");
+    }
+
+    #[test]
+    fn internal_links_point_at_anchors() {
+        let chapters = [
+            (
+                "text/c1.xhtml",
+                "<p><a href=\"c2.xhtml#Footnote_1\">[1]</a> <a href=\"c2.xhtml\">next</a> \
+                 <a href=\"#top\">top</a> <a href=\"https://example.org/a#b\">out</a></p>\
+                 <h2 id=\"top\">Start</h2>",
+            ),
+            (
+                "text/c2.xhtml",
+                "<h2>Notes</h2><p><a id=\"Footnote_1\"/>The note.</p><p id=\"unused\">x</p>",
+            ),
+        ];
+        let prep = Prep::new();
+        let links = prep.links(chapters.iter().copied());
+        assert_eq!(
+            links.chapter_anchor("text/c2.xhtml").as_deref(),
+            Some("<a id=\"chapter-2\"></a>")
+        );
+        assert_eq!(links.chapter_anchor("text/c1.xhtml"), None);
+        let md = convert_book(&chapters, "", &[]);
+        assert!(md[0].contains("(#Footnote_1)"), "{}", md[0]);
+        assert!(md[0].contains("[next](#chapter-2)"), "{}", md[0]);
+        assert!(md[0].contains("[top](#top)"), "{}", md[0]);
+        assert!(md[0].contains("(https://example.org/a#b)"), "{}", md[0]);
+        assert!(md[0].contains("## <a id=\"top\"></a>Start"), "{}", md[0]);
+        let both = convert_book(
+            &[("c.xhtml", "<p><a id=\"r1\" href=\"#n1\">1</a></p><p><a id=\"n1\" href=\"#r1\">1</a> note</p>")],
+            "",
+            &[],
+        );
+        assert!(both[0].contains("<a id=\"r1\"></a>[1](#n1)"), "{}", both[0]);
+        assert!(md[1].contains("<a id=\"Footnote_1\"></a>The note."), "{}", md[1]);
+        assert!(!md[1].contains("unused"), "{}", md[1]);
+    }
+
+    #[test]
+    fn a_link_to_a_missing_id_goes_to_the_chapter() {
+        let chapters = [
+            ("c1.xhtml", "<p><a href=\"c2.xhtml#gone\">see</a></p>"),
+            ("c2.xhtml", "<p>Text</p>"),
+        ];
+        let md = convert_book(&chapters, "", &[]);
+        assert!(md[0].contains("[see](#chapter-2)"), "{}", md[0]);
+    }
+
+    #[test]
+    fn css_classes_and_inline_styles_become_emphasis() {
+        let css = ".it { font-style: italic } span.b, .x { font-weight: bold; } \
+                   .gone { display: none } /* .no { font-style: italic } */";
+        let body = "<p>a <span class=\"it\">ship</span> and <span class=\"b\">bold</span> \
+                    <span style=\"font-style:italic; font-weight: 700\">both</span> \
+                    <span class=\"no\">plain</span> <span class=\"gone\">T</span>he end</p>\
+                    <p><i>in <span class=\"it\">italics</span> already</i></p>\
+                    <hr class=\"gone\"/><p>end</p>";
+        let md = convert_book(&[("c1.xhtml", body)], css, &[]).remove(0);
+        assert!(md.contains("a *ship* and **bold** ***both*** plain"), "{md}");
+        assert!(md.contains("plain The end"), "{md}");
+        assert!(md.contains("*in italics already*"), "{md}");
+        assert!(!md.contains("* * *"), "{md}");
+    }
+
+    #[test]
+    fn a_line_break_in_a_heading_keeps_one_heading() {
+        let md = convert("<h2>CHAPTER I.<br/>The Period</h2><p>It was</p>");
+        assert!(md.starts_with("## CHAPTER I. The Period\n"), "{md}");
+    }
+
+    #[test]
+    fn images_keep_alt_and_title_and_point_at_the_export() {
+        let body = "<p><img src=\"../images/t_055.jpg\" alt=\"His Doctor\" \
+                    title=\"His Doctor (Crossing the Line)\"/></p>\
+                    <svg><image xlink:href=\"../images/cover.jpg\"/></svg>\
+                    <p><img src=\"https://example.org/x.png\" alt=\"remote\"/></p>";
+        let md = convert_book(
+            &[("text/c1.xhtml", body)],
+            "",
+            &["images/t_055.jpg", "images/cover.jpg"],
+        )
+        .remove(0);
+        assert!(
+            md.contains("![His Doctor](img/t_055.jpg \"His Doctor (Crossing the Line)\")"),
+            "{md}"
+        );
+        assert!(md.contains("![](img/cover.jpg)"), "{md}");
+        assert!(md.contains("![remote](https://example.org/x.png)"), "{md}");
+    }
+
+    #[test]
+    fn tables_keep_their_rows() {
+        let body = "<table><tbody><tr><td>Im</td><td>1870</td><td>486</td></tr>\
+                    <tr><td>\"</td><td>1871</td><td>a|b</td></tr></tbody></table>\
+                    <table><tr><th>Year</th><th>Ships</th></tr><tr><td>1872</td><td>1082</td></tr>\
+                    <tr><td>1873</td><td>1173</td></tr></table>";
+        let md = convert(body);
+        assert!(md.contains("<tr><td>Im</td><td>1870</td><td>486</td></tr>"), "{md}");
+        assert!(md.contains("<td>a|b</td>"), "{md}");
+        assert!(md.contains("| Year | Ships |\n| --- | --- |\n| 1872 | 1082 |"), "{md}");
+    }
+
+    #[test]
+    fn blocks_inside_a_layout_table_keep_their_type() {
+        let md = convert(
+            "<table><tbody><tr><td><h3>Preface to the <i>Gutenberg</i> Edition</h3>\
+             <p>James Fields at age 14.</p><table><tr><td>a</td><td>b</td></tr>\
+             <tr><td>c</td><td>d</td></tr></table></td></tr></tbody></table>",
+        );
+        assert!(md.starts_with("### Preface to the *Gutenberg* Edition\n\nJames Fields at age 14."), "{md}");
+        assert!(md.contains("<tr><td>a</td><td>b</td></tr>"), "{md}");
+    }
+
+    #[test]
+    fn a_layout_table_is_left_as_paragraphs() {
+        let md = convert("<table><tr><td><p>Only one cell of prose.</p></td></tr></table>");
+        assert_eq!(md, "Only one cell of prose.");
+    }
+
+    #[test]
+    fn text_that_looks_like_markdown_stays_text() {
+        let md = convert(
+            "<p>1859. A year</p><p>one<br/># Fett / bold<br/>- dash<br/>12. twelve<br/>&gt;From</p>\
+             <p>---</p><p>Title</p><p>==</p>",
+        );
+        assert!(md.contains("1859\\. A year"), "{md}");
+        assert!(md.contains("\n\\# Fett / bold"), "{md}");
+        assert!(md.contains("\n\\- dash"), "{md}");
+        assert!(md.contains("\n12\\. twelve"), "{md}");
+        assert!(md.contains("\n\\>From"), "{md}");
+        assert!(!md.contains("\n---"), "{md}");
+        assert!(!md.contains("\n=="), "{md}");
+        let md = convert("<p>\n 1. The present</p>");
+        assert!(md.trim_start().starts_with("1\\. The present"), "{md}");
+        let md = convert("<p>verse line<br/>==<br/>more</p>");
+        assert!(md.contains("\n\\=="), "{md}");
+    }
+
+    #[test]
+    fn verse_lines_set_by_css_stay_separate_lines() {
+        let css = ".poem span.i0, .poem span.i2 { display: block; margin-left: 2em }";
+        let body = "<div class=\"poem\"><div class=\"stanza\">\n<span class=\"i2\">Hunderttausend Schweine pferchen</span>\n<span class=\"i0\">Von der Desna bis zur Weichsel,</span>\n</div></div>";
+        let md = convert_book(&[("c1.xhtml", body)], css, &[]).remove(0);
+        let lines: Vec<&str> = md.lines().map(str::trim_start).collect();
+        assert_eq!(
+            lines,
+            ["Hunderttausend Schweine pferchen  ", "Von der Desna bis zur Weichsel,"]
+        );
+    }
+
+    #[test]
+    fn definition_list_entries_are_separate_paragraphs() {
+        let md = convert("<dl><dt>1.</dt><dd>II. 11.</dd><dt>2.</dt><dd>Herod. I. 65.</dd></dl>");
+        assert_eq!(md, "1\\. II. 11.\n\n2\\. Herod. I. 65.");
+    }
+
+    #[test]
+    fn an_xhtml_break_with_an_end_tag_is_one_break() {
+        let md = convert("<p>one<br></br>two</p>");
+        assert_eq!(md, "one  \ntwo");
+    }
+
+    #[test]
+    fn block_quotes_keep_their_markers_after_a_line_break() {
+        let md = convert("<blockquote><p>But some<br/>Were destined<br/>&gt; literal</p></blockquote>");
+        assert_eq!(md, "> But some  \n> Were destined  \n> \\> literal");
+    }
+
+    #[test]
+    fn spacer_lines_and_blank_runs_are_tidied() {
+        let md = convert("<p>one</p><p>&#160;</p><p> </p><div><br/></div><p>two &amp;c. R&amp;amp;D</p>");
+        assert_eq!(md, "one\n\n\u{a0}\n\ntwo &c. R\\&amp;D");
+    }
+
+    #[test]
+    fn emphasis_that_markers_cannot_express_uses_html() {
+        let md = convert("<p>I am<i>[Rising.</i> and <i>fine</i></p>");
+        assert_eq!(md, "I am<em>\\[Rising.</em> and *fine*");
+    }
+
+    #[test]
+    fn code_blocks_hold_no_markup() {
+        let chapters = [(
+            "c.xhtml",
+            "<p><a href=\"#pag-35\">p. 35</a></p><pre>uma das <i>ellas</i>\n  criancices.<a id=\"pag-35\"/></pre>",
+        )];
+        let md = convert_book(&chapters, "", &[]).remove(0);
+        assert!(md.contains("<a id=\"pag-35\"></a>\n\n```\numa das ellas\n  criancices.\n```"), "{md}");
+    }
+
+    #[test]
+    fn adjacent_emphasis_stays_emphasis() {
+        let md = convert("<p><b>D</b><b>E</b> SOLANIO<i>.</i></p>");
+        assert_eq!(md, "**DE** SOLANIO<em>.</em>");
+        let css = ".b { font-weight: bold }";
+        let md = convert_book(&[("c.xhtml", "<p><span class=\"b\">ROSSBEHY,—</span>We arrived</p>")], css, &[]).remove(0);
+        assert_eq!(md, "<strong>ROSSBEHY,—</strong>We arrived");
+        let md = convert("<p><i>TO THE FRIENDS<br/>of the<br/><br/>Author</i></p>");
+        assert_eq!(md, "*TO THE FRIENDS  \nof the*  \n\n*Author*");
+    }
+
+    #[test]
+    fn superscripts_are_kept() {
+        let md = convert("<p>x<sup>2</sup> and H<sub>2</sub>O</p>");
+        assert_eq!(md, "x<sup>2</sup> and H<sub>2</sub>O");
+    }
+
+    #[test]
+    fn empty_xhtml_elements_do_not_swallow_what_follows() {
+        let md = convert("<p><i/>plain <a id=\"x\"/>text</p>");
+        assert_eq!(md, "plain text");
+    }
+
+    #[test]
+    fn yaml_strings_escape_quotes_and_backslashes() {
+        assert_eq!(yaml_string("A \"B\" C\\D"), r#""A \"B\" C\\D""#);
+    }
+}
