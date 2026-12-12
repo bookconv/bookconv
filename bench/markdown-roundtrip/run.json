@@ -16,5 +16,13 @@
       "errors": 3,
       "warnings": 2
     }
+  },
+  "derived_inputs_sha256": "7942cc1cadb21e5d0202e20c4dab2b38adaba6f1033962b9acb6aa20a0923a28",
+  "roundtrip_epubcheck": {
+    "version": "5.4.0",
+    "clean": 256,
+    "with_errors": 44,
+    "errors": 183,
+    "warnings": 0
   }
 }

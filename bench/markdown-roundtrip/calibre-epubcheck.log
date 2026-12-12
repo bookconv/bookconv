@@ -1,0 +1,11 @@
+Validating using EPUB version 3.4 rules.
+ERROR(RSC-012): calibre.epub/index_split_000.html(11,110): Fragment identifier is not defined.
+ERROR(RSC-012): calibre.epub/nav.xhtml(12,51): Fragment identifier is not defined.
+ERROR(RSC-012): calibre.epub/nav.xhtml(13,52): Fragment identifier is not defined.
+WARNING(NAV-011): calibre.epub/nav.xhtml(11,40): "toc" nav must be in reading order; link target "index_split_000.html" is before the previous link’s target in spine order.
+WARNING(NAV-011): calibre.epub/nav.xhtml(15,54): "toc" nav must be in reading order; link target "index_split_000.html#fnref%3Afirst" is before the previous link’s target in spine order.
+
+Check finished with errors
+Messages: 0 fatals / 3 errors / 2 warnings / 0 infos
+
+EPUBCheck completed
