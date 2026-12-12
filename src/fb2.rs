@@ -2,7 +2,7 @@
 
 use crate::md2epub::Options;
 use crate::publication::{Part, Publication, PublicationMetadata, Resource, Style, TocEntry};
-use crate::util::xml_escape;
+use crate::util::{raster_type, xml_escape};
 use anyhow::{ensure, Context, Result};
 use base64::prelude::{Engine, BASE64_STANDARD};
 use encoding_rs::{Encoding, UTF_16BE, UTF_16LE, UTF_8};
@@ -150,20 +150,6 @@ fn decode_xml(bytes: &[u8]) -> Result<std::borrow::Cow<'_, str>> {
     encoding
         .decode_without_bom_handling_and_without_replacement(&bytes[offset..])
         .context("FB2 content does not match its XML encoding")
-}
-
-fn image_type(bytes: &[u8]) -> Option<(&'static str, &'static str)> {
-    if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
-        Some(("png", "image/png"))
-    } else if bytes.starts_with(&[0xff, 0xd8, 0xff]) {
-        Some(("jpg", "image/jpeg"))
-    } else if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
-        Some(("gif", "image/gif"))
-    } else if bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WEBP") {
-        Some(("webp", "image/webp"))
-    } else {
-        None
-    }
 }
 
 struct Chunk<'a, 'input> {
@@ -535,7 +521,7 @@ pub fn read(input: &Path, opts: &Options) -> Result<Publication> {
         let Ok(data) = BASE64_STANDARD.decode(encoded) else {
             continue;
         };
-        let Some((extension, media_type)) = image_type(&data) else {
+        let Some((extension, media_type)) = raster_type(&data) else {
             continue;
         };
         let index = renderer.resources.len();

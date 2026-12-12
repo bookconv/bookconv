@@ -2,6 +2,7 @@ pub mod docx;
 pub mod epub;
 pub mod epubwrite;
 pub mod fb2;
+pub mod htmlbook;
 pub mod md2epub;
 pub mod mdexport;
 pub mod mobi;
@@ -17,6 +18,7 @@ pub enum Format {
     Markdown,
     Docx,
     Fb2,
+    Html,
     /// Kindle: MOBI, AZW, AZW3 (read only)
     Kindle,
 }
@@ -33,6 +35,7 @@ impl Format {
                 Some(Format::Fb2)
             }
             "fb2" => Some(Format::Fb2),
+            "htm" | "html" | "xhtml" | "htmlz" => Some(Format::Html),
             "docx" => Some(Format::Docx),
             "epub" => Some(Format::Epub),
             "md" | "markdown" => Some(Format::Markdown),
@@ -44,6 +47,7 @@ impl Format {
         match self {
             Format::Docx => "docx",
             Format::Fb2 => "fb2",
+            Format::Html => "html",
             Format::Epub => "epub",
             Format::Markdown => "md",
             Format::Kindle => "azw3",
@@ -55,7 +59,7 @@ impl Format {
 pub fn convert_file(input: &Path, output: &Path, opts: &md2epub::Options) -> Result<String> {
     let from = Format::from_path(input).with_context(|| {
         format!(
-            "unsupported input type: {} (supported: .epub, .md, .docx, .fb2, .fb2.zip, .mobi, .azw, .azw3, .prc)",
+            "unsupported input type: {} (supported: .epub, .md, .docx, .fb2, .fb2.zip, .html, .htmlz, .mobi, .azw, .azw3, .prc)",
             input.display()
         )
     })?;
@@ -111,10 +115,11 @@ pub fn convert_file(input: &Path, output: &Path, opts: &md2epub::Options) -> Res
             }
             Ok(s)
         }
-        (Format::Kindle | Format::Docx | Format::Fb2, Format::Epub) => {
+        (Format::Kindle | Format::Docx | Format::Fb2 | Format::Html, Format::Epub) => {
             let book = match from {
                 Format::Docx => docx::read(input, opts)?,
                 Format::Fb2 => fb2::read(input, opts)?,
+                Format::Html => htmlbook::read(input, opts)?,
                 _ => mobi::read(input)?,
             };
             epubwrite::write(&book, output)?;
@@ -144,6 +149,8 @@ pub fn convert_file(input: &Path, output: &Path, opts: &md2epub::Options) -> Res
             let _ = std::fs::remove_file(&tmp);
             result
         }
+        (_, Format::Html) => bail!("writing HTML is not supported yet"),
+        (Format::Html, Format::Markdown) => bail!("HTML input currently supports EPUB output"),
         (_, Format::Fb2) => bail!("writing FictionBook is not supported yet"),
         (Format::Fb2, Format::Markdown) => bail!("FB2 input currently supports EPUB output"),
         (_, Format::Docx) => bail!("writing DOCX is not supported yet"),

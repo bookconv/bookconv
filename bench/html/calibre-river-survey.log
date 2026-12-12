@@ -1,0 +1,17 @@
+Validating using EPUB version 3.4 rules.
+ERROR(RSC-020): calibre/river-survey.epub/index1.html(17,109): "upper_split_001.html#old heading" is not a valid URL (Illegal character in fragment: space is not allowed)
+ERROR(RSC-005): calibre/river-survey.epub/upper_split_001.html(10,40): Error while parsing file: value of attribute "id" is invalid; must be a string matching the regular expression "[^\s]+"
+ERROR(OPF-014): calibre/river-survey.epub/upper_split_001.html(-1,-1): The property "remote-resources" should be declared in the OPF file.
+ERROR(OPF-014): calibre/river-survey.epub/upper_split_001.html(-1,-1): The property "scripted" should be declared in the OPF file.
+ERROR(RSC-020): calibre/river-survey.epub/lower.html(13,65): "upper_split_001.html#old heading" is not a valid URL (Illegal character in fragment: space is not allowed)
+ERROR(RSC-020): calibre/river-survey.epub/index.html(17,109): "upper_split_001.html#old heading" is not a valid URL (Illegal character in fragment: space is not allowed)
+ERROR(RSC-026): calibre/river-survey.epub/stylesheet.css(105,3): URL "../illustrations/river.png" leaks outside the container (it is not a valid-relative-ocf-URL-with-fragment string)
+ERROR(RSC-005): calibre/river-survey.epub/nav.xhtml(19,12): Error while parsing file: element "ol" incomplete; missing required element "li"
+ERROR(RSC-006): calibre/river-survey.epub/upper_split_001.html(15,117): Remote resource reference is not allowed in this context; resource "https://example.invalid/tracking.png" must be located in the EPUB container.
+ERROR(RSC-007): calibre/river-survey.epub/stylesheet.css(105,3): Referenced resource "illustrations/river.png" could not be found in the EPUB.
+WARNING(NAV-011): calibre/river-survey.epub/nav.xhtml(15,40): "toc" nav must be in reading order; link target "upper_split_000.html" is before the previous link’s target in spine order.
+
+Check finished with errors
+Messages: 0 fatals / 10 errors / 1 warning / 0 infos
+
+EPUBCheck completed

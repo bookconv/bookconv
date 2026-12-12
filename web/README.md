@@ -12,7 +12,7 @@ node web/server.mjs
 
 Open the address printed in the terminal, usually `http://127.0.0.1:4173/`. Keep the terminal open while converting. Use the CLI to package local images referenced by a Markdown manuscript.
 
-The current source build converts FictionBook 2 books (`.fb2` and `.fb2.zip`) to EPUB. Each ZIP must contain one FB2 book.
+The current source build converts FictionBook 2 books (`.fb2` and `.fb2.zip`) to EPUB. Each ZIP must contain one FB2 book. It also converts a standalone HTML file or an HTMLZ bundle to EPUB. Package linked chapters and images in HTMLZ for browser uploads.
 
 See the [development guide](../DEVELOPMENT.md#browser-development) for source builds and web tests.
 

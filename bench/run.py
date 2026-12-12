@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compare bookconv and Calibre on the pinned EPUB, Kindle, Markdown, DOCX, or FictionBook inputs."""
+"""Compare bookconv and Calibre on the pinned EPUB, Kindle, Markdown, DOCX, FictionBook, or HTML inputs."""
 
 import argparse
 import csv
@@ -25,6 +25,7 @@ from corpus.fetch import MANIFEST, matches, read_manifest, sha256
 
 DOCX_MANIFEST = BENCH / "docx" / "inputs.csv"
 FB2_MANIFEST = BENCH / "fb2" / "inputs.csv"
+HTML_MANIFEST = BENCH / "html" / "inputs.csv"
 KINDLE_MANIFEST = BENCH / "kindle-baseline" / "inputs.csv"
 KINDLE_EDITIONS = {"legacy": "MOBI", "kf8": "AZW3"}
 FIELDS = (
@@ -136,7 +137,7 @@ def convert(tool, binary, book, input_path, scratch, run_dir, repeat, position, 
     edition = book.get("edition")
     markdown_output = {"bookconv": "output.md", "calibre": "output.txt"}
     markdown_input = input_path.suffix == ".md"
-    book_input = input_path.name.endswith((".docx", ".fb2", ".fb2.zip"))
+    book_input = input_path.name.endswith((".docx", ".fb2", ".fb2.zip", ".htmlz"))
     output = scratch / ("output.epub" if edition or markdown_input or book_input else markdown_output[tool])
     if tool == "bookconv":
         command = [binary, "convert", str(input_path), str(output)]
@@ -252,6 +253,7 @@ def main():
     route.add_argument("--markdown", action="store_true", help="derive Markdown from pinned EPUBs and time its conversion to EPUB")
     route.add_argument("--docx", action="store_true", help="convert the pinned DOCX fixtures to EPUB")
     route.add_argument("--fb2", action="store_true", help="convert the pinned FictionBook inputs to EPUB")
+    route.add_argument("--html", action="store_true", help="convert the pinned HTMLZ inputs to EPUB")
     parser.add_argument("--books-dir", type=Path, help="override the input directory for the selected corpus")
     parser.add_argument("--out-dir", type=Path, help="new directory for this run (default: unique dir in bench/runs)")
     parser.add_argument("--timeout", type=float, default=120, help="seconds allowed per invocation")
@@ -276,11 +278,18 @@ def main():
             manifest, default_directory = DOCX_MANIFEST, "docx"
         elif args.fb2:
             manifest, default_directory = FB2_MANIFEST, "fb2"
+        elif args.html:
+            manifest, default_directory = HTML_MANIFEST, "html"
         else:
             manifest, read_books, default_directory = MANIFEST, read_manifest, "books"
         manifest_hash = sha256(manifest)
-        if args.docx or args.fb2:
-            suffixes = (".docx",) if args.docx else (".fb2", ".fb2.zip")
+        named_inputs = {
+            DOCX_MANIFEST: ((".docx",), "DOCX"),
+            FB2_MANIFEST: ((".fb2", ".fb2.zip"), "FictionBook"),
+            HTML_MANIFEST: ((".htmlz",), "HTMLZ"),
+        }
+        if manifest in named_inputs:
+            suffixes, route_label = named_inputs[manifest]
             books = read_named_manifest(manifest, suffixes)
         else:
             books = read_books()
@@ -290,9 +299,8 @@ def main():
         if invalid:
             fetch = ("corpus/fetch_kindle.py <output.csv> --expect bench/kindle-baseline/inputs.csv"
                      if args.kindle else "corpus/fetch.py")
-            if args.docx or args.fb2:
-                name = "DOCX" if args.docx else "FictionBook"
-                fetch = f"the {name} setup commands in bench/README.md"
+            if manifest in named_inputs:
+                fetch = f"the {route_label} setup commands in bench/README.md"
             raise ValueError(f"{len(invalid)} missing or changed input(s), including {invalid[0]}. Run {fetch}.")
         if args.out_dir:
             run_dir = args.out_dir.resolve()
@@ -325,8 +333,8 @@ def main():
         }
     if args.markdown:
         metadata.update(input_format="Markdown", output_format="EPUB", derived_inputs_sha256=derived_hash)
-    if args.docx or args.fb2:
-        metadata.update(input_format="DOCX" if args.docx else "FictionBook", output_format="EPUB")
+    if manifest in named_inputs:
+        metadata.update(input_format=route_label, output_format="EPUB")
     (run_dir / "run.json").write_text(json.dumps(metadata, indent=2) + "\n", encoding="utf-8")
     print(f"Running {len(books)} books × {args.repeats} repeat(s) → {run_dir}", flush=True)
     rows = []

@@ -115,3 +115,24 @@ The benchmark times fresh processes, including startup and writing the EPUB. Cal
 The Bookconv release build from `5c19dc6` and Calibre 9.20.0 each finished 30 of 30 conversions on the Apple M4 host. Bookconv took 0.949 s total and 7.2 MiB median peak RSS. Calibre took 95.250 s total and 171.4 MiB. The ratio was 100.3× across these inputs. [Raw measurements](fb2/results.csv) · [Summary](fb2/summary.json) · [Run metadata](fb2/run.json)
 
 [EPUBCheck and content fidelity results](fb2/CONFORMANCE.md)
+
+## HTMLZ to EPUB
+
+The pinned set contains eight Gutenberg books exported from the corpus EPUBs by Calibre 9.20.0, plus an authored HTMLZ book with linked chapters, an illustration and a stylesheet. Preparation uses stable ZIP metadata, normalizes the generated OPF identifiers, sorts Calibre's emitted HTML class tokens and fixes the position of its default page-margin rule. The benchmark verifies input bytes before each run. [Input names and hashes](html/inputs.csv) · [Gutenberg corpus provenance](../corpus/README.md)
+
+Restore the pinned EPUB corpus and build Bookconv in release mode. The audit also uses the Python dependencies listed for the [content fidelity audit](FIDELITY.md#reproduce).
+
+```sh
+mkdir -p bench/runs
+python3 -B bench/html/prepare.py bench/runs/html-inputs > bench/runs/html-inputs.csv
+python3 -B bench/run.py --html --books-dir bench/runs/html-inputs \
+  --repeats 3 --out-dir bench/runs/html-performance
+python3 -B bench/html/audit.py --epubcheck /path/to/epubcheck.jar \
+  --books-dir bench/runs/html-inputs --out-dir bench/runs/html-audit
+```
+
+Both tools receive identical HTMLZ bytes. Calibre uses EPUB 3 and has its default generated cover disabled. The audit checks each EPUB once in a separate run. It compares visible body text in reading order and hashes local raster illustrations referenced in HTML along with the declared OPF cover.
+
+The Bookconv release build from `7cd6287` and Calibre 9.20.0 each finished 27 of 27 conversions on the Apple M4 host. Bookconv took 1.093 s total and 10.8 MiB median peak RSS. Calibre took 86.615 s and 131.2 MiB. The ratio was 79.2× across this set. [Raw timings](html/results.csv) · [Summary](html/summary.json) · [Run metadata](html/run.json)
+
+[EPUBCheck and content fidelity results](html/CONFORMANCE.md)

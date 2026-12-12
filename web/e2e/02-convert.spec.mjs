@@ -76,6 +76,26 @@ test("FictionBook ZIP upload shows Cyrillic metadata and downloads a covered EPU
   expect((await zipEntries(got.file))).toContain("OEBPS/cover.xhtml");
 });
 
+test("HTMLZ upload preserves a linked book and its illustration", async ({ page, tmp }) => {
+  const name = "survey.htmlz";
+  const root = path.join(REPO, "tests", "fixtures", "html-survey");
+  const members = ["index.html", "chapters/upper.html", "chapters/lower.html", "styles/survey.css", "illustrations/river.png"];
+  const buffer = buildZip(await Promise.all(members.map(async (name) => ({
+    name, data: await readFile(path.join(root, name)),
+  }))));
+  await openApp(page);
+  await page.locator("#file-input").setInputFiles({ name, mimeType: "application/zip", buffer });
+  const row = rowFor(page, name);
+  await expect(row).toHaveAttribute("data-status", "ready");
+  await expect(row.locator("h3.row-title")).toHaveText("River survey");
+  await convertRow(row);
+  const link = row.getByRole("link", { name: "Download survey.epub" });
+  const got = await saveDownload(page, tmp, () => link.click());
+  const entries = await zipEntries(got.file);
+  expect(entries).toContain("OEBPS/part-3.xhtml");
+  expect(entries).toContain("OEBPS/image-1.png");
+});
+
 test("Markdown -> EPUB with details, then the EPUB read back shows the title", async ({ page, tmp }) => {
   const title = "The Röund Trip: “Quotes” & <Angles>";
   const author = "Ada Tester";
