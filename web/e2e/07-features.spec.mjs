@@ -296,10 +296,16 @@ const KINDLES = ["sample-ncx.mobi", "sample-cp1252.mobi", "sample-unicode-uncomp
 }));
 const NO_KINDLES = NO_KINDLE || (KINDLES.every((k) => existsSync(k.file)) ? false : "not all libmobi samples are present");
 
-const box = async (locator) => {
-  const b = await locator.boundingBox();
-  return { x: Math.round(b.x), y: Math.round(b.y), width: Math.round(b.width), height: Math.round(b.height) };
-};
+// Measure relative to the document because clicking a lower row can scroll on mobile.
+const box = (locator) => locator.evaluate((node) => {
+  const rect = node.getBoundingClientRect();
+  return {
+    x: Math.round(rect.x + window.scrollX),
+    y: Math.round(rect.y + window.scrollY),
+    width: Math.round(rect.width),
+    height: Math.round(rect.height),
+  };
+});
 
 test.describe("one target for all Kindle books", () => {
   test.skip(!!NO_KINDLES, NO_KINDLES || "");
