@@ -88,6 +88,8 @@ On nine CBZ inputs, both tools completed **27/27** conversions. Bookconv took **
 
 Both tools completed **36/36** conversions on each plain-text route across 12 Project Gutenberg titles. Bookconv took **1.107 s** for TXT → EPUB and **0.647 s** for EPUB → TXT, including process startup. Calibre took **104.660 s** and **55.950 s** on the same inputs, giving **94.5×** and **86.5×** wall-time ratios. Bookconv preserved every nonblank source line on import, and all 12 EPUBs passed EPUBCheck. [Plain-text benchmark and fidelity results](bench/README.md#plain-text-and-epub)
 
+In the full 300-book EPUB-to-TXT audit, Bookconv preserved all **21,293,104 normalized source words** after fixing illustrated drop caps. Calibre retained more five-word sequences across the full corpus. [Full EPUB-to-TXT fidelity audit](bench/README.md#epub-to-txt-drop-caps)
+
 ## Content fidelity
 
 The release audit converted all 900 pinned inputs and retained **100% of normalized text tokens and five-token phrases in every output**. EPUBCheck 5.4.0 reported **zero errors or warnings across all 600 Kindle-to-EPUB outputs**. [Content fidelity results](bench/FIDELITY.md#release-candidate-audit) · [Per-file conformance results](bench/KINDLE.md#release-candidate-conformance-audit)
