@@ -214,6 +214,20 @@ impl Book {
         Ok(buf)
     }
 
+    pub(crate) fn read_bytes_limited(&mut self, path: &str, limit: usize) -> Result<Vec<u8>> {
+        let mut entry = self.archive.by_name(path)
+            .with_context(|| format!("EPUB entry is missing: {path}"))?;
+        anyhow::ensure!(
+            entry.is_file() && !entry.is_symlink() && entry.enclosed_name().is_some()
+                && entry.size() <= limit as u64,
+            "invalid or oversized EPUB entry: {path}"
+        );
+        let mut bytes = Vec::with_capacity(entry.size() as usize);
+        entry.by_ref().take(limit as u64 + 1).read_to_end(&mut bytes)?;
+        anyhow::ensure!(bytes.len() <= limit, "oversized EPUB entry: {path}");
+        Ok(bytes)
+    }
+
     pub(crate) fn copy_member(&mut self, path: &str, mut output: impl Write) -> Result<()> {
         let mut entry = self
             .archive

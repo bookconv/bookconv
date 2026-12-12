@@ -108,7 +108,11 @@ fn toc_link(base: &str, href: &str, pages: &HashSet<String>) -> Option<String> {
     Some(href)
 }
 
-fn navigation(book: &mut Book, package: &Document<'_>, pages: &HashSet<String>) -> Vec<TocEntry> {
+pub(crate) fn navigation<T>(
+    book: &mut Book,
+    package: &Document<'_>,
+    link: impl Fn(&str, &str) -> Option<T>,
+) -> Vec<(String, T, usize)> {
     let nav_id = package
         .descendants()
         .filter(|node| name(*node, "item"))
@@ -194,11 +198,7 @@ fn navigation(book: &mut Book, package: &Document<'_>, pages: &HashSet<String>) 
                     .collect::<String>();
                 let label = label.split_whitespace().collect::<Vec<_>>().join(" ");
                 (!label.is_empty()).then_some(())?;
-                Some(TocEntry {
-                    label,
-                    href: toc_link(&path, href, pages)?,
-                    depth,
-                })
+                Some((label, link(&path, href)?, depth))
             })
             .collect();
         if !entries.is_empty() {
@@ -347,6 +347,24 @@ fn metadata(
     xml
 }
 
+pub(crate) fn cover_id<'a>(package: &'a Document<'_>) -> Option<&'a str> {
+    package
+        .descendants()
+        .find(|node| {
+            name(*node, "item")
+                && node
+                    .attribute("properties")
+                    .is_some_and(|value| value.split_whitespace().any(|part| part == "cover-image"))
+        })
+        .and_then(|node| node.attribute("id"))
+        .or_else(|| {
+            package
+                .descendants()
+                .find(|node| name(*node, "meta") && node.attribute("name") == Some("cover"))
+                .and_then(|node| node.attribute("content"))
+        })
+}
+
 pub fn export(input: &Path, output: &Path) -> Result<String> {
     let mut book = Book::open(input)?;
     let package_path = book.package_path.clone();
@@ -415,21 +433,7 @@ pub fn export(input: &Path, output: &Path) -> Result<String> {
         );
     }
 
-    let cover_id = package
-        .descendants()
-        .find(|node| {
-            name(*node, "item")
-                && node
-                    .attribute("properties")
-                    .is_some_and(|value| value.split_whitespace().any(|part| part == "cover-image"))
-        })
-        .and_then(|node| node.attribute("id"))
-        .or_else(|| {
-            package
-                .descendants()
-                .find(|node| name(*node, "meta") && node.attribute("name") == Some("cover"))
-                .and_then(|node| node.attribute("content"))
-        });
+    let cover_id = cover_id(&package);
     let cover = book
         .manifest
         .iter()
@@ -445,7 +449,12 @@ pub fn export(input: &Path, output: &Path) -> Result<String> {
         .filter(|item| !remote.contains(item.id.as_str()) && page(item))
         .map(|item| item.path.clone())
         .collect();
-    let toc = navigation(&mut book, &package, &pages);
+    let toc: Vec<_> = navigation(&mut book, &package, |base, href| {
+        toc_link(base, href, &pages)
+    })
+    .into_iter()
+    .map(|(label, href, depth)| TocEntry { label, href, depth })
+    .collect();
     let title = book
         .title
         .as_deref()

@@ -8,6 +8,7 @@ pub mod htmlz;
 pub mod md2epub;
 pub mod mdexport;
 pub mod mobi;
+mod mobiexport;
 pub mod plain;
 pub mod publication;
 pub mod util;
@@ -77,7 +78,7 @@ pub fn convert_file(input: &Path, output: &Path, opts: &md2epub::Options) -> Res
     })?;
     let to = Format::from_path(output).with_context(|| {
         format!(
-            "unsupported output type: {} (supported: .epub, .md, .txt, .htmlz)",
+            "unsupported output type: {} (supported: .epub, .md, .txt, .htmlz, .mobi)",
             output.display()
         )
     })?;
@@ -88,6 +89,11 @@ pub fn convert_file(input: &Path, output: &Path, opts: &md2epub::Options) -> Res
         .to_string();
 
     match (from, to) {
+        (Format::Epub, Format::Kindle)
+            if output.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("mobi")) =>
+        {
+            mobiexport::export(input, output)
+        }
         (Format::Epub, Format::Htmlz) => htmlz::export(input, output),
         (Format::Epub, Format::Text) => plain::export(input, output, plain::ImageDescriptions::Include),
         (Format::Epub, Format::Markdown) => {
