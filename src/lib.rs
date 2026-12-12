@@ -100,7 +100,10 @@ pub fn convert_file(input: &Path, output: &Path, opts: &md2epub::Options) -> Res
             Ok(format!(
                 "{} parts, {} images",
                 book.parts.len(),
-                book.resources.len()
+                book.resources
+                    .iter()
+                    .filter(|resource| resource.media_type.starts_with("image/"))
+                    .count()
             ))
         }
         (Format::Kindle, Format::Markdown) => {

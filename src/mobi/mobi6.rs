@@ -4,7 +4,7 @@
 use super::index::read_index;
 use super::xhtml::{body_xhtml, wrap};
 use super::{decode, first_resource, metadata, raw_text, resources, Container, Header, NONE};
-use crate::publication::{Part, Publication, Style};
+use crate::publication::{Part, Publication, Style, TocEntry};
 use anyhow::Result;
 use regex::{bytes, Captures, Regex};
 use std::collections::{BTreeSet, HashMap};
@@ -33,7 +33,7 @@ pub(super) fn build(c: &Container, h: &Header) -> Result<Publication> {
     let (title, authors, language, identifier) = metadata(h, h);
 
     // Table of contents entries (label, byte position) from the NCX index.
-    let mut toc_raw: Vec<(String, usize)> = Vec::new();
+    let mut toc_raw: Vec<(String, usize, usize)> = Vec::new();
     if h.ncx_index != NONE {
         if let Ok(ncx) = read_index(c, h.ncx_index as usize) {
             for e in &ncx.entries {
@@ -43,7 +43,7 @@ pub(super) fn build(c: &Container, h: &Header) -> Result<Publication> {
                     .map(|b| decode(b, h.codepage).trim().to_string())
                     .unwrap_or_default();
                 if let (false, Some(pos)) = (label.is_empty(), e.tag(1, 0)) {
-                    toc_raw.push((label, pos));
+                    toc_raw.push((label, pos, e.tag(4, 0).unwrap_or(0)));
                 }
             }
         }
@@ -143,9 +143,13 @@ pub(super) fn build(c: &Container, h: &Header) -> Result<Publication> {
 
     let toc = toc_raw
         .into_iter()
-        .filter_map(|(label, pos)| {
+        .filter_map(|(label, pos, depth)| {
             let p = *home.get(&pos.to_string())?;
-            Some((label, format!("{}#filepos{}", part_name(p), pos)))
+            Some(TocEntry {
+                label,
+                href: format!("{}#filepos{}", part_name(p), pos),
+                depth,
+            })
         })
         .collect();
 

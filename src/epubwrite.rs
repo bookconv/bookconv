@@ -1,6 +1,6 @@
 //! Write a `Publication` as an EPUB 3 file.
 
-use crate::publication::Publication;
+use crate::publication::{Publication, TocEntry};
 use crate::util::{content_uuid, utc_now_iso, xml_escape};
 use anyhow::{Context, Result};
 use std::fs::File;
@@ -89,8 +89,12 @@ pub fn write(book: &Publication, out: &Path) -> Result<()> {
     zip.start_file("OEBPS/content.opf", deflated)?;
     zip.write_all(opf.as_bytes())?;
 
-    let fallback = vec![(book.title.clone(), book.parts[0].name.clone())];
-    let toc = if book.toc.is_empty() { &fallback } else { &book.toc };
+    let fallback = [TocEntry {
+        label: book.title.clone(),
+        href: book.parts[0].name.clone(),
+        depth: 0,
+    }];
+    let toc: &[TocEntry] = if book.toc.is_empty() { &fallback } else { &book.toc };
     let mut nav = format!(
         "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<!DOCTYPE html>\n\
 <html xmlns=\"http://www.w3.org/1999/xhtml\" xmlns:epub=\"http://www.idpf.org/2007/ops\" lang=\"{elang}\">\n\
@@ -103,17 +107,39 @@ pub fn write(book: &Publication, out: &Path) -> Result<()> {
 <head><meta name=\"dtb:uid\" content=\"{uid}\"/></head>\n\
 <docTitle><text>{etitle}</text></docTitle>\n<navMap>\n"
     );
-    for (i, (label, href)) in toc.iter().enumerate() {
-        let (l, h) = (xml_escape(label), xml_escape(href));
-        nav.push_str(&format!("<li><a href=\"{h}\">{l}</a></li>\n"));
+    let mut open = 0;
+    for (i, entry) in toc.iter().enumerate() {
+        // A missing parent in a damaged index cannot create an empty navigation node.
+        let depth = entry.depth.min(open);
+        while open > depth + 1 {
+            nav.push_str("</li></ol>\n");
+            ncx.push_str("</navPoint>\n");
+            open -= 1;
+        }
+        if open == depth + 1 {
+            nav.push_str("</li>\n");
+            ncx.push_str("</navPoint>\n");
+        } else if open > 0 {
+            nav.push_str("<ol>\n");
+        }
+        let (l, h) = (xml_escape(&entry.label), xml_escape(&entry.href));
+        nav.push_str(&format!("<li><a href=\"{h}\">{l}</a>"));
         ncx.push_str(&format!(
             "<navPoint id=\"n{0}\" playOrder=\"{0}\"><navLabel><text>{1}</text></navLabel>\
-<content src=\"{2}\"/></navPoint>\n",
+<content src=\"{2}\"/>\n",
             i + 1,
             l,
             h
         ));
+        open = depth + 1;
     }
+    while open > 1 {
+        nav.push_str("</li></ol>\n");
+        ncx.push_str("</navPoint>\n");
+        open -= 1;
+    }
+    nav.push_str("</li>\n");
+    ncx.push_str("</navPoint>\n");
     nav.push_str("</ol></nav>\n</body>\n</html>\n");
     ncx.push_str("</navMap>\n</ncx>\n");
     zip.start_file("OEBPS/nav.xhtml", deflated)?;

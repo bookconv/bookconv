@@ -5,6 +5,7 @@
 //! hold an old MOBI book, a KF8 book, or both (a "combo" file).
 
 mod decompress;
+mod font;
 mod index;
 mod kf8;
 mod mobi6;
@@ -309,9 +310,9 @@ fn sniff(data: &[u8]) -> Option<(&'static str, &'static str)> {
     }
 }
 
-/// Image resources, indexed by offset from the first resource record.
+/// Image and font resources, indexed by offset from the first resource record.
 pub(crate) struct Resources {
-    /// `names[i]` is the file name for resource record `first + i`, when it is an image.
+    /// `names[i]` is the file name for resource record `first + i`, when it is a supported resource.
     pub names: Vec<Option<String>>,
     pub items: Vec<Resource>,
 }
@@ -325,19 +326,18 @@ pub(crate) fn resources(c: &Container, first: usize, cover_offset: Option<u32>) 
             break;
         }
         let offset = i - first;
-        match sniff(rec) {
-            Some((ext, media_type)) => {
-                let name = format!("images/img{:04}.{}", offset + 1, ext);
-                names.push(Some(name.clone()));
-                items.push(Resource {
-                    name,
-                    media_type,
-                    data: rec.to_vec(),
-                    cover: cover_offset == Some(offset as u32),
-                });
-            }
-            None => names.push(None),
-        }
+        let resource = if let Some((ext, media_type)) = sniff(rec) {
+            Some(Resource {
+                name: format!("images/img{:04}.{ext}", offset + 1),
+                media_type,
+                data: rec.to_vec(),
+                cover: cover_offset == Some(offset as u32),
+            })
+        } else {
+            font::read(rec, offset + 1)
+        };
+        names.push(resource.as_ref().map(|item| item.name.clone()));
+        items.extend(resource);
     }
     Resources { names, items }
 }
@@ -440,7 +440,11 @@ pub fn info(path: &Path) -> Result<Info> {
         },
         drm: h.encryption != 0 || o.main.encryption != 0,
         text_records: h.text_records,
-        images: resources(&o.container, first, None).items.len(),
+        images: (first..o.container.count())
+            .map_while(|i| o.container.record(i).ok())
+            .take_while(|record| !record.starts_with(b"BOUNDARY"))
+            .filter(|record| sniff(record).is_some())
+            .count(),
     })
 }
 
