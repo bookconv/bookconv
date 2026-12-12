@@ -84,19 +84,7 @@ pub fn convert_file(input: &Path, output: &Path, opts: &md2epub::Options) -> Res
         .to_string();
 
     match (from, to) {
-        (Format::Epub, Format::Text) => {
-            let mut book = epub::Book::open(input)?;
-            let parent = output
-                .parent()
-                .filter(|path| !path.as_os_str().is_empty())
-                .unwrap_or_else(|| Path::new("."));
-            let mut temp = tempfile::NamedTempFile::new_in(parent)
-                .with_context(|| format!("cannot create output beside {}", output.display()))?;
-            let parts = book.write_plain_text(temp.as_file_mut())?;
-            temp.persist(output)
-                .with_context(|| format!("cannot write {}", output.display()))?;
-            Ok(format!("{parts} text sections"))
-        }
+        (Format::Epub, Format::Text) => plain::export(input, output, plain::ImageDescriptions::Include),
         (Format::Epub, Format::Markdown) => {
             let mut book = epub::Book::open(input)?;
             let images_dir = format!("{stem}_images");
