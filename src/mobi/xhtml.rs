@@ -10,10 +10,23 @@ const VOID: &[&str] = &[
 ];
 /// Elements dropped together with everything inside them.
 const DROP: &[&str] = &[
-    "guide", "reference", "title", "meta", "link", "base", "script", "metadata", "dc-metadata",
-    "x-metadata", "package", "manifest", "spine", "tours", "output", "embeddedcover", "object",
-    "embed", "iframe", "applet", "noscript", "template", "canvas", "dialog", "style",
+    "guide", "reference", "title", "meta", "link", "base", "script", "style", "template",
+    "metadata", "dc-metadata", "x-metadata", "package", "manifest", "spine", "tours", "output",
+    "embeddedcover",
 ];
+/// Unknown containers whose content is kept but separated from its neighbours
+/// by spaces, so words on either side do not run together.
+const SPACED: &[&str] = &[
+    "form", "textarea", "select", "option", "optgroup", "svg", "video", "audio", "xmp", "object",
+    "noscript", "iframe", "applet", "canvas", "dialog", "fieldset", "button", "label", "legend",
+    "details", "summary", "main", "map", "picture", "datalist",
+];
+/// Link schemes that are safe to keep. Anything else, and any link to a
+/// local file (an old MOBI has none besides its own anchors), is dropped.
+const SCHEMES: &[&str] = &["http:", "https:", "mailto:", "ftp:", "tel:"];
+/// Attribute carrying an image's resolved file name, set by the old-MOBI
+/// reader before parsing and turned into `src` here.
+pub(super) const IMAGE_ATTR: &str = "data-bookconv-src";
 /// The only elements written out. Anything else is unwrapped: its content is
 /// kept and the unknown tag itself is dropped, so the page stays valid XHTML5.
 const ALLOWED: &[&str] = &[
@@ -217,6 +230,12 @@ fn open_tag(out: &mut String, tag: &str, node: &Handle, attrs: &[(String, String
                     "li" | "input" | "option" | "button" | "param" | "data" | "meter" | "progress"
                 ) => {}
             "type" if matches!(tag, "ul" | "li") => {}
+            "href" => {
+                let lower = v.to_ascii_lowercase();
+                if v.starts_with('#') || SCHEMES.iter().any(|s| lower.starts_with(s)) {
+                    kept.push((k, v.to_string()));
+                }
+            }
             // Script event handlers (onclick and friends) do nothing in a converted book.
             k if k.len() > 2 && k.starts_with("on") => {}
             k if OBSOLETE.contains(&k) => {}
@@ -251,13 +270,15 @@ fn valid_name(s: &str) -> bool {
         && chars.all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-' || c == '.')
 }
 
-fn push_escaped(out: &mut String, s: &str, attr: bool) {
+/// Escape text for XML. Quotes are escaped in text too (not only in
+/// attributes), so that later attribute rewrites can never match prose.
+pub(super) fn push_escaped(out: &mut String, s: &str, _attr: bool) {
     for c in s.chars() {
         match c {
             '&' => out.push_str("&amp;"),
             '<' => out.push_str("&lt;"),
             '>' => out.push_str("&gt;"),
-            '"' if attr => out.push_str("&quot;"),
+            '"' => out.push_str("&quot;"),
             // Characters XML 1.0 does not allow.
             '\u{0}'..='\u{8}' | '\u{b}' | '\u{c}' | '\u{e}'..='\u{1f}' | '\u{fffe}' | '\u{ffff}' => {}
             _ => out.push(c),
@@ -287,6 +308,7 @@ fn flush_anchors(out: &mut String, pending: &mut Vec<String>) {
 enum Step {
     Open(Handle),
     Close(String),
+    Space,
 }
 
 fn find_body(doc: &Handle) -> Option<Handle> {
@@ -335,6 +357,10 @@ pub fn body_xhtml(html: &str) -> String {
                 out.push('>');
                 continue;
             }
+            Step::Space => {
+                out.push(' ');
+                continue;
+            }
             Step::Open(n) => n,
         };
         match &node.data {
@@ -368,6 +394,22 @@ pub fn body_xhtml(html: &str) -> String {
                     if tag == "a" && list.is_empty() && node.children.borrow().is_empty() {
                         continue;
                     }
+                    // An image is kept only if the reader resolved it to a file in the book.
+                    if tag == "img" {
+                        let resolved = list
+                            .iter()
+                            .find(|(k, v)| k == IMAGE_ATTR && !v.is_empty())
+                            .map(|(_, v)| v.clone());
+                        let Some(src) = resolved else { continue };
+                        // Keep the attribute where the reader wrote it; drop any stale `src`.
+                        list.retain(|(k, _)| k != "src");
+                        for (k, v) in list.iter_mut() {
+                            if k == IMAGE_ATTR {
+                                *k = "src".to_string();
+                                *v = src.clone();
+                            }
+                        }
+                    }
                     let new_tag = open_tag(&mut out, tag, &node, &list);
                     if void {
                         out.push_str("/>");
@@ -378,6 +420,11 @@ pub fn body_xhtml(html: &str) -> String {
                         flush_anchors(&mut out, &mut pending);
                     }
                     stack.push(Step::Close(new_tag));
+                }
+                let spaced = !keep && SPACED.contains(&tag);
+                if spaced {
+                    out.push(' ');
+                    stack.push(Step::Space);
                 }
                 for c in node.children.borrow().iter().rev() {
                     stack.push(Step::Open(c.clone()));
