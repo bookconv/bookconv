@@ -1,0 +1,105 @@
+name: Release packages
+
+on:
+  push:
+    tags: ['v[0-9]*']
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - '.github/workflows/release.yml'
+      - 'scripts/package-release.py'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'src/**'
+      - 'web/**'
+      - 'README.md'
+      - 'LICENSE'
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    name: Package ${{ matrix.platform }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: macos-15, platform: macos-arm64, target: aarch64-apple-darwin }
+          - { runner: macos-15-intel, platform: macos-x64, target: x86_64-apple-darwin }
+          - { runner: ubuntu-22.04, platform: linux-x64, target: x86_64-unknown-linux-musl }
+          - { runner: ubuntu-22.04-arm, platform: linux-arm64, target: aarch64-unknown-linux-musl }
+          - { runner: windows-2022, platform: windows-x64, target: x86_64-pc-windows-msvc }
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
+        with:
+          python-version: '3.12'
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: hashFiles('web/server.mjs') != ''
+        with:
+          node-version: '24'
+          package-manager-cache: false
+
+      - name: Build and test
+        shell: bash
+        env:
+          RUST_TARGET: ${{ matrix.target }}
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup target add --toolchain stable "$RUST_TARGET"
+          if [[ "$RUST_TARGET" == *-musl ]]; then
+            export RUSTFLAGS="-C linker=rust-lld -C linker-flavor=ld.lld"
+          fi
+          cargo +stable test --locked --target "$RUST_TARGET"
+          cargo +stable build --release --locked --target "$RUST_TARGET" --bin bookconv
+
+      - name: Package and smoke-test
+        shell: bash
+        env:
+          RUST_TARGET: ${{ matrix.target }}
+          PACKAGE_PLATFORM: ${{ matrix.platform }}
+        run: |
+          version_args=()
+          if [[ "$GITHUB_REF" == refs/tags/* ]]; then
+            version_args=(--expected-tag "$GITHUB_REF_NAME")
+          fi
+          python scripts/package-release.py "$PACKAGE_PLATFORM" "target/$RUST_TARGET/release" dist --smoke-test "${version_args[@]}"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: bookconv-${{ matrix.platform }}
+          path: dist/bookconv-*
+          if-no-files-found: error
+          compression-level: 0
+
+  draft:
+    name: Create draft release
+    if: github.event_name == 'push'
+    needs: package
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: dist
+          pattern: bookconv-*
+          merge-multiple: true
+
+      - name: Draft release with archives and checksums
+        shell: bash
+        working-directory: dist
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          sha256sum bookconv-* > SHA256SUMS.txt
+          gh release create "$TAG" bookconv-* SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" \
+            --verify-tag --draft --generate-notes --title "Bookconv $TAG"
