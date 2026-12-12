@@ -59,6 +59,7 @@ enum Target {
     Md,
     Txt,
     Htmlz,
+    Mobi,
 }
 
 fn main() {
@@ -242,7 +243,7 @@ fn batch(
     if omit_image_descriptions && !matches!(to, Target::Txt) {
         bail!("--omit-image-descriptions requires --to txt");
     }
-    let (sources, target): (&[Format], Format) = match to {
+    let (sources, target): (&[Format], &str) = match to {
         Target::Epub => (
             &[
                 Format::Markdown,
@@ -254,11 +255,12 @@ fn batch(
                 Format::Htmlz,
                 Format::Cbz,
             ],
-            Format::Epub,
+            "epub",
         ),
-        Target::Md => (&[Format::Epub, Format::Kindle], Format::Markdown),
-        Target::Txt => (&[Format::Epub], Format::Text),
-        Target::Htmlz => (&[Format::Epub], Format::Htmlz),
+        Target::Md => (&[Format::Epub, Format::Kindle], "md"),
+        Target::Txt => (&[Format::Epub], "txt"),
+        Target::Htmlz => (&[Format::Epub], "htmlz"),
+        Target::Mobi => (&[Format::Epub], "mobi"),
     };
     let mut files = Vec::new();
     collect(dir, sources, &mut files)?;
@@ -266,7 +268,7 @@ fn batch(
     if files.is_empty() {
         bail!(
             "no files to convert to .{} found under {}",
-            target.extension(),
+            target,
             dir.display()
         );
     }
@@ -280,7 +282,7 @@ fn batch(
     let results: Vec<u8> = files
         .par_iter()
         .map(|input| {
-            let name = input.with_extension(target.extension());
+            let name = input.with_extension(target);
             let output = match out {
                 Some(o) => o.join(name.file_name().unwrap_or_default()),
                 None => name,
