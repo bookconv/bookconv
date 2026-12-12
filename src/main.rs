@@ -62,6 +62,7 @@ enum Target {
     Mobi,
     Azw3,
     Docx,
+    Kepub,
 }
 
 fn main() {
@@ -89,9 +90,10 @@ fn run(cli: Cli) -> Result<()> {
                 language: lang,
             };
             let summary = if omit_image_descriptions {
-                if (Format::from_path(&input), Format::from_path(&output))
-                    != (Some(Format::Epub), Some(Format::Text))
-                {
+                if !matches!(
+                    (Format::from_path(&input), Format::from_path(&output)),
+                    (Some(Format::Epub | Format::Kepub), Some(Format::Text))
+                ) {
                     bail!("--omit-image-descriptions requires EPUB input and TXT output");
                 }
                 plain::export(&input, &output, plain::ImageDescriptions::Omit)?
@@ -214,6 +216,9 @@ fn info(file: &Path) -> Result<()> {
         "Identifier: {}",
         book.identifier.clone().unwrap_or_else(dash)
     );
+    if Format::from_path(file) == Some(Format::Kepub) {
+        println!("Format:     Kobo KEPUB");
+    }
     println!("EPUB:       {}", book.version.clone().unwrap_or_else(dash));
     println!("Chapters:   {}", book.spine.len());
     println!("Images:     {}", book.image_count());
@@ -259,8 +264,9 @@ fn batch(
             ],
             "epub",
         ),
-        Target::Md => (&[Format::Epub, Format::Kindle], "md"),
-        Target::Txt => (&[Format::Epub], "txt"),
+        Target::Md => (&[Format::Epub, Format::Kepub, Format::Kindle], "md"),
+        Target::Txt => (&[Format::Epub, Format::Kepub], "txt"),
+        Target::Kepub => (&[Format::Epub], "kepub.epub"),
         Target::Htmlz => (&[Format::Epub], "htmlz"),
         Target::Mobi => (&[Format::Epub], "mobi"),
         Target::Docx => (&[Format::Epub], "docx"),

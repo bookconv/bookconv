@@ -100,6 +100,24 @@ test("EPUB exports an editable Word document", async ({ page, tmp }) => {
   expect(await zipEntries(got.file)).toContain("word/document.xml");
 });
 
+test("EPUB exports a Kobo KEPUB that can be reopened", async ({ page, tmp }) => {
+  const book = EPUBS[0];
+  const name = `${book.stem}.kepub.epub`;
+  await openApp(page);
+  await addFiles(page, book.file);
+  const row = rowFor(page, book.name);
+  await expect(row).toHaveAttribute("data-status", "ready");
+  await row.locator(".seg label", { hasText: "KEPUB" }).click();
+  await convertRow(row);
+  const download = row.getByRole("link", { name: `Download ${name}` });
+  const got = await saveDownload(page, tmp, () => download.click());
+  expect(await zipEntries(got.file)).toContain("META-INF/container.xml");
+  await addFiles(page, got.file);
+  const imported = rowFor(page, name);
+  await expect(imported).toHaveAttribute("data-status", "ready");
+  await expect(imported.locator(".seg label")).toHaveText(["Markdown", "TXT"]);
+});
+
 test("TXT imports as EPUB and exports as UTF-8 text", async ({ page, tmp }) => {
   const name = "chapters.txt";
   const text = "CHAPTER I\n\nCafé & <Ink>.\n  Line two.\n";

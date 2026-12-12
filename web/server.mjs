@@ -52,6 +52,8 @@ const INPUT_FORMATS = new Map([
   ["txt", "txt"],
   ["markdown", "markdown"],
   ["docx", "docx"],
+  ["kepub", "kepub"],
+  ["kepub.epub", "kepub"],
   ["htm", "html"],
   ["html", "html"],
   ["xhtml", "html"],
@@ -64,15 +66,16 @@ const INPUT_FORMATS = new Map([
   ["azw3", "kindle"],
   ["prc", "kindle"],
 ]);
-const TARGETS = { epub: ["md", "txt", "htmlz", "mobi", "azw3", "docx"], txt: ["epub"], markdown: ["epub"], docx: ["epub"], html: ["epub"], cbz: ["epub"], fb2: ["epub"], kindle: ["epub", "md"] };
-const FORMAT_LABEL = { epub: "EPUB", markdown: "Markdown", txt: "TXT", docx: "DOCX", html: "HTML", cbz: "CBZ", fb2: "FictionBook", kindle: "Kindle" };
-const TARGET_LABEL = { epub: "EPUB", md: "Markdown", txt: "TXT", htmlz: "HTMLZ", mobi: "MOBI", azw3: "AZW3", docx: "DOCX" };
+const TARGETS = { epub: ["md", "txt", "htmlz", "mobi", "azw3", "docx", "kepub"], kepub: ["md", "txt"], txt: ["epub"], markdown: ["epub"], docx: ["epub"], html: ["epub"], cbz: ["epub"], fb2: ["epub"], kindle: ["epub", "md"] };
+const FORMAT_LABEL = { epub: "EPUB", kepub: "Kobo KEPUB", markdown: "Markdown", txt: "TXT", docx: "DOCX", html: "HTML", cbz: "CBZ", fb2: "FictionBook", kindle: "Kindle" };
+const TARGET_LABEL = { epub: "EPUB", md: "Markdown", txt: "TXT", htmlz: "HTMLZ", mobi: "MOBI", azw3: "AZW3", docx: "DOCX", kepub: "KEPUB" };
 
 const CONTENT_TYPES = {
   ".epub": "application/epub+zip",
   ".htmlz": "application/zip",
   ".mobi": "application/x-mobipocket-ebook",
   ".azw3": "application/vnd.amazon.mobi8-ebook",
+  ".kepub": "application/epub+zip",
   ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
   ".html": "text/html; charset=utf-8",
   ".htm": "text/html; charset=utf-8",
@@ -129,6 +132,7 @@ class ClientAbort extends Error {}
 /** Lower-case extension of an untrusted file name, without the dot ("" if none). */
 function extensionOf(name) {
   const base = name.split(/[\\/]/).pop() ?? "";
+  if (base.length > 11 && base.toLowerCase().endsWith(".kepub.epub")) return "kepub.epub";
   if (base.length > 8 && base.toLowerCase().endsWith(".fb2.zip")) return "fb2.zip";
   const dot = base.lastIndexOf(".");
   if (dot <= 0) return "";
@@ -584,7 +588,7 @@ function parseUpload(query) {
     throw new HttpError(
       415,
       `Unsupported file type${ext ? ` ".${ext.slice(0, 20).replace(/[^\p{L}\p{N}]/gu, "")}"` : ""}. ` +
-        "Supported: .epub, .md, .markdown, .txt, .docx, .fb2, .fb2.zip, .htm, .html, .xhtml, .htmlz, .cbz, .mobi, .azw, .azw3, .prc.",
+        "Supported: .epub, .kepub, .kepub.epub, .md, .markdown, .txt, .docx, .fb2, .fb2.zip, .htm, .html, .xhtml, .htmlz, .cbz, .mobi, .azw, .azw3, .prc.",
     );
   }
   const base = safeBaseName(name);
@@ -657,7 +661,7 @@ async function apiConvert(req, res, query, signal) {
   const upload = parseUpload(query);
   const to = query.get("to");
   if (!Object.hasOwn(TARGET_LABEL, to)) {
-    throw new HttpError(400, 'Choose an output format: the "to" parameter must be "epub", "md", "txt", "htmlz", "mobi", "azw3", or "docx".');
+    throw new HttpError(400, 'Choose an output format: the "to" parameter must be "epub", "md", "txt", "htmlz", "mobi", "azw3", "docx", or "kepub".');
   }
   if (!TARGETS[upload.format].includes(to)) {
     const from = FORMAT_LABEL[upload.format];
@@ -683,7 +687,7 @@ async function apiConvert(req, res, query, signal) {
   await withWorkDir(async (dir) => {
     const { inPath } = await receiveUpload(req, dir, upload);
     const outDir = path.join(dir, "out");
-    const outName = `${upload.base}.${to}`;
+    const outName = `${upload.base}.${to === "kepub" ? "kepub.epub" : to}`;
     const outPath = path.join(outDir, outName);
     // Absolute paths never look like flags; option values follow their flag as separate argv entries.
     const args = ["convert", inPath, outPath];

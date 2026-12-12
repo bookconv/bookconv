@@ -137,7 +137,7 @@ def measure(command, log_path, timeout):
 
 
 def convert(tool, binary, book, input_path, scratch, run_dir, repeat, position, timeout, *,
-            plain_export=False, omit_image_descriptions=False, htmlz_export=False, mobi_export=False, azw3_export=False, docx_export=False, keep_outputs=False):
+            plain_export=False, omit_image_descriptions=False, htmlz_export=False, mobi_export=False, azw3_export=False, docx_export=False, kepub_export=False, keep_outputs=False):
     edition = book.get("edition")
     markdown_output = {"bookconv": "output.md", "calibre": "output.txt"}
     markdown_input = input_path.suffix == ".md"
@@ -152,12 +152,18 @@ def convert(tool, binary, book, input_path, scratch, run_dir, repeat, position, 
         output = scratch / "output.azw3"
     elif docx_export:
         output = scratch / "output.docx"
+    elif kepub_export:
+        output = scratch / ("input.kepub.epub" if tool == "calibre-kobo" else "output.kepub")
     else:
         output = scratch / ("output.txt" if plain_export else markdown_output[tool])
     if tool == "bookconv":
         command = [binary, "convert", str(input_path), str(output)]
         if omit_image_descriptions:
             command.append("--omit-image-descriptions")
+    elif tool == "calibre-kobo":
+        temporary_input = scratch / "input.epub"
+        temporary_input.symlink_to(input_path)
+        command = [binary, "--kepubify", str(temporary_input)]
     else:
         command = [binary, str(input_path), str(output)]
         if markdown_input:
@@ -181,7 +187,7 @@ def convert(tool, binary, book, input_path, scratch, run_dir, repeat, position, 
             command.extend(["--no-process", "--epub-version", "3", "--no-default-epub-cover"])
         elif book_input:
             command.extend(["--epub-version", "3", "--no-default-epub-cover"])
-        elif not (edition or docx_export):
+        elif not (edition or docx_export or kepub_export):
             command.extend(["--txt-output-formatting", "markdown"])
     entry = Path(book["filename"]).stem if edition else book["id"]
     log_path = run_dir / "failures" / f"{repeat}-{entry}-{tool}.log"
@@ -204,7 +210,8 @@ def convert(tool, binary, book, input_path, scratch, run_dir, repeat, position, 
         if keep_outputs:
             saved = run_dir / "outputs" / tool / str(repeat)
             saved.mkdir(parents=True, exist_ok=True)
-            os.replace(output, saved / f"{entry}{output.suffix}")
+            suffix = ".kepub.epub" if kepub_export else output.suffix
+            os.replace(output, saved / f"{entry}{suffix}")
         log_path.unlink()
     row = dict(
         repeat=repeat, position=position, id=book["id"], filename=book["filename"],
@@ -284,9 +291,11 @@ def main():
     parser.add_argument("--bookconv", default=str(ROOT / "target/release/bookconv"))
     calibre = "/Applications/calibre.app/Contents/MacOS/ebook-convert"
     parser.add_argument("--calibre", default=shutil.which("ebook-convert") or calibre)
+    parser.add_argument("--calibre-debug", default=shutil.which("calibre-debug") or str(Path(calibre).with_name("calibre-debug")))
     route = parser.add_mutually_exclusive_group()
     route.add_argument("--kindle", action="store_true", help="convert the pinned MOBI and AZW3 inputs to EPUB")
     route.add_argument("--markdown", action="store_true", help="derive Markdown from pinned EPUBs and time its conversion to EPUB")
+    route.add_argument("--kepub-export", action="store_true", help="compare EPUB to KEPUB with both Calibre routes")
     route.add_argument("--docx-export", action="store_true", help="convert pinned EPUBs to Word DOCX")
     route.add_argument("--docx", action="store_true", help="convert the pinned DOCX fixtures to EPUB")
     route.add_argument("--fb2", action="store_true", help="convert the pinned FictionBook inputs to EPUB")
@@ -318,6 +327,8 @@ def main():
 
     try:
         tools = {"bookconv": executable(args.bookconv), "calibre": executable(args.calibre)}
+        if args.kepub_export:
+            tools["calibre-kobo"] = executable(args.calibre_debug)
         identities = {tool: file_identity(binary) for tool, binary in tools.items()}
         versions = {tool: version(binary) for tool, binary in tools.items()}
         binary_hashes = {tool: sha256(Path(binary)) for tool, binary in tools.items()}
@@ -400,6 +411,8 @@ def main():
         metadata.update(input_format="EPUB", output_format="MOBI 6")
     elif args.azw3_export:
         metadata.update(input_format="EPUB", output_format="AZW3")
+    elif args.kepub_export:
+        metadata.update(input_format="EPUB", output_format="KEPUB")
     elif args.docx_export:
         metadata.update(input_format="EPUB", output_format="DOCX")
     elif manifest in named_inputs:
@@ -417,7 +430,10 @@ def main():
                 edition = book.get("edition")
                 edition_positions[edition] = edition_positions.get(edition, 0) + 1
                 order = tuple(tools)
-                if (edition_positions[edition] + repeat) % 2:
+                if args.kepub_export:
+                    offset = (position + repeat) % len(order)
+                    order = order[offset:] + order[:offset]
+                elif (edition_positions[edition] + repeat) % 2:
                     order = order[::-1]
                 for tool in order:
                     binary = tools[tool]
@@ -428,7 +444,7 @@ def main():
                                       omit_image_descriptions=args.omit_image_descriptions,
                                       htmlz_export=args.htmlz_export, mobi_export=args.mobi_export,
                                       azw3_export=args.azw3_export,
-                                      docx_export=args.docx_export,
+                                      docx_export=args.docx_export, kepub_export=args.kepub_export,
                                       keep_outputs=args.keep_outputs)
                     writer.writerow(row)
                     stream.flush()
