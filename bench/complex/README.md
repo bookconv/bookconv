@@ -52,6 +52,24 @@ python3 -B bench/complex/audit_kindle.py --timing "$run" \
   > "$run/fidelity.csv"
 ```
 
+### Calibre EPUB 3 comparison
+
+An explicit `--calibre-epub-version 3` run used the same 110 Kindle inputs, Calibre 9.20.0, and the same pre-fix Bookconv executable as the default EPUB 2 run. Calibre again hit its size-based HTML splitting limit on the four KF8 JLREQ editions. Build jobs were also active during part of this run. Times include converter startup and use only pairs that completed successfully. [Run metadata](results/calibre-epub3/run.json) · [Raw timings](results/calibre-epub3/results.csv) · [Timing summary](results/calibre-epub3/summary.json)
+
+| Kindle input | Completed, Bookconv vs Calibre | Total s, Bookconv / Calibre | Calibre time ÷ Bookconv time | Median peak RSS MiB, Bookconv / Calibre | EPUBs with zero errors, Bookconv / Calibre |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| AZW3 | 36/36 vs 34/36 | 2.973 / 78.200 | 26.3× | 10.3 / 131.5 | 34 / 6 |
+| MOBI | 37/37 vs 37/37 | 2.419 / 47.126 | 19.5× | 10.8 / 138.0 | 37 / 19 |
+| MOBI + KF8 | 37/37 vs 35/37 | 2.751 / 69.039 | 25.1× | 11.1 / 133.2 | 35 / 7 |
+
+The [per-file fidelity and EPUBCheck comparison](results/calibre-epub3/fidelity.csv) has the error codes and the number of retained source characters. In a separate retry with EPUB 3 and `--flow-size 0`, Calibre converted all four JLREQ editions and each passed EPUBCheck with zero errors and warnings. [JLREQ retry validation](results/calibre-epub3/jlreq-no-size-split.csv)
+
+### KF8 switches and the Hefty Water sample
+
+The two KF8 editions of `hefty-water` store a Chemical Markup Language branch and an XHTML fallback in a flattened EPUB switch. Bookconv restores both branches and declares the `switch` manifest property. The repaired outputs match the source chapter’s normalized token order and retain all **2,429 scored characters**, the same count as Calibre. Both repaired EPUBs have zero errors and the same single deprecation warning as the source. The warning follows from preserving the legacy mechanism described by the EPUB specification. [Per-edition verification](results/kf8-switch/hefty-water.csv) · [EPUB 3.3 switching specification](https://www.w3.org/TR/epub-33/#sec-xhtml-content-switch)
+
+Across the 103 paired outputs with source body text, Bookconv tied Calibre on 99 and retained more on four after the switch repair. The other 108 complex Kindle packages and all 600 pinned Gutenberg Kindle packages matched their previous entries byte for byte after normalizing the package modification timestamp. [Complex package comparison](results/kf8-switch/complex-package-diff.csv) · [Gutenberg package comparison](results/kf8-switch/gutenberg-package-diff.csv)
+
 ## What is in it
 
 | Set | Files | Where it comes from |

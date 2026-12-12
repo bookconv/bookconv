@@ -1,0 +1,10 @@
+{
+  "bookconv_sha256": "72945af07fe0ac6bfd022f78b02a36f0e3c4a471b11ca34a6636ec4b68175841",
+  "previous_bookconv_sha256": "815845bb0a8c862cff0936446f2ba4114710668b230647d0025baa431ea83186",
+  "source_epub_sha256": "1133a872bbe50df15b9a4928c33f693fd264f83276041b478aa6b076b1183fb3",
+  "epubcheck": "5.4.0",
+  "complex_inputs": 110,
+  "gutenberg_kindle_inputs": 600,
+  "bookconv_source_commit": "0deb03402ea2e749998218a4e9207727154acb1f",
+  "previous_bookconv_source_commit": "8a7a921"
+}
