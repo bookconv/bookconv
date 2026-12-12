@@ -27,9 +27,10 @@ Run these commands from the extracted folder. In Windows PowerShell, replace `./
 | Word (`.docx`) | EPUB |
 | FictionBook 2 (`.fb2`, `.fb2.zip`) | EPUB |
 | HTML (`.html`, `.htm`, `.xhtml`, `.htmlz`) | EPUB |
+| Comic Book ZIP (`.cbz`) | Fixed-layout EPUB |
 | Compatible DRM-free Kindle MOBI, AZW, AZW3, and PRC | EPUB or Markdown |
 
-DOCX, FictionBook, HTML, and CBZ import are available when [building the current source](DEVELOPMENT.md#build-from-source). Run `bookconv convert manuscript.docx manuscript.epub` or `bookconv convert novel.fb2.zip novel.epub`. For HTML, run `bookconv convert index.html book.epub`. The v0.1.0 archives predate these routes.
+DOCX, FictionBook, HTML, and CBZ import are available when [building the current source](DEVELOPMENT.md#build-from-source). Run `bookconv convert manuscript.docx manuscript.epub` or `bookconv convert novel.fb2.zip novel.epub`. For HTML, run `bookconv convert index.html book.epub`. For comics, run `bookconv convert comic.cbz comic.epub`. The v0.1.0 archives predate these routes.
 
 `info` reads EPUB, DOCX, FictionBook, HTML, CBZ, and Kindle metadata. Markdown exports with illustrations use a companion image folder.
 
@@ -80,6 +81,8 @@ A separate DOCX-to-EPUB benchmark ran five conversions per tool on each of two d
 On ten FB2 inputs, Bookconv and Calibre each completed **30/30** conversions. Bookconv took **0.949 s** total and used **7.2 MiB** median peak RSS. Calibre took **95.250 s** and used **171.4 MiB**. The **100.3×** wall-time ratio covers eight Gutenberg books derived from the pinned EPUB corpus and two encodings of the authored fixture. All ten Bookconv EPUBs passed EPUBCheck with zero errors and warnings. [FictionBook benchmark](bench/README.md#fictionbook-to-epub) · [Fidelity and EPUBCheck results](bench/fb2/CONFORMANCE.md)
 
 On nine HTMLZ inputs, both tools completed **27/27** conversions. Bookconv took **1.093 s** total and used **10.8 MiB** median peak RSS. Calibre took **86.615 s** and used **131.2 MiB**. The **79.2×** ratio covers eight Gutenberg books and one authored book with linked chapters. All nine Bookconv outputs passed EPUBCheck with zero errors and warnings. [HTMLZ benchmark](bench/README.md#htmlz-to-epub) · [Fidelity and EPUBCheck results](bench/html/CONFORMANCE.md)
+
+On nine CBZ inputs, both tools completed **27/27** conversions. Bookconv took **0.355 s** total and used **4.3 MiB** median peak RSS. Calibre took **17.927 s** and used **105.1 MiB** with image processing disabled. Bookconv was **50.5× faster** on this run. Both preserved all **861** page images byte for byte in order. Bookconv produced fixed-layout EPUBs, and EPUBCheck reported zero errors and warnings across all nine outputs. [CBZ benchmark and reproduction](bench/README.md#cbz-to-epub) · [Per-file fidelity](bench/cbz/artwork.csv) · [EPUBCheck results for both tools](bench/cbz/epubcheck.csv)
 
 ## Content fidelity
 
