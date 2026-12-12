@@ -9,7 +9,12 @@ use htmd::HtmlToMarkdown;
 use percent_encoding::percent_decode_str;
 use regex::Regex;
 use std::collections::{HashMap, HashSet};
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
+
+static CSS_COMMENTS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?s)/\*.*?\*/").unwrap());
+static CSS_RULE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"([^{}]+)\{([^{}]*)\}").unwrap());
+static CLASS_SELECTOR: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^([A-Za-z][A-Za-z0-9]*)?\.([A-Za-z0-9_-]+)$").unwrap());
 
 /// What a stylesheet says about an element, as far as Markdown can express it.
 #[derive(Default, Clone, Copy, PartialEq, Debug)]
@@ -51,11 +56,8 @@ pub struct Styles {
 
 impl Styles {
     pub fn add_css(&mut self, css: &str) {
-        let comment = Regex::new(r"(?s)/\*.*?\*/").unwrap();
-        let rule = Regex::new(r"([^{}]+)\{([^{}]*)\}").unwrap();
-        let selector = Regex::new(r"^([A-Za-z][A-Za-z0-9]*)?\.([A-Za-z0-9_-]+)$").unwrap();
-        let css = comment.replace_all(css, "");
-        for cap in rule.captures_iter(&css) {
+        let css = CSS_COMMENTS.replace_all(css, "");
+        for cap in CSS_RULE.captures_iter(&css) {
             let hint = hint_of(&cap[2]);
             if hint == Hint::default() {
                 continue;
@@ -77,7 +79,7 @@ impl Styles {
                 if hint == Hint::default() {
                     continue;
                 }
-                if let Some(c) = selector.captures(last) {
+                if let Some(c) = CLASS_SELECTOR.captures(last) {
                     let tag = c.get(1).map(|t| t.as_str().to_ascii_lowercase());
                     self.rules
                         .entry(c[2].to_string())
@@ -104,6 +106,88 @@ impl Styles {
             }
         }
         hint
+    }
+}
+
+#[derive(Clone)]
+struct BackgroundRule {
+    class: String,
+    tag: Option<String>,
+    asset: Option<String>,
+}
+
+/// Local background images attached to simple class selectors.
+#[derive(Default)]
+pub struct Backgrounds {
+    rules: Vec<BackgroundRule>,
+}
+
+fn background_path(declarations: &str, base: &str) -> Option<Option<String>> {
+    static URL: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r#"(?i)url\(\s*(?:"([^"]*)"|'([^']*)'|([^()\s"']+))\s*\)"#).unwrap()
+    });
+    declarations
+        .split(';')
+        .filter_map(|decl| {
+            let (name, value) = decl.split_once(':')?;
+            if !name.trim().eq_ignore_ascii_case("background")
+                && !name.trim().eq_ignore_ascii_case("background-image")
+            {
+                return None;
+            }
+            let asset = URL.captures(value).and_then(|m| {
+                let href = m.get(1).or_else(|| m.get(2)).or_else(|| m.get(3))?.as_str();
+                let href = href.split('?').next().unwrap_or("").trim();
+                (!href.is_empty() && !href.starts_with("//") && !has_scheme(href))
+                    .then(|| resolve(base, href))
+            });
+            Some(asset)
+        })
+        .last()
+}
+
+impl Backgrounds {
+    pub fn add_css(&mut self, css: &str, base: &str) {
+        let css = CSS_COMMENTS.replace_all(css, "");
+        for rule in CSS_RULE.captures_iter(&css) {
+            let Some(asset) = background_path(&rule[2], base) else {
+                continue;
+            };
+            for selector in rule[1].split(',') {
+                if let Some(parts) = CLASS_SELECTOR.captures(selector.trim()) {
+                    self.rules.push(BackgroundRule {
+                        class: parts[2].to_string(),
+                        tag: parts.get(1).map(|m| m.as_str().to_ascii_lowercase()),
+                        asset: asset.clone(),
+                    });
+                }
+            }
+        }
+    }
+
+    pub fn extend(&mut self, other: &Self) {
+        self.rules.extend_from_slice(&other.rules);
+    }
+
+    fn source(
+        &self,
+        tag: &str,
+        class: Option<&str>,
+        style: Option<&str>,
+        base: &str,
+    ) -> Option<String> {
+        if let Some(asset) = style.and_then(|style| background_path(style, base)) {
+            return asset;
+        }
+        let class = class?;
+        self.rules
+            .iter()
+            .filter(|rule| {
+                rule.tag.as_deref().is_none_or(|t| t == tag)
+                    && class.split_whitespace().any(|name| name == rule.class)
+            })
+            .max_by_key(|rule| rule.tag.is_some())
+            .and_then(|rule| rule.asset.clone())
     }
 }
 
@@ -232,6 +316,7 @@ pub struct Prep {
     attr: Regex,
     style: Regex,
     token: Regex,
+    stylesheet: Regex,
 }
 
 impl Default for Prep {
@@ -248,6 +333,7 @@ impl Prep {
                 .unwrap(),
             style: Regex::new(r"(?is)<style\b[^>]*>(.*?)</style>").unwrap(),
             token: Regex::new(r"BCANCHOR(\d+)Z").unwrap(),
+            stylesheet: Regex::new(r"(?is)<link\b[^>]*>").unwrap(),
         }
     }
 
@@ -256,6 +342,26 @@ impl Prep {
         self.style
             .captures_iter(html)
             .map(|c| c.get(1).unwrap().as_str())
+    }
+
+    pub fn linked_css<'a>(&'a self, html: &'a str) -> impl Iterator<Item = String> + 'a {
+        self.stylesheet.find_iter(html).filter_map(|link| {
+            let mut href = None;
+            let mut stylesheet = false;
+            for attr in self.attr.captures_iter(link.as_str()) {
+                let value = attr.get(2).or_else(|| attr.get(3)).unwrap().as_str();
+                if attr[1].eq_ignore_ascii_case("rel") {
+                    stylesheet = value
+                        .split_whitespace()
+                        .any(|rel| rel.eq_ignore_ascii_case("stylesheet"));
+                } else if attr[1].eq_ignore_ascii_case("href") {
+                    href = Some(unescape_attr(value.trim()));
+                }
+            }
+            href.filter(|href| {
+                stylesheet && !href.is_empty() && !href.starts_with("//") && !has_scheme(href)
+            })
+        })
     }
 
     /// (chapter path, fragment) of a link that stays inside the book.
@@ -362,6 +468,7 @@ impl Prep {
         body: &str,
         path: &str,
         links: &Links,
+        backgrounds: &Backgrounds,
         image: &mut dyn FnMut(&str) -> Option<String>,
     ) -> String {
         let mut out = String::with_capacity(body.len() + body.len() / 16);
@@ -397,6 +504,8 @@ impl Prep {
             let mut anchors: Vec<usize> = Vec::new();
             let mut svg_image: Option<String> = None;
             let mut has_href = false;
+            let mut class = None;
+            let mut style = None;
             for a in self.attr.captures_iter(rest.as_str()) {
                 let key = a[1].to_ascii_lowercase();
                 let v = a.get(2).or(a.get(3)).unwrap();
@@ -437,6 +546,8 @@ impl Prep {
                             }
                         }
                     }
+                    (_, "class") => class = Some(value),
+                    (_, "style") => style = Some(value),
                     _ => {}
                 }
             }
@@ -472,6 +583,15 @@ impl Prep {
             if !before {
                 for &i in &anchors {
                     out.push_str(&token(i));
+                }
+            }
+            if (class.is_some() || style.is_some()) && supports_background_image(&name, self_closing) {
+                let style = style.map(unescape_attr);
+                if let Some(src) = backgrounds
+                    .source(&name, class, style.as_deref(), path)
+                    .and_then(|target| image(&target))
+                {
+                    out.push_str(&format!("<img src=\"{}\" alt=\"\"/>", escape_attr(&src)));
                 }
             }
         }
@@ -571,6 +691,11 @@ impl Prep {
         }
         unescape_ampersands(&out)
     }
+}
+
+fn supports_background_image(tag: &str, self_closing: bool) -> bool {
+    !self_closing
+        && matches!(tag, "div" | "span" | "p" | "figure" | "section" | "td" | "th")
 }
 
 /// Split off up to `max` leading block-quote markers (`> > text`).
@@ -856,14 +981,18 @@ fn starts_block(line: &str) -> bool {
 
 /// One table cell as a single line, or `None` when it holds something a
 /// table cell cannot (a list, heading, quote or code block).
-fn cell_text(raw: &str) -> Option<String> {
+fn cell_text(raw: &str) -> Option<(String, bool)> {
     let mut out = String::new();
     let mut blank = false;
     let mut prev_hard = false;
-    for line in raw.trim().split('\n') {
+    for line in raw.trim_matches([' ', '\n', '\t']).split('\n') {
         let hard = line.ends_with("  ") || line.ends_with('\\');
-        let text = line.trim().trim_end_matches('\\').trim_end();
-        if text.is_empty() {
+        let text = line
+            .trim_matches([' ', '\t'])
+            .trim_end_matches('\\')
+            .trim_end_matches(' ');
+        // A rule inside a cell only separates what is above and below it.
+        if text.is_empty() || text == "* * *" {
             blank = !out.is_empty();
             continue;
         }
@@ -890,14 +1019,17 @@ fn cell_text(raw: &str) -> Option<String> {
         blank = false;
         prev_hard = hard;
     }
-    // A long cell, or one with many line breaks, is a page laid out with a
-    // table (verse beside a picture), not a table of data.
-    (out.len() <= 1000 && out.matches("<br>").count() <= 3).then_some(out)
+    // A long cell, or one with many line breaks, suggests a page laid out
+    // with a table (verse beside a picture) rather than a table of data.
+    let big = out.len() > 1000 || out.matches("<br>").count() > 3;
+    Some((out, big))
 }
 
 struct Row {
     cells: Vec<String>,
     header: bool,
+    /// Cells too large for a data table; see `cell_text`.
+    big: usize,
 }
 
 fn collect_rows(
@@ -918,6 +1050,7 @@ fn collect_rows(
                 let mut row = Row {
                     cells: Vec::new(),
                     header: true,
+                    big: 0,
                 };
                 for cell in &child.children() {
                     let Some(tag @ ("td" | "th")) = cell.tag_name() else {
@@ -932,7 +1065,10 @@ fn collect_rows(
                         },
                     );
                     match cell_text(&raw) {
-                        Some(text) => row.cells.push(text),
+                        Some((text, big)) => {
+                            row.cells.push(text);
+                            row.big += usize::from(big);
+                        }
                         None => return false,
                     }
                 }
@@ -952,14 +1088,35 @@ fn collect_rows(
     true
 }
 
+/// Whether a cell holds markup that produces a Markdown block of its own.
+fn has_block(node: &Node<'_>) -> bool {
+    node.children().into_iter().any(|child| {
+        child.tag_name().is_some_and(|t| {
+            matches!(
+                t,
+                "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "ul" | "ol" | "blockquote" | "pre" | "hr"
+            )
+        }) || has_block(&child)
+    })
+}
+
 fn unwrap_cells(handlers: &dyn Handlers, node: &Node<'_>, context: Context, out: &mut Vec<String>) {
     for child in &node.children() {
         match child.tag_name() {
             Some("thead" | "tbody" | "tfoot" | "tr") => unwrap_cells(handlers, &child, context, out),
             Some("td" | "th" | "caption") => {
                 let content = handlers.walk_children_content(&child, context);
-                let content = content.trim();
-                if !content.is_empty() {
+                // Only plain whitespace is trimmed: a no-break space is
+                // padding the book asked for.
+                let content = content.trim_matches([' ', '\n', '\t']);
+                if content.trim().is_empty() {
+                    continue;
+                }
+                // A one-line cell such as `12.` or `4. Title` is text, not
+                // the start of a list (a real list item is written `4.  x`).
+                if !content.contains('\n') && !has_block(&child) {
+                    out.push(escape_block_start(content).into_owned());
+                } else {
                     out.push(content.to_string());
                 }
             }
@@ -980,17 +1137,33 @@ fn unwrapped_table(handlers: &dyn Handlers, element: &Element) -> HandlerResult 
     format!("\n\n{}\n\n", cells.join("\n\n")).into()
 }
 
+fn has_heading(node: &Node<'_>) -> bool {
+    node.children().into_iter().any(|child| {
+        child
+            .tag_name()
+            .is_some_and(|t| matches!(t, "h1" | "h2" | "h3" | "h4" | "h5" | "h6"))
+            || has_heading(&child)
+    })
+}
+
 /// Pipe tables require a header. Keep headerless data tables as HTML so their
 /// first row retains its original role.
 fn table_handler(handlers: &dyn Handlers, element: &Element) -> Option<HandlerResult> {
     let node = element.node;
     let mut rows = Vec::new();
     let mut caption = String::new();
-    if !collect_rows(handlers, node, element.context, &mut rows, &mut caption) {
+    // A heading inside a cell would be flattened to plain text in a pipe
+    // table, so such a table is laid out as ordinary blocks.
+    if has_heading(node) || !collect_rows(handlers, node, element.context, &mut rows, &mut caption) {
         return Some(unwrapped_table(handlers, element));
     }
     let columns = rows.iter().map(|r| r.cells.len()).max().unwrap_or(0);
-    if rows.len() < 2 || columns < 2 {
+    let cells: usize = rows.iter().map(|r| r.cells.len()).sum();
+    let big: usize = rows.iter().map(|r| r.big).sum();
+    // Large cells in a short table, or in many of its cells, mean layout; a
+    // long data table with the odd wordy cell stays a table.
+    let layout = big > 0 && (rows.len() <= 4 || big * 10 > cells);
+    if rows.len() < 2 || columns < 2 || layout {
         return Some(unwrapped_table(handlers, element));
     }
     if !rows[0].header {
@@ -1101,7 +1274,7 @@ mod tests {
                         .contains(&p)
                         .then(|| format!("img/{}", p.rsplit('/').next().unwrap()))
                 };
-                let html = prep.rewrite(body, path, &links, &mut image);
+                let html = prep.rewrite(body, path, &links, &Backgrounds::default(), &mut image);
                 let md = conv.convert(html.as_str()).unwrap();
                 prep.finish(md.trim(), &links)
             })
@@ -1265,6 +1438,26 @@ mod tests {
         );
         assert!(md.starts_with("### Preface to the *Gutenberg* Edition\n\nJames Fields at age 14."), "{md}");
         assert!(md.contains("<tr><td>a</td><td>b</td></tr>"), "{md}");
+    }
+
+    #[test]
+    fn unwrapped_cells_do_not_start_lists() {
+        let md = convert(
+            "<p>Contents</p><table><tr><td>&#160;4. LITTLE RED RIDING HOOD.</td></tr><tr><td>12.</td></tr>\
+             <tr><td>4. Title</td></tr><tr><td><ol><li>real</li></ol></td></tr></table>",
+        );
+        assert_eq!(
+            md,
+            "Contents\n\n\u{a0}4. LITTLE RED RIDING HOOD.\n\n12\\.\n\n4\\. Title\n\n1.  real"
+        );
+    }
+
+    #[test]
+    fn a_heading_in_a_cell_stays_a_heading() {
+        let md = convert(
+            "<table><tr><td>a</td><td><h4>The Trunk</h4></td></tr><tr><td>b</td><td>c</td></tr></table>",
+        );
+        assert_eq!(md, "a\n\n#### The Trunk\n\nb\n\nc");
     }
 
     #[test]

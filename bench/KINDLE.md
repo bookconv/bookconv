@@ -62,3 +62,9 @@ The conversion fixes were checked against the pinned inputs with bookconv built 
 The [Calibre timings](README.md) describe the earlier benchmark builds. The fidelity checks use the updated converter.
 
 [Per-file EPUBCheck results](kindle-fidelity/results.csv) · [Run metadata](kindle-fidelity/run.json) · [Summary](kindle-fidelity/summary.json)
+
+## Integrated build
+
+Bookconv built from `bc8f0f4` converted all 600 pinned Kindle editions. EPUBCheck 5.4.0 reported zero warnings or errors in all 600 outputs. The cover check found all 300 KF8 covers pointing to the original packaged JPEG. The legacy MOBI source-offset audit found zero missing or misplaced anchors across 29,723 targets.
+
+[Per-file EPUBCheck results](kindle-integrated/results.csv) · [Run metadata](kindle-integrated/run.json) · [Summary](kindle-integrated/summary.json) · [Integrated content fidelity results](FIDELITY.md#integrated-build)
