@@ -1,6 +1,6 @@
 //! EPUB reading: container, package document, spine, and Markdown export.
 
-use crate::mdexport::{converter, yaml_string, Backgrounds, Prep, Styles};
+use crate::mdexport::{converter, strip_non_content, yaml_string, Backgrounds, Prep, Styles};
 use crate::util::resolve;
 use anyhow::{anyhow, bail, Context, Result};
 use percent_encoding::percent_decode_str;
@@ -356,12 +356,25 @@ impl Book {
         }
         out.push_str("---\n\n");
 
-        let chapters: Vec<String> = self
+        // Reading order: XHTML chapters, plus pages that are a bare image.
+        let reading_order: Vec<(String, bool)> = self
             .spine
             .iter()
             .map(|&i| &self.manifest[i])
-            .filter(|m| m.media_type.contains("html") || m.media_type.is_empty())
-            .map(|m| m.path.clone())
+            .filter_map(|m| {
+                if m.media_type.contains("html") || m.media_type.is_empty() {
+                    Some((m.path.clone(), true))
+                } else if m.media_type.starts_with("image/") {
+                    Some((m.path.clone(), false))
+                } else {
+                    None
+                }
+            })
+            .collect();
+        let chapters: Vec<String> = reading_order
+            .iter()
+            .filter(|(_, is_chapter)| *is_chapter)
+            .map(|(path, _)| path.clone())
             .collect();
 
         let prep = Prep::new();
@@ -385,19 +398,48 @@ impl Book {
             }
             texts.push(html);
         }
-        let links = prep.links(
+        // What the HTML parser sees: the body without scripts, style sheets or markup inside code.
+        let bodies: Vec<std::borrow::Cow<'_, str>> =
+            texts.iter().map(|html| strip_non_content(body_of(html))).collect();
+        let mut links = prep.links(
             chapters
                 .iter()
-                .zip(&texts)
-                .map(|(p, t)| (p.as_str(), body_of(t))),
+                .zip(&bodies)
+                .map(|(p, body)| (p.as_str(), body.as_ref())),
         );
+        for (path, html) in chapters.iter().zip(&texts) {
+            links.set_remote_base(path, html);
+        }
         let converter = converter(Arc::new(styles));
 
         let mut names: HashMap<String, String> = HashMap::new(); // zip path -> file name
         let mut taken: HashSet<String> = HashSet::new();
         let mut order: Vec<String> = Vec::new();
 
-        for (path, html) in chapters.iter().zip(&texts) {
+        let mut next_chapter = 0;
+        for (path, is_chapter) in &reading_order {
+            if !*is_chapter {
+                // A page that is only an image keeps its place in the book.
+                let base = path.rsplit('/').next().unwrap_or("image").to_string();
+                let name = match names.get(path) {
+                    Some(n) => n.clone(),
+                    None => {
+                        let n = if taken.contains(&base) {
+                            format!("{}-{}", names.len(), base)
+                        } else {
+                            base
+                        };
+                        taken.insert(n.clone());
+                        names.insert(path.clone(), n.clone());
+                        order.push(path.clone());
+                        n
+                    }
+                };
+                out.push_str(&format!("![]({images_dir}/{name})\n\n"));
+                continue;
+            }
+            let (html, body) = (&texts[next_chapter], &bodies[next_chapter]);
+            next_chapter += 1;
             let mut backgrounds = Backgrounds::default();
             for href in prep.linked_css(html) {
                 if let Some(sheet) = sheet_backgrounds.get(&resolve(path, &href)) {
@@ -428,7 +470,7 @@ impl Book {
                 };
                 Some(format!("{images_dir}/{name}"))
             };
-            let prepared = prep.rewrite(body_of(html), path, &links, &backgrounds, &mut image);
+            let prepared = prep.rewrite(body, path, &links, &backgrounds, &mut image);
             let md = converter
                 .convert(prepared.as_str())
                 .map_err(|e| anyhow!("could not convert chapter {path}: {e}"))?;
@@ -449,8 +491,27 @@ impl Book {
         }
 
         let mut images = Vec::new();
+        let svg_pages: HashSet<_> = self.manifest.iter()
+            .filter(|item| item.media_type == "image/svg+xml")
+            .map(|item| item.path.clone())
+            .collect();
+        let embedded_resources: HashSet<_> = if svg_pages.is_empty() {
+            HashSet::new()
+        } else {
+            self.manifest.iter().map(|item| item.path.clone()).collect()
+        };
         for path in order {
             let bytes = self.read_bytes(&path)?;
+            let bytes = if svg_pages.contains(&path) {
+                crate::svg_bundle::embed(bytes, &path, |asset, limit| {
+                    if !embedded_resources.contains(asset) {
+                        return None;
+                    }
+                    self.read_bytes_limited(asset, limit).ok()
+                })
+            } else {
+                bytes
+            };
             images.push((names[&path].clone(), bytes));
         }
         Ok(MarkdownExport {

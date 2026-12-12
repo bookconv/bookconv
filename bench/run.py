@@ -31,6 +31,8 @@ TXT_MANIFEST = BENCH / "plain" / "txt-inputs.csv"
 TXT_EXPORT_MANIFEST = BENCH / "plain" / "epub-inputs.csv"
 KINDLE_MANIFEST = BENCH / "kindle-baseline" / "inputs.csv"
 KINDLE_EDITIONS = {"legacy": "MOBI", "kf8": "AZW3"}
+COMPLEX_KINDLE_EDITIONS = {**KINDLE_EDITIONS, "combo": "MOBI + KF8"}
+COMPLEX_MANIFEST = BENCH / "complex" / "manifest.csv"
 FIELDS = (
     "repeat", "position", "id", "filename", "language", "input_bytes", "tool",
     "status", "exit_code", "wall_seconds", "peak_rss_bytes", "output_bytes", "log",
@@ -52,6 +54,36 @@ def read_kindle_manifest():
         seen.add(key)
     if not books:
         raise ValueError("The Kindle corpus manifest is empty")
+    return books
+
+
+def read_complex_kindle_manifest(derived_manifest):
+    books = []
+
+    def add(folder, entry, edition):
+        filename = entry["file"]
+        path = Path(filename)
+        if path.name != filename or path.suffix not in (".mobi", ".azw3"):
+            raise ValueError(f"Invalid complex Kindle filename: {filename}")
+        books.append({
+            **entry, "id": path.stem, "edition": edition,
+            "filename": f"{folder}/{filename}",
+        })
+
+    edition_names = {"azw3": "kf8", "mobi6": "legacy", "combo": "combo"}
+    with derived_manifest.open(encoding="utf-8", newline="") as stream:
+        for entry in csv.DictReader(stream):
+            if entry["status"] == "ok":
+                add("calibre", entry, edition_names[entry["variant"]])
+    if not books:
+        raise ValueError("No generated Kindle inputs. Run bench/complex/make_kindle.py.")
+    publisher_editions = {"eloquent-javascript.mobi": "legacy", "progit.mobi": "combo"}
+    with COMPLEX_MANIFEST.open(encoding="utf-8", newline="") as stream:
+        for entry in csv.DictReader(stream):
+            if entry["kind"] == "kindle":
+                add("kindle", entry, publisher_editions[entry["file"]])
+    if len({book["id"] for book in books}) != len(books):
+        raise ValueError("Duplicate complex Kindle inputs")
     return books
 
 
@@ -220,7 +252,7 @@ def convert(tool, binary, book, input_path, scratch, run_dir, repeat, position, 
         output_bytes=size, log=str(log_path.relative_to(run_dir)) if status != "ok" else "",
     )
     if edition:
-        row["input_format"] = KINDLE_EDITIONS[edition]
+        row["input_format"] = COMPLEX_KINDLE_EDITIONS[edition]
     else:
         row["language"] = book["language"]
     return row
@@ -245,9 +277,9 @@ def summarize(rows, tools):
     return summary
 
 
-def summarize_kindle(rows, tools):
+def summarize_kindle(rows, tools, editions=KINDLE_EDITIONS):
     summary = {}
-    for input_format in KINDLE_EDITIONS.values():
+    for input_format in editions.values():
         attempts = [row for row in rows if row["input_format"] == input_format]
         paired = {}
         for row in attempts:
@@ -293,6 +325,7 @@ def main():
     parser.add_argument("--calibre", default=shutil.which("ebook-convert") or calibre)
     parser.add_argument("--calibre-debug", default=shutil.which("calibre-debug") or str(Path(calibre).with_name("calibre-debug")))
     route = parser.add_mutually_exclusive_group()
+    route.add_argument("--complex-kindle", action="store_true", help="convert the complex corpus Kindle editions to EPUB")
     route.add_argument("--kindle", action="store_true", help="convert the pinned MOBI and AZW3 inputs to EPUB")
     route.add_argument("--markdown", action="store_true", help="derive Markdown from pinned EPUBs and time its conversion to EPUB")
     route.add_argument("--kepub-export", action="store_true", help="compare EPUB to KEPUB with both Calibre routes")
@@ -315,6 +348,8 @@ def main():
     parser.add_argument("--keep-outputs", action="store_true", help="save successful conversion artifacts for an audit")
     parser.add_argument("--limit", type=int, help="benchmark only the first N manifest entries")
     args = parser.parse_args()
+    kindle_export = args.kindle or args.complex_kindle
+    kindle_editions = COMPLEX_KINDLE_EDITIONS if args.complex_kindle else KINDLE_EDITIONS
     plain_export = args.txt_export or args.txt_export_corpus
     if args.omit_image_descriptions and not plain_export:
         parser.error("--omit-image-descriptions requires TXT export")
@@ -334,6 +369,10 @@ def main():
         binary_hashes = {tool: sha256(Path(binary)) for tool, binary in tools.items()}
         if args.kindle:
             manifest, read_books, default_directory = KINDLE_MANIFEST, read_kindle_manifest, "kindle"
+        elif args.complex_kindle:
+            default_directory = "complex"
+            corpus = args.books_dir or MANIFEST.parent / default_directory
+            manifest = corpus / "calibre.csv"
         elif args.docx:
             manifest, default_directory = DOCX_MANIFEST, "docx"
         elif args.fb2:
@@ -360,6 +399,8 @@ def main():
         if manifest in named_inputs:
             suffixes, route_label = named_inputs[manifest]
             books = read_named_manifest(manifest, suffixes)
+        elif args.complex_kindle:
+            books = read_complex_kindle_manifest(manifest)
         else:
             books = read_books()
         books = books[:args.limit]
@@ -368,6 +409,8 @@ def main():
         if invalid:
             fetch = ("corpus/fetch_kindle.py <output.csv> --expect bench/kindle-baseline/inputs.csv"
                      if args.kindle else "corpus/fetch.py")
+            if args.complex_kindle:
+                fetch = "bench/complex/fetch.py followed by bench/complex/make_kindle.py"
             if manifest in named_inputs:
                 fetch = f"the {route_label} setup commands in bench/README.md"
             raise ValueError(f"{len(invalid)} missing or changed input(s), including {invalid[0]}. Run {fetch}.")
@@ -394,11 +437,13 @@ def main():
         "repeats": args.repeats,
         "timeout_seconds": args.timeout,
     }
-    if args.kindle:
+    if args.complex_kindle:
+        metadata["publisher_manifest_sha256"] = sha256(COMPLEX_MANIFEST)
+    if kindle_export:
         metadata["output_format"] = "EPUB"
         metadata["input_counts"] = {
             name: sum(book["edition"] == edition for book in books)
-            for edition, name in KINDLE_EDITIONS.items()
+            for edition, name in kindle_editions.items()
         }
     if args.markdown:
         metadata.update(input_format="Markdown", output_format="EPUB", derived_inputs_sha256=derived_hash)
@@ -421,7 +466,7 @@ def main():
     print(f"Running {len(books)} books × {args.repeats} repeat(s) → {run_dir}", flush=True)
     rows = []
     with (run_dir / "results.csv").open("w", encoding="utf-8", newline="") as stream:
-        fields = tuple("input_format" if field == "language" else field for field in FIELDS) if args.kindle else FIELDS
+        fields = tuple("input_format" if field == "language" else field for field in FIELDS) if kindle_export else FIELDS
         writer = csv.DictWriter(stream, fieldnames=fields, lineterminator="\n")
         writer.writeheader()
         for repeat in range(1, args.repeats + 1):
@@ -453,7 +498,7 @@ def main():
                     print(f"Repeat {repeat}: {position}/{len(books)} books", flush=True)
     for tool, binary in tools.items():
         check_binary(tool, binary, identities[tool], parser)
-    summary = summarize_kindle(rows, tools) if args.kindle else summarize(rows, tools)
+    summary = summarize_kindle(rows, tools, kindle_editions) if kindle_export else summarize(rows, tools)
     (run_dir / "summary.json").write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
     print(json.dumps(summary, indent=2))
     return int(any(row["status"] != "ok" for row in rows))

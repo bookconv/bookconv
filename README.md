@@ -111,7 +111,11 @@ On **300 EPUB → DOCX** conversions, both tools finished every input. Bookconv 
 
 On **300 EPUB → Kobo KEPUB** conversions, all three tools finished every input. Bookconv took **6.102 s** and **5.5 MiB** median peak memory, compared with Calibre’s direct Kobo transfer at **163.341 s** and **97.6 MiB**. Bookconv was **26.8× faster** on the direct comparison and **46.9× faster** than Calibre’s full conversion. Bookconv’s EPUBCheck results matched the source books with **zero new errors**. [KEPUB benchmark and fidelity audit](bench/kepub-export/)
 
+On **110 complex Kindle inputs → EPUB**, Bookconv completed all conversions. Calibre completed **106/110** with its default EPUB 2 settings. Across the successful pairs, Calibre took **42.4× as long on AZW3**, **42.5× on legacy MOBI**, and **33.8× on MOBI + KF8**. Median peak memory was **10.6–11.1 MiB** for Bookconv and **131.9–138.0 MiB** for Calibre. [Complex Kindle benchmark and per-file results](bench/complex/README.md#current-kindle-comparison-against-calibre)
+
 ## Content fidelity
+
+The complex-layout audit produced clean EPUBCheck results on **47/47** EPUB → Markdown → EPUB round trips. All **110** Kindle → EPUB conversions completed with no new EPUBCheck errors. Four outputs carried errors already present in their source EPUBs. Chromium matched every pixel in three SVG page comparisons, including a page with embedded regular and italic fonts. [Complex-layout audit and known limits](bench/complex/README.md#current-integration)
 
 For the authored SVG fixture, Bookconv kept both vector illustrations byte for byte through HTML and HTMLZ import. Both converters matched the original rendered pixels in Chromium and WebKit. Bookconv passed EPUBCheck on both inputs. [SVG fidelity and conformance](bench/html/vector/)
 
