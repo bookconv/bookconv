@@ -5,3 +5,7 @@ Bookconv built from `def2d59` converted the same 300 Markdown manuscripts and co
 The audit compared XHTML body text in spine order against the pre-repair EPUBs. Text matched after normalizing whitespace. Every book retained the same number of spine documents and the same SHA-256 set of packaged images.
 
 The writer replaces legacy table attributes with CSS and moves table descriptions into accessible labels. It normalizes nested anchors and keeps the first occurrence of duplicate chapter IDs so references still point to the original destination.
+
+## Release candidate audit
+
+The release candidate converted the same 300 pinned Markdown manuscripts and passed EPUBCheck 5.4.0 with zero errors or warnings. All 26,185 fragment links resolved. The audit verified the SHA-256 of every file in the 2,838-file input manifest and recorded the converter source and binary fingerprints. [Per-book results](release-results.csv) · [Summary and fingerprints](release-summary.json)
