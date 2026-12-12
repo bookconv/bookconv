@@ -2,6 +2,12 @@
 
 The audit covers 300 EPUB-to-Markdown conversions, 300 legacy MOBI-to-EPUB conversions, and 300 AZW3-to-EPUB conversions. The corpus pins each input by SHA-256.
 
+## EPUB background image follow-up
+
+Bookconv built from `2b4c170` exported the CSS drop-cap illustration in Gutenberg title 38352 with its original bytes. EPUB-to-Markdown image retention increased from 2,533 to **2,534 of 2,535** manifest images (99.961%). The remaining asset is a title border in Gutenberg title 24366 that appears only in the package manifest.
+
+The 900-input rerun recorded the additional image and the same text and Kindle scores as the integrated build. The Markdown output includes local images from supported class rules in linked or embedded CSS and from inline background declarations. It represents them as inline images, with the original text retained. [Per-input results](fidelity-backgrounds/results.csv) · [Summary](fidelity-backgrounds/summary.json) · [Run metadata](fidelity-backgrounds/run.json)
+
 ## Integrated build
 
 Bookconv built from `bc8f0f4` converted all 900 inputs and retained **100% of normalized text tokens and five-token phrases on each input**. The output token counts matched the reference counts. On EPUB-to-Markdown, the benchmark build had retained every five-token phrase in 198 of 300 books. The integrated build did so in all 300.
