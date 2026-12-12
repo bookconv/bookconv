@@ -1,7 +1,7 @@
 //! Old MOBI (version 6 and earlier): one long HTML stream with byte-offset
 //! links (`filepos`) and numbered image references (`recindex`).
 
-use super::index::read_index;
+use super::index::{read_index, toc_order};
 use super::xhtml::{body_xhtml, wrap};
 use super::{decode, first_resource, metadata, raw_text, resources, Container, Header, NONE};
 use crate::publication::{Part, Publication, Style, TocEntry};
@@ -36,14 +36,15 @@ pub(super) fn build(c: &Container, h: &Header) -> Result<Publication> {
     let mut toc_raw: Vec<(String, usize, usize)> = Vec::new();
     if h.ncx_index != NONE {
         if let Ok(ncx) = read_index(c, h.ncx_index as usize) {
-            for e in &ncx.entries {
+            for (i, depth) in toc_order(&ncx.entries) {
+                let e = &ncx.entries[i];
                 let label = e
                     .tag(3, 0)
                     .and_then(|o| ncx.ctoc.get(&o))
                     .map(|b| decode(b, h.codepage).trim().to_string())
                     .unwrap_or_default();
                 if let (false, Some(pos)) = (label.is_empty(), e.tag(1, 0)) {
-                    toc_raw.push((label, pos, e.tag(4, 0).unwrap_or(0)));
+                    toc_raw.push((label, pos, depth));
                 }
             }
         }

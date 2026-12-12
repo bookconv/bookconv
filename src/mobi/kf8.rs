@@ -1,7 +1,7 @@
 //! KF8 (AZW3): rebuild the original XHTML files from skeletons and fragments,
 //! and turn `kindle:` links back into ordinary file links.
 
-use super::index::read_index;
+use super::index::{read_index, toc_order};
 use super::{first_resource, metadata, raw_text, resources, u32be, Container, Header, NONE};
 use crate::publication::{Part, Publication, Style, TocEntry};
 use anyhow::Result;
@@ -208,7 +208,8 @@ pub(super) fn build(c: &Container, main: &Header, h: &Header) -> Result<Publicat
     let mut toc = Vec::new();
     if h.ncx_index != NONE {
         if let Ok(ncx) = read_index(c, h.start + h.ncx_index as usize) {
-            for e in &ncx.entries {
+            for (i, depth) in toc_order(&ncx.entries) {
+                let e = &ncx.entries[i];
                 let label = e
                     .tag(3, 0)
                     .and_then(|o| ncx.ctoc.get(&o))
@@ -224,7 +225,7 @@ pub(super) fn build(c: &Container, main: &Header, h: &Header) -> Result<Publicat
                 toc.push(TocEntry {
                     label,
                     href,
-                    depth: e.tag(4, 0).unwrap_or(0),
+                    depth,
                 });
             }
         }

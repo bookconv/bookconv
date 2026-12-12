@@ -247,6 +247,25 @@ fn push_escaped(out: &mut String, s: &str, attr: bool) {
     }
 }
 
+/// Containers whose direct children must be specific elements (li, tr, ...),
+/// so a link anchor cannot sit directly inside them.
+const STRICT: &[&str] = &[
+    "ul", "ol", "dl", "table", "tbody", "thead", "tfoot", "tr", "colgroup", "select",
+];
+/// Elements that can hold a link anchor as their first child.
+const HOLDS_ANCHOR: &[&str] = &[
+    "li", "td", "th", "p", "div", "dd", "dt", "blockquote", "caption", "h1", "h2", "h3", "h4",
+    "h5", "h6",
+];
+
+fn flush_anchors(out: &mut String, pending: &mut Vec<String>) {
+    for id in pending.drain(..) {
+        out.push_str("<span id=\"");
+        push_escaped(out, &id, true);
+        out.push_str("\"></span>");
+    }
+}
+
 enum Step {
     Open(Handle),
     Close(String),
@@ -285,6 +304,8 @@ pub fn body_xhtml(html: &str) -> String {
         .map(|c| Step::Open(c.clone()))
         .collect();
 
+    // Anchors found where they are not allowed, waiting for the next valid spot.
+    let mut pending: Vec<String> = Vec::new();
     while let Some(step) = stack.pop() {
         let node = match step {
             Step::Close(name) => {
@@ -312,6 +333,16 @@ pub fn body_xhtml(html: &str) -> String {
                             list.push((an.to_string(), a.value.to_string()));
                         }
                     }
+                    // A bare anchor inside a list or table shell moves into the next item.
+                    if tag == "span"
+                        && list.len() == 1
+                        && list[0].0 == "id"
+                        && node.children.borrow().is_empty()
+                        && STRICT.iter().any(|t| parent_is(&node, t))
+                    {
+                        pending.push(list[0].1.clone());
+                        continue;
+                    }
                     // An anchor with no attributes and no content is leftover debris.
                     if tag == "a" && list.is_empty() && node.children.borrow().is_empty() {
                         continue;
@@ -322,6 +353,9 @@ pub fn body_xhtml(html: &str) -> String {
                         continue;
                     }
                     out.push('>');
+                    if !pending.is_empty() && HOLDS_ANCHOR.contains(&new_tag.as_str()) {
+                        flush_anchors(&mut out, &mut pending);
+                    }
                     stack.push(Step::Close(new_tag));
                 }
                 for c in node.children.borrow().iter().rev() {
@@ -330,6 +364,11 @@ pub fn body_xhtml(html: &str) -> String {
             }
             _ => {}
         }
+    }
+    if !pending.is_empty() {
+        out.push_str("<p>");
+        flush_anchors(&mut out, &mut pending);
+        out.push_str("</p>");
     }
     out
 }

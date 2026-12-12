@@ -193,3 +193,85 @@ fn tag_map(
     }
     Ok(map)
 }
+
+/// Reading order for a table-of-contents index.
+///
+/// Kindle stores the entries level by level (all top-level entries first, then
+/// their children), linked by parent (tag 21) and first/last child (tags 22, 23).
+/// Returns `(entry number, depth)` pairs in the order a reader expects.
+pub fn toc_order(entries: &[Entry]) -> Vec<(usize, usize)> {
+    let n = entries.len();
+    let mut seen = vec![false; n];
+    let mut out = Vec::with_capacity(n);
+    // Visit one subtree at a time with an explicit stack.
+    let mut visit = |root: usize, seen: &mut Vec<bool>, out: &mut Vec<(usize, usize)>| {
+        let mut stack = vec![(root, 0usize)];
+        while let Some((i, depth)) = stack.pop() {
+            if i >= n || seen[i] {
+                continue;
+            }
+            seen[i] = true;
+            out.push((i, depth));
+            if let (Some(first), Some(last)) = (entries[i].tag(22, 0), entries[i].tag(23, 0)) {
+                if first <= last && last < n {
+                    for child in (first..=last).rev() {
+                        stack.push((child, depth + 1));
+                    }
+                }
+            }
+        }
+    };
+    for i in 0..n {
+        let top = entries[i].tag(21, 0).is_none() && entries[i].tag(4, 0).unwrap_or(0) == 0;
+        if top {
+            visit(i, &mut seen, &mut out);
+        }
+    }
+    // Anything unreachable (a damaged index) keeps its stored depth.
+    for i in 0..n {
+        if !seen[i] {
+            seen[i] = true;
+            out.push((i, entries[i].tag(4, 0).unwrap_or(0)));
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn entry(tags: &[(u8, u64)]) -> Entry {
+        Entry {
+            text: Vec::new(),
+            tags: tags.iter().map(|&(k, v)| (k, vec![v])).collect(),
+        }
+    }
+
+    #[test]
+    fn level_order_index_becomes_reading_order() {
+        // Stored: A, B, then A's children a1 a2, then B's child b1, then a1's child x.
+        let entries = vec![
+            entry(&[(4, 0), (22, 2), (23, 3)]),
+            entry(&[(4, 0), (22, 4), (23, 4)]),
+            entry(&[(4, 1), (21, 0), (22, 5), (23, 5)]),
+            entry(&[(4, 1), (21, 0)]),
+            entry(&[(4, 1), (21, 1)]),
+            entry(&[(4, 2), (21, 2)]),
+        ];
+        assert_eq!(
+            toc_order(&entries),
+            vec![(0, 0), (2, 1), (5, 2), (3, 1), (1, 0), (4, 1)]
+        );
+    }
+
+    #[test]
+    fn damaged_links_never_loop_or_drop_entries() {
+        let entries = vec![
+            entry(&[(4, 0), (22, 0), (23, 9)]),
+            entry(&[(4, 1), (21, 0), (22, 0), (23, 1)]),
+        ];
+        let order = toc_order(&entries);
+        assert_eq!(order.len(), 2);
+    }
+}
