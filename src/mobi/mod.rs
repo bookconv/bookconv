@@ -307,7 +307,7 @@ pub(crate) fn raw_text(c: &Container, h: &Header) -> Result<Vec<u8>> {
     // - HUFF/CDIC can map one input byte to a whole dictionary phrase, so it is
     //   bounded both per record and for the whole book. Nothing here trusts a
     //   size stored in the file: real HUFF records hold 4096 bytes of text, and
-    //   real books compress about 3x, so 4x per record and 64x overall is generous.
+    //   real books compress about 3x, so 4x per record and 16x overall is generous.
     const HUFF_RECORD_LIMIT: usize = 4 * 4096;
     // Only bytes that take part in the compression count: padding elsewhere in
     // the file must not buy a larger allowance.
@@ -321,7 +321,7 @@ pub(crate) fn raw_text(c: &Container, h: &Header) -> Result<Vec<u8>> {
             compressed_bytes += c.record(h.start + h.huff_offset as usize + i).map_or(0, |r| r.len());
         }
     }
-    let huff_budget = compressed_bytes.saturating_mul(64).saturating_add(1 << 20);
+    let huff_budget = compressed_bytes.saturating_mul(16).saturating_add(256 << 10);
     let mut out = Vec::with_capacity((h.text_records * 4096).min(c.len().saturating_mul(8)).min(64 << 20));
     for i in 1..=h.text_records {
         let rec = c.record(h.start + i)?;

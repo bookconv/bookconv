@@ -322,13 +322,20 @@ pub(super) fn build(c: &Container, h: &Header) -> Result<Publication> {
     let href_re = Regex::new(r##"\shref="#([^"]*)""##).unwrap();
     // An image must name a picture that is actually packaged.
     let packaged: HashSet<&str> = res.items.iter().map(|r| r.name.as_str()).collect();
-    let img_src_re = Regex::new(r#"<img\b[^>]*?\ssrc="([^"]*)"[^>]*/>"#).unwrap();
+    // Serialised attributes are always name="value", so they can be read exactly:
+    // an alt text that happens to end in " src=" is not mistaken for the source.
+    let img_re = Regex::new(r#"<img((?:\s+[^\s=>/]+="[^"]*")*)\s*/>"#).unwrap();
+    let attr_re = Regex::new(r#"\s+([^\s=>/]+)="([^"]*)""#).unwrap();
     let parts: Vec<Part> = bodies
         .iter()
         .enumerate()
         .map(|(i, b)| {
-            let b = img_src_re.replace_all(b, |m: &Captures| {
-                if packaged.contains(&m[1]) { m[0].to_string() } else { String::new() }
+            let b = img_re.replace_all(b, |m: &Captures| {
+                let src = attr_re.captures_iter(&m[1]).find(|a| &a[1] == "src").map(|a| a[2].to_string());
+                match src {
+                    Some(src) if packaged.contains(src.as_str()) => m[0].to_string(),
+                    _ => String::new(),
+                }
             });
             let b = href_re.replace_all(&b, |m: &Captures| match home.get(&m[1]) {
                 // An id on the same page wins, even if an earlier page has it too.

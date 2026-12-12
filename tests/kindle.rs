@@ -679,3 +679,78 @@ fn a_link_prefers_a_target_on_its_own_page() {
     let p2 = read_zip(&epub, "OEBPS/part0002.xhtml");
     assert!(p2.contains("<a href=\"#fn1\">note</a>"), "{p2}");
 }
+
+fn timed(name: &str, text: &str) -> (String, std::time::Duration) {
+    let start = std::time::Instant::now();
+    let (_, page) = convert_text(name, text.as_bytes());
+    (page, start.elapsed())
+}
+
+#[test]
+fn cloned_attributes_cannot_inflate_a_page() {
+    // An unclosed tag with 500 attributes is copied, attributes and all, around
+    // every later paragraph. That creates few elements but a great deal of memory:
+    // 84 KB of input used to become an 88 MB page.
+    let mut text = String::from("<html><body><p><font ");
+    for i in 0..500 {
+        text.push_str(&format!("a{i}=1 "));
+    }
+    text.push('>');
+    for i in 0..20_000 {
+        text.push_str(&format!("<p>x{i} "));
+    }
+    let (page, took) = timed("clones", &text);
+    assert!(took.as_secs() < 30, "took {took:?}");
+    assert!(page.len() < 2_000_000, "page grew to {} bytes", page.len());
+    let seen = visible(&page);
+    assert!(seen.contains("x0 ") && seen.contains("x19999 "));
+}
+
+#[test]
+fn attribute_floods_in_every_spelling_are_bounded() {
+    let many = |f: &dyn Fn(usize) -> String| (0..60_000).map(f).collect::<String>();
+    let cases = [
+        ("no equals sign", format!("<html><body><p {}>after</p><p>kept</p>", many(&|i| format!("n{i} ")))),
+        ("stray quote", format!("<html><body><p x\" {}>after</p><p>kept</p>", many(&|i| format!("a{i}=1 ")))),
+        ("empty comment first", format!("<html><body><!--><p {}>after</p><p>kept</p><!-- -->", many(&|i| format!("a{i}=1 ")))),
+        ("cut off by the end", format!("<html><body><p>kept</p><p>after</p><p {}", many(&|i| format!("a{i}=1 ")))),
+        ("repeated body tags", format!("<html>{}<p>after</p><p>kept</p>", many(&|i| format!("<body b{i}=1>")))),
+    ];
+    for (label, text) in cases {
+        let (page, took) = timed("flood", &text);
+        // Unbounded, each of these takes minutes in a debug build.
+        assert!(took.as_secs() < 30, "{label}: took {took:?}");
+        let seen = visible(&page);
+        assert!(seen.contains("after") && seen.contains("kept"), "{label}: text lost");
+    }
+}
+
+#[test]
+fn control_characters_do_not_hide_a_remote_reference() {
+    let (page, _) = timed(
+        "controls",
+        "<html><body><p style=\"color:red;background:u&#1;rl(http://evil.example/a)\">a</p>\
+<p style=\"background:u\u{2}rl(http://evil.example/b)\">b</p>\
+<p style=\"background:url&#xFFFE;(http://evil.example/c)\">c</p>\
+<p><font face=\"u&#1;rl(//evil.example/d)\">d</font></p></body></html>",
+    );
+    assert!(!page.contains("evil.example") && !page.contains("url("), "{page}");
+    assert!(page.contains("color:red"), "{page}");
+}
+
+#[test]
+fn a_sloppy_page_with_hundreds_of_unclosed_blocks_keeps_its_formatting() {
+    let mut text = String::from("<html><body>");
+    for i in 0..600 {
+        text.push_str(&format!("<div align=center><h2>Chapter {i}</h2><p>Some <i>italic</i> text."));
+    }
+    let (page, _) = timed("sloppy", &text);
+    assert_eq!(page.matches("<h2>").count(), 600);
+    assert_eq!(page.matches("<i>italic</i>").count(), 600);
+}
+
+#[test]
+fn an_alt_text_that_looks_like_an_attribute_does_not_cost_the_image() {
+    let (page, _) = timed("alt", "<html><body><p><img alt=\"x src=\" recindex=\"1\"></p></body></html>");
+    assert!(page.contains("src=\"images/img0001.png\""), "{page}");
+}

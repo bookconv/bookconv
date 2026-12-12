@@ -340,8 +340,10 @@ fn open_tag(out: &mut String, tag: &str, node: &Handle, attrs: &[(String, String
 }
 
 /// Deepest element nesting a page may reach before it is treated as hostile.
-/// Real books, tag soup included, stay far below this.
-const MAX_DEPTH: u32 = 512;
+/// A sloppy real page can leave a block unclosed per section and reach several
+/// hundred; the parser's cost grows with depth times later tags, so the limit
+/// is set where a megabyte of such markup still parses in about a second.
+const MAX_DEPTH: u32 = 2048;
 /// A tag with more attributes than this is removed before parsing: the
 /// parser checks every attribute against all earlier ones.
 const MAX_ATTRIBUTES: usize = 512;
@@ -362,6 +364,14 @@ struct BoundedDom {
     depth: HashMap<*const Node, u32>,
     nodes: usize,
     limit: usize,
+    /// Bytes of attribute names and values on created elements. Every
+    /// attribute comes from the input once, unless the parser clones an
+    /// element: re-opened formatting elements are copied with all their
+    /// attributes, which costs memory without creating many elements.
+    attr_bytes: usize,
+    attr_limit: usize,
+    /// Attributes merged into <html>/<body> by repeated root tags.
+    merged: usize,
     tripped: Rc<Cell<bool>>,
 }
 
@@ -400,7 +410,8 @@ impl TreeSink for BoundedDom {
     }
     fn create_element(&mut self, name: QualName, attrs: Vec<Attribute>, flags: ElementFlags) -> Handle {
         self.nodes += 1;
-        if self.nodes > self.limit {
+        self.attr_bytes += attrs.iter().map(|a| a.name.local.len() + a.value.len() + 16).sum::<usize>();
+        if self.nodes > self.limit || self.attr_bytes > self.attr_limit {
             self.tripped.set(true);
         }
         self.dom.create_element(name, attrs, flags)
@@ -436,7 +447,13 @@ impl TreeSink for BoundedDom {
         self.dom.append_before_sibling(sibling, new_node)
     }
     fn add_attrs_if_missing(&mut self, target: &Handle, attrs: Vec<Attribute>) {
-        self.dom.add_attrs_if_missing(target, attrs)
+        // Each repeated <html> or <body> tag merges its attributes into the first,
+        // comparing against everything merged so far. A real page repeats the tag
+        // a handful of times at most; beyond that the extras are ignored.
+        self.merged += attrs.len().max(1);
+        if self.merged <= MAX_ATTRIBUTES {
+            self.dom.add_attrs_if_missing(target, attrs)
+        }
     }
     fn remove_from_parent(&mut self, target: &Handle) {
         self.dom.remove_from_parent(target)
@@ -456,6 +473,9 @@ fn parse_bounded(html: &str) -> Option<RcDom> {
         depth: HashMap::new(),
         nodes: 0,
         limit: html.len() + SPARE_NODES,
+        attr_bytes: 0,
+        attr_limit: html.len().saturating_mul(4) + (1 << 20),
+        merged: 0,
         tripped: tripped.clone(),
     };
     let mut parser = parse_document(sink, ParseOpts::default());
@@ -474,61 +494,137 @@ fn parse_bounded(html: &str) -> Option<RcDom> {
     Some(parser.finish())
 }
 
-/// Remove tags that carry an absurd number of attributes.
+fn is_html_space(b: u8) -> bool {
+    matches!(b, b' ' | b'\t' | b'\n' | b'\r' | 0x0c)
+}
+
+/// Walk one tag the way the HTML tokenizer does, starting just after its
+/// name's first character. Returns the index of the closing `>` (`None` if
+/// the input ends first) and the number of attributes.
 ///
-/// Tags are found the way HTML defines them: `<` followed by a letter, `/`,
-/// `!` or `?`, running to the first `>` outside quotes. A `<` in ordinary
-/// prose ("a < b") is not a tag and is never touched, and a long tag with few
-/// attributes (an inline data: image, say) is kept.
+/// The rules that matter: a quote only opens a value directly after `=`;
+/// an attribute needs no `=`; `/` separates like a space.
+fn scan_tag(b: &[u8], mut j: usize) -> (Option<usize>, usize) {
+    let n = b.len();
+    while j < n && !is_html_space(b[j]) && b[j] != b'/' && b[j] != b'>' {
+        j += 1;
+    }
+    let mut attributes = 0;
+    loop {
+        while j < n && (is_html_space(b[j]) || b[j] == b'/') {
+            j += 1;
+        }
+        if j >= n {
+            return (None, attributes);
+        }
+        if b[j] == b'>' {
+            return (Some(j), attributes);
+        }
+        attributes += 1;
+        if b[j] == b'=' {
+            j += 1; // a leading "=" belongs to the name
+        }
+        while j < n && !is_html_space(b[j]) && !matches!(b[j], b'/' | b'>' | b'=') {
+            j += 1;
+        }
+        while j < n && is_html_space(b[j]) {
+            j += 1;
+        }
+        if j < n && b[j] == b'=' {
+            j += 1;
+            while j < n && is_html_space(b[j]) {
+                j += 1;
+            }
+            if j >= n {
+                return (None, attributes);
+            }
+            match b[j] {
+                quote @ (b'"' | b'\'') => {
+                    j += 1;
+                    while j < n && b[j] != quote {
+                        j += 1;
+                    }
+                    if j >= n {
+                        return (None, attributes);
+                    }
+                    j += 1;
+                }
+                b'>' => return (Some(j), attributes),
+                _ => {
+                    while j < n && !is_html_space(b[j]) && b[j] != b'>' {
+                        j += 1;
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Index of the `>` that closes a comment whose text starts at `start`.
+fn comment_end(b: &[u8], start: usize) -> Option<usize> {
+    if b.get(start) == Some(&b'>') {
+        return Some(start); // "<!-->" is a complete, empty comment
+    }
+    if b[start.min(b.len())..].starts_with(b"->") {
+        return Some(start + 1);
+    }
+    let mut j = start;
+    while j + 2 < b.len() {
+        if b[j] == b'-' && b[j + 1] == b'-' {
+            if b[j + 2] == b'>' {
+                return Some(j + 2);
+            }
+            if b[j + 2] == b'!' && b.get(j + 3) == Some(&b'>') {
+                return Some(j + 3);
+            }
+        }
+        j += 1;
+    }
+    None
+}
+
+/// Remove tags that carry an absurd number of attributes: the parser checks
+/// each attribute of a tag against all earlier ones.
+///
+/// Tags, attributes, quotes and comments are recognised by the HTML
+/// tokenizer's own rules, so prose containing `<`, a long tag with few
+/// attributes (an inline data: image), and attributes written without `=`
+/// or after a stray quote are all classified as the parser will see them.
 fn drop_attribute_bombs(html: &str) -> Cow<'_, str> {
-    let bytes = html.as_bytes();
+    let b = html.as_bytes();
     let mut out: Option<String> = None;
     let mut copied = 0;
     let mut i = 0;
-    while let Some(lt) = bytes[i..].iter().position(|&b| b == b'<').map(|p| p + i) {
-        let opens_tag = matches!(bytes.get(lt + 1), Some(b) if b.is_ascii_alphabetic() || matches!(b, b'/' | b'!' | b'?'));
-        if !opens_tag {
-            i = lt + 1;
-            continue;
-        }
-        if bytes[lt..].starts_with(b"<!--") {
-            match html[lt + 4..].find("-->") {
-                Some(end) => i = lt + 4 + end + 3,
-                None => break,
+    while let Some(lt) = b[i..].iter().position(|&c| c == b'<').map(|p| p + i) {
+        let (end, attributes) = match b.get(lt + 1) {
+            Some(c) if c.is_ascii_alphabetic() => scan_tag(b, lt + 2),
+            Some(b'/') if b.get(lt + 2).map_or(false, |c| c.is_ascii_alphabetic()) => scan_tag(b, lt + 3),
+            Some(b'!') if b[lt..].starts_with(b"<!--") => (comment_end(b, lt + 4), 0),
+            // Declarations and bogus comments run to the first ">".
+            Some(b'!') | Some(b'?') | Some(b'/') => {
+                (b[lt + 2..].iter().position(|&c| c == b'>').map(|p| p + lt + 2), 0)
             }
-            continue;
-        }
-        let (mut j, mut quote, mut attributes, mut end) = (lt + 1, 0u8, 0usize, None);
-        while j < bytes.len() {
-            let b = bytes[j];
-            if quote != 0 {
-                if b == quote {
-                    quote = 0;
-                }
-            } else {
-                match b {
-                    b'"' | b'\'' => quote = b,
-                    b'=' => attributes += 1,
-                    b'>' => {
-                        end = Some(j);
-                        break;
-                    }
-                    _ => {}
-                }
+            _ => {
+                i = lt + 1;
+                continue;
             }
-            j += 1;
-        }
-        let Some(end) = end else { break };
+        };
+        // A tag cut off by the end of the page is discarded by the parser, but
+        // only after it has read every attribute.
+        let end = end.unwrap_or(b.len() - 1);
         if attributes > MAX_ATTRIBUTES {
             let kept = out.get_or_insert_with(|| String::with_capacity(html.len()));
             kept.push_str(&html[copied..lt]);
             copied = end + 1;
         }
         i = end + 1;
+        if i >= b.len() {
+            break;
+        }
     }
     match out {
         Some(mut kept) => {
-            kept.push_str(&html[copied..]);
+            kept.push_str(&html[copied.min(html.len())..]);
             Cow::Owned(kept)
         }
         None => Cow::Borrowed(html),
@@ -572,14 +668,18 @@ impl PlainText {
 
     fn start(&mut self, tag: &Tag) {
         let name: &str = &tag.name;
-        if matches!(name, "script" | "style" | "title") {
+        if matches!(name, "script" | "style" | "title" | "dc-metadata" | "x-metadata") {
             self.skipping = Some((name.to_string(), 0));
             return;
         }
         if BREAKS.contains(&name) {
             self.flush();
         }
-        if let Some(id) = Self::attr(tag, "id").filter(|id| !id.is_empty()) {
+        // A link target is an id, or the older `<a name>`.
+        let target = Self::attr(tag, "id")
+            .filter(|id| !id.is_empty())
+            .or_else(|| Self::attr(tag, "name").filter(|v| name == "a" && !v.is_empty()));
+        if let Some(id) = target {
             let id = id.split_whitespace().collect::<Vec<_>>().join("_");
             self.para.push_str("<span id=\"");
             push_escaped(&mut self.para, &id, true);
@@ -605,8 +705,13 @@ impl PlainText {
                     || SCHEMES.iter().any(|s| lower.starts_with(s))
                     || (self.preserve_paths && !href.is_empty());
                 if keep && !self.link_open {
+                    // Fragments follow the same rule as ids: no spaces.
+                    let href = match href.strip_prefix('#') {
+                        Some(f) => format!("#{}", f.split_whitespace().collect::<Vec<_>>().join("_")),
+                        None => href.to_string(),
+                    };
                     self.para.push_str("<a href=\"");
-                    push_escaped(&mut self.para, href, true);
+                    push_escaped(&mut self.para, &href, true);
                     self.para.push_str("\">");
                     self.link_open = true;
                 }
@@ -706,6 +811,11 @@ fn valid_name(s: &str) -> bool {
         && chars.all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-' || c == '.')
 }
 
+/// Characters XML 1.0 does not allow in a document.
+fn xml_forbidden(c: char) -> bool {
+    matches!(c, '\u{0}'..='\u{8}' | '\u{b}' | '\u{c}' | '\u{e}'..='\u{1f}' | '\u{fffe}' | '\u{ffff}')
+}
+
 /// Escape text for XML. Quotes are escaped in text too (not only in
 /// attributes), so that later attribute rewrites can never match prose.
 pub(super) fn push_escaped(out: &mut String, s: &str, _attr: bool) {
@@ -715,8 +825,7 @@ pub(super) fn push_escaped(out: &mut String, s: &str, _attr: bool) {
             '<' => out.push_str("&lt;"),
             '>' => out.push_str("&gt;"),
             '"' => out.push_str("&quot;"),
-            // Characters XML 1.0 does not allow.
-            '\u{0}'..='\u{8}' | '\u{b}' | '\u{c}' | '\u{e}'..='\u{1f}' | '\u{fffe}' | '\u{ffff}' => {}
+            c if xml_forbidden(c) => {}
             _ => out.push(c),
         }
     }
@@ -783,6 +892,10 @@ fn normalize_body(html: &str, preserve_paths: bool) -> String {
     // A page that costs far more to parse than its size is rendered plainly:
     // all of its text, link targets, links and images, without other markup.
     let Some(dom) = parse_bounded(&cleaned) else {
+        eprintln!(
+            "warning: a page has markup far beyond what its size explains; \
+its text, links and images are kept but other formatting is dropped"
+        );
         return plain_fallback(&cleaned, preserve_paths);
     };
     let Some(body) = find_body(&dom.document) else {
@@ -839,7 +952,9 @@ pub(crate) fn serialize_body(body: &Handle, capacity: usize, preserve_paths: boo
                         if !valid_name(an) || an.starts_with("xmlns") || !names.insert(an.to_string()) {
                             continue;
                         }
-                        let mut value = a.value.to_string();
+                        // Characters that cannot be written to the page are removed first,
+                        // so every later check sees the value exactly as it will be output.
+                        let mut value: String = a.value.chars().filter(|c| !xml_forbidden(*c)).collect();
                         if an == "id" && value.contains(char::is_whitespace) {
                             // An id may not contain spaces; links are rewritten the same way.
                             value = value.split_whitespace().collect::<Vec<_>>().join("_");
@@ -946,6 +1061,28 @@ mod guard_tests {
         bomb.push('>');
         let html = format!("keep <b>this</b> {bomb}and this<!-- a=1 b=2 > --> too");
         assert_eq!(drop_attribute_bombs(&html), "keep <b>this</b> and this<!-- a=1 b=2 > --> too");
+    }
+
+    #[test]
+    fn tags_are_counted_the_way_the_parser_reads_them() {
+        let end = |html: &str, from: usize| scan_tag(html.as_bytes(), from);
+        // Attributes need no "=", and a quote only opens a value after "=".
+        assert_eq!(end("<p a b c>", 2), (Some(8), 3));
+        assert_eq!(end("<p x\" a=1 b=2>", 2), (Some(13), 3));
+        assert_eq!(end("<p a=\">\" b>", 2), (Some(10), 2));
+        assert_eq!(end("<p a='x y' b = c/>", 2), (Some(17), 2));
+        assert_eq!(end("<p a=1 b", 2), (None, 2));
+        // "<!-->" is a whole comment; so is "<!--->".
+        assert_eq!(comment_end(b"<!-->x-->", 4), Some(4));
+        assert_eq!(comment_end(b"<!--->x-->", 4), Some(5));
+        assert_eq!(comment_end(b"<!-- a --!>x", 4), Some(10));
+        assert_eq!(comment_end(b"<!-- never", 4), None);
+    }
+
+    #[test]
+    fn the_plain_rendering_keeps_named_anchors_and_normalises_fragments() {
+        let out = plain_fallback("<p><a name=\"n 1\">Head</a> <a href=\"#n 1\">go</a><dc-metadata>junk</dc-metadata> end", false);
+        assert_eq!(out, "<p><span id=\"n_1\"></span>Head <a href=\"#n_1\">go</a> end</p>\n");
     }
 
     #[test]
