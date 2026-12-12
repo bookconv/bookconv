@@ -1,6 +1,6 @@
 //! EPUB reading: container, package document, spine, and Markdown export.
 
-use crate::mdexport::{converter, yaml_string, Prep, Styles};
+use crate::mdexport::{converter, yaml_string, Backgrounds, Prep, Styles};
 use crate::util::resolve;
 use anyhow::{anyhow, bail, Context, Result};
 use std::collections::{HashMap, HashSet};
@@ -258,9 +258,14 @@ impl Book {
 
         let prep = Prep::new();
         let mut styles = Styles::default();
+        let mut sheet_backgrounds = HashMap::new();
         for path in stylesheets {
             if let Ok(bytes) = self.read_bytes(&path) {
-                styles.add_css(&String::from_utf8_lossy(&bytes));
+                let css = String::from_utf8_lossy(&bytes);
+                styles.add_css(&css);
+                let mut backgrounds = Backgrounds::default();
+                backgrounds.add_css(&css, &path);
+                sheet_backgrounds.insert(path, backgrounds);
             }
         }
         let mut texts: Vec<String> = Vec::with_capacity(chapters.len());
@@ -285,6 +290,15 @@ impl Book {
         let mut order: Vec<String> = Vec::new();
 
         for (path, html) in chapters.iter().zip(&texts) {
+            let mut backgrounds = Backgrounds::default();
+            for href in prep.linked_css(html) {
+                if let Some(sheet) = sheet_backgrounds.get(&resolve(path, &href)) {
+                    backgrounds.extend(sheet);
+                }
+            }
+            for css in prep.embedded_css(html) {
+                backgrounds.add_css(css, path);
+            }
             let mut image = |target: &str| -> Option<String> {
                 if !image_paths.contains(target) {
                     return None;
@@ -306,7 +320,7 @@ impl Book {
                 };
                 Some(format!("{images_dir}/{name}"))
             };
-            let prepared = prep.rewrite(body_of(html), path, &links, &mut image);
+            let prepared = prep.rewrite(body_of(html), path, &links, &backgrounds, &mut image);
             let md = converter
                 .convert(prepared.as_str())
                 .map_err(|e| anyhow!("could not convert chapter {path}: {e}"))?;
