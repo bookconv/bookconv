@@ -1,4 +1,5 @@
 use bookconv::{convert_file, epub::Book, md2epub::Options};
+use std::io::Write;
 use std::path::PathBuf;
 
 fn tmp(name: &str) -> PathBuf {
@@ -63,6 +64,46 @@ fn contributor_credits_round_trip_without_joining_names() {
     assert_eq!(book.editors, ["Alex Smith"]);
     convert_file(&epub, &output, &Options::default()).unwrap();
     assert!(std::fs::read_to_string(output).unwrap().contains(front.trim_start_matches("---\n")));
+}
+
+#[test]
+fn epub_exports_local_backgrounds_in_the_linked_chapter() {
+    let dir = tmp("css-backgrounds");
+    let epub = dir.join("backgrounds.epub");
+    let mut zip = zip::ZipWriter::new(std::fs::File::create(&epub).unwrap());
+    let container = br#"<container><rootfiles><rootfile full-path="book/content.opf"/></rootfiles></container>"#;
+    let package = br#"<package xmlns="http://www.idpf.org/2007/opf"><manifest>
+        <item id="one" href="chapters/one.xhtml" media-type="application/xhtml+xml"/>
+        <item id="two" href="chapters/two.xhtml" media-type="application/xhtml+xml"/>
+        <item id="css" href="styles/book.css" media-type="text/css"/>
+        <item id="image" href="art/Drop Cap.png" media-type="image/png"/>
+        </manifest><spine><itemref idref="one"/><itemref idref="two"/></spine></package>"#;
+    let chapter = br#"<html><head><link href="../styles/book.css" rel="stylesheet"/></head><body>
+        <p><span class="drop">M</span>ost people</p>
+        <p><span class="drop" style="background-image: none">M</span>ore people</p></body></html>"#;
+    let unlinked = br#"<html><body><p><span class="drop">O</span>ther people</p></body></html>"#;
+    let stylesheet = br#"span.drop { background: url("../art/Drop%20Cap.png") no-repeat; }"#;
+    for (name, bytes) in [
+        ("META-INF/container.xml", container.as_slice()),
+        ("book/content.opf", package.as_slice()),
+        ("book/chapters/one.xhtml", chapter.as_slice()),
+        ("book/chapters/two.xhtml", unlinked.as_slice()),
+        ("book/styles/book.css", stylesheet.as_slice()),
+        ("book/art/Drop Cap.png", PNG),
+    ] {
+        zip.start_file(name, zip::write::SimpleFileOptions::default()).unwrap();
+        zip.write_all(bytes).unwrap();
+    }
+    zip.finish().unwrap();
+
+    let output = dir.join("book.md");
+    convert_file(&epub, &output, &Options::default()).unwrap();
+    let markdown = std::fs::read_to_string(output).unwrap();
+    assert_eq!(markdown.matches("book_images/").count(), 1, "{markdown}");
+    assert!(markdown.contains(")Most people"), "{markdown}");
+    assert!(markdown.contains("\nMore people\n"), "{markdown}");
+    assert!(markdown.contains("\nOther people\n"), "{markdown}");
+    assert_eq!(std::fs::read(dir.join("book_images/Drop Cap.png")).unwrap(), PNG);
 }
 
 #[test]
