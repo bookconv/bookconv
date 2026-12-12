@@ -4,21 +4,21 @@ Convert EPUB, Markdown, Word documents, and DRM-free Kindle ebooks on your compu
 
 ## Download and install
 
-Precompiled CLI downloads will appear under **Assets** on [GitHub Releases](https://github.com/bookconv/bookconv/releases). The packages are planned for Apple silicon and Intel Macs, Linux ARM64 and x64, and Windows x64. The packaged CLI runs without Rust or Cargo.
+Download the archive for your computer under **Assets** on the [Bookconv v0.1.0 release](https://github.com/bookconv/bookconv/releases/tag/v0.1.0). Builds are available for Apple silicon and Intel Macs, Linux ARM64 and x64, and Windows x64. The CLI runs without Rust or Cargo. The release page also provides `SHA256SUMS.txt`.
 
-For a build you can use today, see [Build from source](DEVELOPMENT.md#build-from-source).
+Extract the archive and open a terminal in the extracted folder. Run `./bookconv --help` on macOS or Linux, or `.\bookconv.exe --help` in Windows PowerShell.
 
 ## Convert a book
 
-Run these commands with `bookconv` on your PATH. For a source build, use the executable path in the [development guide](DEVELOPMENT.md#build-from-source).
+Run these commands from the extracted folder. In Windows PowerShell, replace `./bookconv` with `.\bookconv.exe`.
 
 ```sh
-bookconv convert book.epub book.md
-bookconv convert book.azw3 book.epub
-bookconv convert draft.md draft.epub --title "My Book"
-bookconv convert manuscript.docx manuscript.epub
-bookconv info book.mobi
-bookconv batch ./books --to epub --out ./converted
+./bookconv convert book.epub book.md
+./bookconv convert book.azw3 book.epub
+./bookconv convert draft.md draft.epub --title "My Book"
+./bookconv convert manuscript.docx manuscript.epub
+./bookconv info book.mobi
+./bookconv batch ./books --to epub --out ./converted
 ```
 
 | Input | Output |
@@ -32,13 +32,13 @@ bookconv batch ./books --to epub --out ./converted
 
 ## Browser interface
 
-The local browser interface lets you choose individual books or folders, convert a queue, and save the results separately or as one archive. It runs on your computer. Once the CLI has been built or installed, start the browser interface from the project or release folder with Node.js 24 or later.
+The local browser interface lets you choose individual books or folders, convert a queue, and save the results separately or as one archive. It runs on your computer. The release includes the browser interface. Install Node.js 24 or later and run this command from the extracted release folder.
 
 ```sh
 node web/server.mjs
 ```
 
-Open the address printed in your terminal. [Browser interface guide](web/README.md)
+Open the address printed in your terminal, usually `http://127.0.0.1:4173/`. Keep the terminal open while converting. [Browser interface guide](web/README.md)
 
 ![Bookconv browser interface with a completed EPUB conversion and Kindle and Markdown files queued](docs/web-ui.png)
 
@@ -46,13 +46,13 @@ Open the address printed in your terminal. [Browser interface guide](web/README.
 
 - KFX, AZW4, and PDF are unsupported. Bookconv cannot convert DRM-protected books or write Kindle or DOCX files.
 - Markdown exports drop ebook styles, embedded fonts, scripting, and complex layouts. CSS background images, standalone SVG artwork, media overlays, and interactive elements can be lost. Chapter navigation becomes document links and anchors, with missing destinations sometimes falling back to the start of a chapter.
-- Kindle-to-EPUB conversion rebuilds the EPUB. Legacy MOBI styling and pagination can change, and only recognized resource types are carried over.
+- Kindle-to-EPUB conversion rebuilds the EPUB. Legacy MOBI styling and pagination can change, and only recognized resource types are carried over. Some old PalmDoc inputs with legacy attributes or BMP images can still produce EPUBCheck errors.
 - DOCX import preserves the main story, heading navigation, common inline styles, links, numbered and bulleted lists, accessible image descriptions, tables with merged cells, and linked notes. It produces reflowable EPUB. Page layout, page headers and footers, embedded fonts, equations, and decorative picture bullets are outside this route’s current coverage.
-- Markdown-to-EPUB generates chapters from headings and applies its own stylesheet. Use the CLI to include supported local images referenced by a Markdown manuscript.
+- Markdown-to-EPUB generates chapters from headings and applies its own stylesheet. Scripted and interactive manuscripts are outside the supported conversion profile. Use the CLI to include supported local images referenced by a Markdown manuscript.
 
 ## Verified benchmarks against Calibre
 
-Bookconv completed all **1,200** conversion attempts across four benchmark routes. It used less total wall time and lower median peak memory than Calibre on every recorded route.
+Earlier Bookconv builds completed all **1,200** conversion attempts across four benchmark routes. They used less total wall time and lower median peak memory than Calibre on every recorded route.
 
 | Conversion | Successful, bookconv / Calibre | Matched total time, bookconv / Calibre | Calibre time ÷ bookconv time | Median peak RSS, bookconv / Calibre |
 | --- | ---: | ---: | ---: | ---: |
@@ -71,18 +71,20 @@ The timed paths use bookconv's own readers and exporters. EPUB chapters are read
 
 ## Content fidelity
 
-The [integrated-build audit](bench/FIDELITY.md#integrated-build) measured **100% retention of normalized text tokens and five-token phrases on each of 900 inputs**. EPUBCheck 5.4.0 reported zero errors or warnings across all 600 Kindle-to-EPUB outputs. The audit also verified that all 300 AZW3 covers referenced the original JPEG and found zero missing or misplaced targets across 29,723 legacy MOBI anchors. [Integrated conformance results](bench/KINDLE.md#integrated-build)
+The release audit converted all 900 pinned inputs and retained **100% of normalized text tokens and five-token phrases in every output**. EPUBCheck 5.4.0 reported **zero errors or warnings across all 600 Kindle-to-EPUB outputs**. [Content fidelity results](bench/FIDELITY.md#release-candidate-audit) · [Per-file conformance results](bench/KINDLE.md#release-candidate-conformance-audit)
 
-The Markdown roundtrip audit resolved all 26,185 chapter fragment links across 300 Gutenberg titles. Bookconv's targeted Markdown footnote fixture passed EPUBCheck with zero errors or warnings. Calibre 9.20.0 reported three unresolved fragments and two navigation warnings on that fixture. [Markdown roundtrip audit](bench/FIDELITY.md#markdown-roundtrip-links-and-footnotes)
+The release preserved **2,534 of 2,535** EPUB source images byte for byte and every reference image in the legacy MOBI corpus. The AZW3 byte-for-byte image rate was **90.43%** across all 300 inputs. SVG cover wrappers account for the difference. [Image retention and method](bench/FIDELITY.md#release-candidate-audit)
 
-The [audit of the timed builds](bench/FIDELITY.md#performance-build-baseline) found 99.98% EPUB text token retention and 100% text token retention on matched Kindle conversions. The audits also report byte-identical image retention. Layout and visual fidelity are outside these measurements.
+A separate release audit converted 300 Markdown manuscripts to EPUB. EPUBCheck reported zero errors or warnings, and all 26,185 chapter fragment links resolved. [Markdown roundtrip results](bench/markdown-roundtrip/CONFORMANCE.md#release-candidate-audit)
+
+The [audit of the timed builds](bench/FIDELITY.md#performance-build-baseline) found 99.98% EPUB text token retention and 100% text token retention on matched Kindle conversions. The measurements cover normalized text and image bytes. Page layout and visual similarity are outside their scope.
 
 ## What has been verified
 
 | Work | Evidence |
 | --- | --- |
 | Reproducible corpus | 300 Project Gutenberg titles across eight languages. The benchmark pins 300 EPUBs, 300 legacy MOBIs, and 300 standalone AZW3s by byte count and SHA-256. [Corpus and restore instructions](corpus/README.md) · [Kindle input checksums](bench/kindle-baseline/inputs.csv) |
-| EPUB conformance | Official EPUBCheck 5.4.0 found zero errors and zero warnings in all 600 bookconv Kindle-to-EPUB outputs. The run used the same bookconv binary and inputs as the Kindle performance benchmark. [Conformance results](bench/KINDLE.md#conformance-rerun) |
+| EPUB conformance | Official EPUBCheck 5.4.0 found zero errors and zero warnings in all 600 Kindle-to-EPUB outputs from the release candidate. [Conformance results](bench/KINDLE.md#release-candidate-conformance-audit) |
 | Nested tables of contents | EPUB navigation and NCX match the hierarchy in the original EPUB carried by a KindleGen fixture. NCX links resolve to existing chapters and anchors. [Fixture verification](tests/KINDLE.md) |
 | HUFF/CDIC | The XHTML bodies from a real compressed MOBI fixture match those from its uncompressed counterpart byte for byte. [Fixture verification](tests/KINDLE.md) |
 | MOBI/KF8 combo files | The combo fixture's XHTML matches the standalone KF8 rendition. Both split renditions preserve the original navigation hierarchy. [Fixture verification](tests/KINDLE.md) |

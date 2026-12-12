@@ -63,6 +63,19 @@ The [Calibre timings](README.md) describe the earlier benchmark builds. The fide
 
 [Per-file EPUBCheck results](kindle-fidelity/results.csv) · [Run metadata](kindle-fidelity/run.json) · [Summary](kindle-fidelity/summary.json)
 
+## Release candidate conformance audit
+
+Bookconv built from source commit `6ec21f9d9938f052042f246c8668725def8b8d48` converted all 600 pinned Kindle editions to EPUB. The binary SHA-256 was `4f54718c0d052d354b8fadb68dc6d020e261f53654e4ccb5421e2869c808aae9`. The frozen audit source has `src` Git tree `6cc77e81fe709a2f3b61df61263bfd183fc92679`. Official EPUBCheck 5.4.0 marked every output valid with **zero warnings, errors, or fatal errors**.
+
+| Edition | Converted | EPUBCheck valid | Warnings | Errors |
+| --- | ---: | ---: | ---: | ---: |
+| Legacy MOBI | 300 / 300 | 300 | 0 | 0 |
+| KF8/AZW3 | 300 / 300 | 300 | 0 | 0 |
+
+The corpus manifest pins all 600 inputs by SHA-256. The [run metadata](kindle-release/run.json) records the converter, EPUBCheck, and input hashes. [Per-input results](kindle-release/results.csv) · [Summary](kindle-release/summary.json) · [Content fidelity audit](FIDELITY.md#release-candidate-audit)
+
+Conversions and validation ran alongside other work. Their recorded elapsed times are audit metadata and do not replace the sequential [performance benchmark](README.md).
+
 ## Integrated build
 
 Bookconv built from `bc8f0f4` converted all 600 pinned Kindle editions. EPUBCheck 5.4.0 reported zero warnings or errors in all 600 outputs. The cover check found all 300 KF8 covers pointing to the original packaged JPEG. The legacy MOBI source-offset audit found zero missing or misplaced anchors across 29,723 targets.

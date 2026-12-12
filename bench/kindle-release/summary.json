@@ -1,0 +1,34 @@
+{
+  "legacy": {
+    "kind": {
+      "MOBI (old format)": 300
+    },
+    "compression": {
+      "PalmDOC": 300
+    },
+    "conversion": {
+      "ok": 300
+    },
+    "epubcheck": {
+      "valid": 300
+    },
+    "error_code_by_files": {},
+    "fatal_code_by_files": {}
+  },
+  "kf8": {
+    "kind": {
+      "AZW3 (KF8)": 300
+    },
+    "compression": {
+      "PalmDOC": 300
+    },
+    "conversion": {
+      "ok": 300
+    },
+    "epubcheck": {
+      "valid": 300
+    },
+    "error_code_by_files": {},
+    "fatal_code_by_files": {}
+  }
+}
