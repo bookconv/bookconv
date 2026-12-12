@@ -113,7 +113,11 @@ On **300 EPUB → Kobo KEPUB** conversions, all three tools finished every input
 
 On **110 complex Kindle inputs → EPUB**, Bookconv completed all conversions. Calibre completed **106/110** with its default EPUB 2 settings. Across the successful pairs, Calibre took **42.4× as long on AZW3**, **42.5× on legacy MOBI**, and **33.8× on MOBI + KF8**. Median peak memory was **10.6–11.1 MiB** for Bookconv and **131.9–138.0 MiB** for Calibre. [Complex Kindle benchmark and per-file results](bench/complex/README.md#current-kindle-comparison-against-calibre)
 
+With Calibre explicitly configured to write **EPUB 3** on the same complex Kindle corpus, its total time was **19.5× to 26.3×** Bookconv’s across the successful pairs. EPUBCheck found zero errors in **106/110** Bookconv outputs and **32/106** Calibre outputs. Calibre converted all four failed JLREQ editions in a separate retry with size-based splitting disabled. [EPUB 3 comparison](bench/complex/README.md#calibre-epub-3-comparison)
+
 ## Content fidelity
+
+Bookconv restores both branches of the legacy KF8 content switch in the two Hefty Water editions. Both outputs match the source chapter’s normalized text order and are free of EPUBCheck errors. [KF8 switch fidelity](bench/complex/README.md#kf8-switches-and-the-hefty-water-sample)
 
 The complex-layout audit produced clean EPUBCheck results on **47/47** EPUB → Markdown → EPUB round trips. All **110** Kindle → EPUB conversions completed with no new EPUBCheck errors. Four outputs carried errors already present in their source EPUBs. Chromium matched every pixel in three SVG page comparisons, including a page with embedded regular and italic fonts. [Complex-layout audit and known limits](bench/complex/README.md#current-integration)
 

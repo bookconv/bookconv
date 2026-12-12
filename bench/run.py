@@ -169,7 +169,8 @@ def measure(command, log_path, timeout):
 
 
 def convert(tool, binary, book, input_path, scratch, run_dir, repeat, position, timeout, *,
-            plain_export=False, omit_image_descriptions=False, htmlz_export=False, mobi_export=False, azw3_export=False, docx_export=False, kepub_export=False, keep_outputs=False):
+            plain_export=False, omit_image_descriptions=False, htmlz_export=False, mobi_export=False, azw3_export=False, docx_export=False, kepub_export=False, keep_outputs=False,
+            calibre_epub_version=None):
     edition = book.get("edition")
     markdown_output = {"bookconv": "output.md", "calibre": "output.txt"}
     markdown_input = input_path.suffix == ".md"
@@ -198,6 +199,8 @@ def convert(tool, binary, book, input_path, scratch, run_dir, repeat, position, 
         command = [binary, "--kepubify", str(temporary_input)]
     else:
         command = [binary, str(input_path), str(output)]
+        if calibre_epub_version is not None:
+            command.extend(["--epub-version", calibre_epub_version])
         if markdown_input:
             command.extend(["--formatting-type", "markdown", "--paragraph-type", "off",
                             "--markdown-extensions", "footnotes,tables,toc,fenced_code,attr_list",
@@ -323,6 +326,8 @@ def main():
     parser.add_argument("--bookconv", default=str(ROOT / "target/release/bookconv"))
     calibre = "/Applications/calibre.app/Contents/MacOS/ebook-convert"
     parser.add_argument("--calibre", default=shutil.which("ebook-convert") or calibre)
+    parser.add_argument("--calibre-epub-version", choices=("2", "3"),
+                        help="request a Calibre EPUB version for a Kindle import benchmark")
     parser.add_argument("--calibre-debug", default=shutil.which("calibre-debug") or str(Path(calibre).with_name("calibre-debug")))
     route = parser.add_mutually_exclusive_group()
     route.add_argument("--complex-kindle", action="store_true", help="convert the complex corpus Kindle editions to EPUB")
@@ -349,6 +354,8 @@ def main():
     parser.add_argument("--limit", type=int, help="benchmark only the first N manifest entries")
     args = parser.parse_args()
     kindle_export = args.kindle or args.complex_kindle
+    if args.calibre_epub_version and not kindle_export:
+        parser.error("--calibre-epub-version requires a Kindle import route")
     kindle_editions = COMPLEX_KINDLE_EDITIONS if args.complex_kindle else KINDLE_EDITIONS
     plain_export = args.txt_export or args.txt_export_corpus
     if args.omit_image_descriptions and not plain_export:
@@ -441,6 +448,8 @@ def main():
         metadata["publisher_manifest_sha256"] = sha256(COMPLEX_MANIFEST)
     if kindle_export:
         metadata["output_format"] = "EPUB"
+        if args.calibre_epub_version:
+            metadata["calibre_epub_version"] = int(args.calibre_epub_version)
         metadata["input_counts"] = {
             name: sum(book["edition"] == edition for book in books)
             for edition, name in kindle_editions.items()
@@ -490,7 +499,8 @@ def main():
                                       htmlz_export=args.htmlz_export, mobi_export=args.mobi_export,
                                       azw3_export=args.azw3_export,
                                       docx_export=args.docx_export, kepub_export=args.kepub_export,
-                                      keep_outputs=args.keep_outputs)
+                                      keep_outputs=args.keep_outputs,
+                                      calibre_epub_version=args.calibre_epub_version)
                     writer.writerow(row)
                     stream.flush()
                     rows.append(row)
