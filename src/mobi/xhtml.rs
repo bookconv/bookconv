@@ -11,6 +11,222 @@ const VOID: &[&str] = &[
 /// Elements dropped together with everything inside them.
 const DROP: &[&str] = &["guide", "reference", "title", "meta", "link", "base", "script"];
 
+const BLOCK: &[&str] = &[
+    "address", "blockquote", "center", "dd", "div", "dl", "dt", "form", "h1", "h2", "h3", "h4",
+    "h5", "h6", "hr", "li", "ol", "p", "pre", "table", "tbody", "td", "th", "tr", "ul",
+];
+const TEXT_BLOCK: &[&str] = &[
+    "p", "div", "blockquote", "h1", "h2", "h3", "h4", "h5", "h6", "li", "span",
+];
+/// Attributes that HTML5 no longer allows and that carry nothing worth keeping.
+const OBSOLETE: &[&str] = &[
+    "cellpadding", "cellspacing", "hspace", "vspace", "bordercolor", "nowrap", "compact", "frame",
+    "rules", "noshade", "link", "vlink", "alink", "text", "background", "marginwidth",
+    "marginheight", "topmargin", "leftmargin", "summary", "char", "charoff", "axis", "language",
+];
+
+/// Does this subtree contain a block element? (Bounded so tag soup cannot make it slow.)
+fn has_block(node: &Handle) -> bool {
+    let mut stack: Vec<Handle> = node.children.borrow().iter().cloned().collect();
+    let mut budget = 400;
+    while let Some(n) = stack.pop() {
+        budget -= 1;
+        if budget == 0 {
+            return true;
+        }
+        if let NodeData::Element { name, .. } = &n.data {
+            if BLOCK.contains(&&*name.local) {
+                return true;
+            }
+            stack.extend(n.children.borrow().iter().cloned());
+        }
+    }
+    false
+}
+
+fn parent_is(node: &Handle, tag: &str) -> bool {
+    let weak = node.parent.take();
+    let hit = weak
+        .as_ref()
+        .and_then(|w| w.upgrade())
+        .map_or(false, |p| match &p.data {
+            NodeData::Element { name, .. } => &*name.local == tag,
+            _ => false,
+        });
+    node.parent.set(weak);
+    hit
+}
+
+/// A CSS length from an HTML attribute value: bare numbers become pixels.
+fn css_len(v: &str) -> Option<String> {
+    let v = v.trim();
+    if v.is_empty() || v.len() > 12 {
+        return None;
+    }
+    if v.chars().all(|c| c.is_ascii_digit() || c == '.' || c == '-') {
+        return v.parse::<f32>().ok().map(|_| format!("{v}px"));
+    }
+    let split = v.find(|c: char| !(c.is_ascii_digit() || c == '.' || c == '-'))?;
+    let (num, unit) = v.split_at(split);
+    let ok_unit = matches!(unit, "em" | "ex" | "px" | "pt" | "%" | "in" | "cm" | "mm" | "rem");
+    (num.parse::<f32>().is_ok() && ok_unit).then(|| v.to_string())
+}
+
+fn css_safe(v: &str) -> String {
+    v.chars()
+        .filter(|c| !matches!(c, ';' | '"' | '<' | '>' | '{' | '}' | '\\'))
+        .collect::<String>()
+        .trim()
+        .to_string()
+}
+
+/// Write one element's opening tag (without the closing `>`), returning the tag
+/// name actually used. Legacy tags and presentational attributes become modern
+/// tags with inline CSS so the result is valid XHTML5.
+fn open_tag(out: &mut String, tag: &str, node: &Handle, attrs: &[(String, String)]) -> String {
+    let mut css: Vec<String> = Vec::new();
+    let new_tag = match tag {
+        "font" | "big" | "tt" | "nobr" => {
+            match tag {
+                "big" => css.push("font-size:larger".into()),
+                "tt" => css.push("font-family:monospace".into()),
+                "nobr" => css.push("white-space:nowrap".into()),
+                _ => {}
+            }
+            if has_block(node) { "div" } else { "span" }
+        }
+        "center" => {
+            css.push("text-align:center".into());
+            "div"
+        }
+        "strike" => "s",
+        "acronym" => "abbr",
+        "dir" | "menu" => "ul",
+        other => other,
+    };
+    let has_id = attrs.iter().any(|(k, _)| k == "id");
+    let mut kept: Vec<(&str, String)> = Vec::new();
+    let mut style = String::new();
+    for (k, v) in attrs {
+        let (k, v) = (k.as_str(), v.trim());
+        match k {
+            "style" => style = v.to_string(),
+            "align" => {
+                let l = v.to_ascii_lowercase();
+                match (tag, l.as_str()) {
+                    ("img", "left") | ("img", "right") | ("table", "left") | ("table", "right") => {
+                        css.push(format!("float:{l}"))
+                    }
+                    ("img", "top") | ("img", "middle") | ("img", "bottom") => {
+                        css.push(format!("vertical-align:{l}"))
+                    }
+                    ("table", "center") => css.push("margin-left:auto;margin-right:auto".into()),
+                    (_, "left") | (_, "right") | (_, "center") | (_, "justify") => {
+                        css.push(format!("text-align:{l}"))
+                    }
+                    _ => {}
+                }
+            }
+            "valign" => {
+                let l = v.to_ascii_lowercase();
+                if matches!(l.as_str(), "top" | "middle" | "bottom" | "baseline") {
+                    css.push(format!("vertical-align:{l}"));
+                }
+            }
+            "width" | "height" => {
+                let digits = !v.is_empty() && v.chars().all(|c| c.is_ascii_digit());
+                if tag == "img" && digits {
+                    kept.push((k, v.to_string()));
+                } else if let Some(len) = css_len(v) {
+                    // In MOBI, width/height on text blocks mean first-line indent and top margin.
+                    let prop = match (TEXT_BLOCK.contains(&tag), k) {
+                        (true, "width") => "text-indent",
+                        (true, _) => "margin-top",
+                        (false, _) => k,
+                    };
+                    css.push(format!("{prop}:{len}"));
+                }
+            }
+            "bgcolor" => css.push(format!("background-color:{}", css_safe(v))),
+            "color" => css.push(format!("color:{}", css_safe(v))),
+            "face" => css.push(format!("font-family:{}", css_safe(v))),
+            "size" if tag == "font" => {
+                let size = match v {
+                    "1" => "x-small",
+                    "2" => "small",
+                    "3" => "medium",
+                    "4" => "large",
+                    "5" => "x-large",
+                    "6" | "7" => "xx-large",
+                    s if s.starts_with('+') => "larger",
+                    s if s.starts_with('-') => "smaller",
+                    _ => "",
+                };
+                if !size.is_empty() {
+                    css.push(format!("font-size:{size}"));
+                }
+            }
+            "size" if tag == "hr" || tag == "basefont" => {}
+            "border" => {
+                if let Ok(n) = v.parse::<u32>() {
+                    if n > 0 {
+                        css.push(format!("border:{n}px solid"));
+                    }
+                }
+            }
+            "clear" => {
+                let l = v.to_ascii_lowercase();
+                match l.as_str() {
+                    "left" | "right" | "both" => css.push(format!("clear:{l}")),
+                    "all" => css.push("clear:both".into()),
+                    _ => {}
+                }
+            }
+            "name" if tag == "a" => {
+                if !has_id && !v.is_empty() {
+                    kept.push(("id", v.to_string()));
+                }
+            }
+            "name"
+                if !matches!(
+                    tag,
+                    "input" | "select" | "textarea" | "button" | "map" | "param" | "form" | "meta"
+                        | "object" | "iframe"
+                ) => {}
+            // A numbered list item is only valid inside <ol>.
+            "value" if tag == "li" && !parent_is(node, "ol") => {}
+            "value"
+                if !matches!(
+                    tag,
+                    "li" | "input" | "option" | "button" | "param" | "data" | "meter" | "progress"
+                ) => {}
+            "type" if matches!(tag, "ul" | "li") => {}
+            k if OBSOLETE.contains(&k) => {}
+            _ => kept.push((k, v.to_string())),
+        }
+    }
+    let css: Vec<String> = css.into_iter().filter(|c| !c.ends_with(':')).collect();
+    if !css.is_empty() {
+        if !style.is_empty() && !style.trim_end().ends_with(';') {
+            style.push(';');
+        }
+        style.push_str(&css.join(";"));
+    }
+    if !style.is_empty() {
+        kept.push(("style", style));
+    }
+    out.push('<');
+    out.push_str(new_tag);
+    for (k, v) in kept {
+        out.push(' ');
+        out.push_str(k);
+        out.push_str("=\"");
+        push_escaped(out, &v, true);
+        out.push('"');
+    }
+    new_tag.to_string()
+}
+
 fn valid_name(s: &str) -> bool {
     let mut chars = s.chars();
     matches!(chars.next(), Some(c) if c.is_ascii_alphabetic() || c == '_')
@@ -89,27 +305,20 @@ pub fn body_xhtml(html: &str) -> String {
                 let keep = valid_name(tag);
                 let void = VOID.contains(&tag);
                 if keep {
-                    out.push('<');
-                    out.push_str(tag);
-                    let mut seen: Vec<String> = Vec::new();
+                    let mut list: Vec<(String, String)> = Vec::new();
                     for a in attrs.borrow().iter() {
                         let an: &str = &a.name.local;
-                        if !valid_name(an) || seen.iter().any(|s| s == an) {
-                            continue;
+                        if valid_name(an) && !list.iter().any(|(k, _)| k == an) {
+                            list.push((an.to_string(), a.value.to_string()));
                         }
-                        seen.push(an.to_string());
-                        out.push(' ');
-                        out.push_str(an);
-                        out.push_str("=\"");
-                        push_escaped(&mut out, &a.value, true);
-                        out.push('"');
                     }
+                    let new_tag = open_tag(&mut out, tag, &node, &list);
                     if void {
                         out.push_str("/>");
                         continue;
                     }
                     out.push('>');
-                    stack.push(Step::Close(tag.to_string()));
+                    stack.push(Step::Close(new_tag));
                 }
                 for c in node.children.borrow().iter().rev() {
                     stack.push(Step::Open(c.clone()));

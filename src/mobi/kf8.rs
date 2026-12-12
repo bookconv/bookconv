@@ -162,7 +162,7 @@ pub(super) fn build(c: &Container, main: &Header, h: &Header) -> Result<Publicat
     let pos_re = Regex::new(r"kindle:pos:fid:([0-9A-Va-v]+):off:([0-9A-Va-v]+)").unwrap();
     let embed_re =
         Regex::new(r#"kindle:embed:([0-9A-Va-v]+)(?:\?mime=[^"')\s]*)?"#).unwrap();
-    let aid_re = Regex::new(r#"\s+aid=(?:"[^"]*"|'[^']*')"#).unwrap();
+    let aid_re = Regex::new(r#"\s+(?:aid|cid)=(?:"[^"]*"|'[^']*')"#).unwrap();
     let rewrite = |text: &str, strip_aid: bool| -> String {
         let t = pos_re.replace_all(text, |m: &Captures| resolve(b32(&m[1]), b32(&m[2])));
         let t = embed_re.replace_all(&t, |m: &Captures| {

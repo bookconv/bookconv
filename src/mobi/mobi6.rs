@@ -67,7 +67,7 @@ pub(super) fn build(c: &Container, h: &Header) -> Result<Publication> {
     let mut last = 0;
     for (at, target) in inserts {
         marked.extend_from_slice(&raw[last..at]);
-        marked.extend_from_slice(format!("<a id=\"filepos{target}\"></a>").as_bytes());
+        marked.extend_from_slice(format!("<span id=\"filepos{target}\"></span>").as_bytes());
         last = at;
     }
     marked.extend_from_slice(&raw[last..]);
@@ -118,7 +118,7 @@ pub(super) fn build(c: &Container, h: &Header) -> Result<Publication> {
 
     // Point each link at the page that now holds its anchor.
     let part_name = |i: usize| format!("part{:04}.xhtml", i + 1);
-    let id_re = Regex::new(r#"<a id="filepos(\d+)""#).unwrap();
+    let id_re = Regex::new(r#"<span id="filepos(\d+)""#).unwrap();
     let mut home: HashMap<String, usize> = HashMap::new();
     for (i, b) in bodies.iter().enumerate() {
         for m in id_re.captures_iter(b) {

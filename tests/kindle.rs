@@ -124,10 +124,12 @@ fn old_mobi_to_epub() {
     let href = p1.split("href=\"").nth(2).unwrap().split('"').next().unwrap().to_string();
     assert!(href.starts_with("part0002.xhtml#filepos"), "{href}");
     let anchor = href.split('#').nth(1).unwrap();
-    assert!(p2.contains(&format!("<a id=\"{anchor}\"></a><h1>Two</h1>")), "{p2}");
+    assert!(p2.contains(&format!("<span id=\"{anchor}\"></span><h1>Two</h1>")), "{p2}");
     // Tag soup became well-formed XHTML.
     assert!(p1.contains("<br/>") && p1.contains("caf\u{e9}") && p1.contains("&amp;"));
-    assert!(p1.contains("</font>") && !p1.contains("filepos="));
+    // The obsolete <font size=3> became a styled span.
+    assert!(p1.contains("<span style=\"font-size:medium\">unclosed</span>"), "{p1}");
+    assert!(!p1.contains("<font") && !p1.contains("filepos="));
     assert!(p2.contains("src=\"images/img0001.png\"") && !p2.contains("recindex"));
 
     // Kindle straight to Markdown also works.
