@@ -1,0 +1,29 @@
+{
+  "platform": "macOS-27.0-arm64-arm-64bit-Mach-O",
+  "versions": {
+    "bookconv": "bookconv 0.1.0",
+    "calibre": "ebook-convert (calibre 9.20.0)\nCreated by: Kovid Goyal <kovid@kovidgoyal.net>",
+    "mobitool": "mobitool build: Dec 12 2026 21:44:03 (clang Apple LLVM 21.0.0 (clang-2100.3.34.2))\nlibmobi: 0.12",
+    "bookconv_epub": "bookconv 0.1.0"
+  },
+  "binary_sha256": {
+    "bookconv": "4f54718c0d052d354b8fadb68dc6d020e261f53654e4ccb5421e2869c808aae9",
+    "calibre": "c6710891e5a2806300d398c0c4b7fba3724dacb521f06e07fa75b8c7bc13a195",
+    "mobitool": "d82f601b833a12a423ba5d1dc7e1bca6ceb076985d6bb64ab2476846b1b519b1",
+    "bookconv_epub": "4f54718c0d052d354b8fadb68dc6d020e261f53654e4ccb5421e2869c808aae9"
+  },
+  "manifest_sha256": {
+    "manifest.csv": "0430d8e9cc769ca541b400b50d48bbc0379765087e64a532bb8370d37bc30870",
+    "inputs.csv": "6cfb50fb5930274b1ab85ffcd38d4cd6cf2e91480a1f8450ba4c16be3c8c2e68"
+  },
+  "parser_versions": {
+    "lxml": "6.0.2",
+    "markdown-it-py": "4.0.0",
+    "regex": "2026.1.15"
+  },
+  "limit_per_route": null,
+  "calibre_results_sha256": "a56a3c2caa2f78c2551ce85e1a1bcc961bf3a0ddbbb77265605e61bd674b9561",
+  "bookconv_source_revision": "6ec21f9d9938f052042f246c8668725def8b8d48",
+  "bookconv_source_tree_git_oid": "6cc77e81fe709a2f3b61df61263bfd183fc92679",
+  "reference_note": "Calibre results reused from the pinned baseline after executable, parser, manifest, and per-book source counts were checked by bench/fidelity.py."
+}

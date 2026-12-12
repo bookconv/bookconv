@@ -12,6 +12,22 @@ EPUBCheck also validated all 300 Bookconv roundtrip outputs. **256 passed with z
 
 To reproduce the link audit, use the updated build to run `bookconv batch corpus/books --to md --out <manuscripts>`. Convert that directory using both builds with `bookconv batch <manuscripts> --to epub --out <output>`, using a separate output directory for each build. Run `python3 bench/markdown_links.py <previous-output> <updated-output> links.csv`. The Rust test `markdown_chapters_share_references_and_footnotes` checks the fixture through the normal converter.
 
+## Release candidate audit
+
+Bookconv built from source commit `6ec21f9d9938f052042f246c8668725def8b8d48` converted all 900 pinned inputs. Its release binary has SHA-256 `4f54718c0d052d354b8fadb68dc6d020e261f53654e4ccb5421e2869c808aae9`. The recorded output token count matched the reference for every input. Its `src` Git tree is `6cc77e81fe709a2f3b61df61263bfd183fc92679`, allowing the frozen audit source to be matched to the merged release commit. Every normalized text token and five-token phrase was retained on all 900 inputs.
+
+| Route | Bookconv conversions | Paired with Calibre | Normalized text tokens | Five-token phrases | Byte-identical images, Bookconv / Calibre |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| EPUB → Markdown | 300 / 300 | 300 | 100% | 100% | 99.961% / 0% |
+| Legacy MOBI → EPUB | 300 / 300 | 299 | 100% | 100% | 100% / 89.407% |
+| AZW3 → EPUB | 300 / 300 | 300 | 100% | 100% | 90.431% / 80.861% |
+
+The lone Calibre failure was Gutenberg title 22167 on the legacy MOBI route. The Calibre scores were reused from the pinned baseline after the harness verified the Calibre and libmobi executable hashes, corpus hashes, parser versions, and per-input reference counts. Bookconv was converted and scored again from fresh source and Kindle references. [Per-input scores](fidelity-release/results.csv) · [Aggregate summary](fidelity-release/summary.json) · [Audit provenance](fidelity-release/run.json)
+
+The EPUB image score is 2,534 of 2,535 distinct manifest images across the 300 books. The remaining title border in Gutenberg 24366 appears only in the manifest. The AZW3 byte score includes one SVG cover wrapper per reference book that is replaced by a direct JPEG cover in Bookconv output. Byte retention does not measure rendered appearance, layout, navigation, font fidelity, or metadata. The [method](#method) and [observed differences](#observed-differences) explain these bounds.
+
+The audit ran alongside other builds and validations. The concurrent audit is not a performance benchmark. The earlier [speed benchmark](README.md) used separate sequential runs and different executable hashes.
+
 ## EPUB background image follow-up
 
 Bookconv built from `2b4c170` exported the CSS drop-cap illustration in Gutenberg title 38352 with its original bytes. EPUB-to-Markdown image retention increased from 2,533 to **2,534 of 2,535** manifest images (99.961%). The remaining asset is a title border in Gutenberg title 24366 that appears only in the package manifest.
