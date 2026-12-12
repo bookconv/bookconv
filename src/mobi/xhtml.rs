@@ -11,8 +11,10 @@ const VOID: &[&str] = &[
 /// Elements dropped together with everything inside them.
 const DROP: &[&str] = &[
     "guide", "reference", "title", "meta", "link", "base", "script", "style", "template",
-    "metadata", "dc-metadata", "x-metadata", "package", "manifest", "spine", "tours", "output",
-    "embeddedcover",
+    // Old Mobipocket files embed their package metadata in the text. Only the
+    // innermost containers are dropped with their content: in tag soup an outer
+    // <metadata> or <package> can be left open and end up wrapping the whole book.
+    "dc-metadata", "x-metadata", "output", "embeddedcover",
 ];
 /// Unknown containers whose content is kept but separated from its neighbours
 /// by spaces, so words on either side do not run together.

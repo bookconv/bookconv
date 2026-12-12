@@ -354,3 +354,50 @@ fn palmdoc_reading_position_is_not_mistaken_for_drm() {
     assert!(page.contains("<p>Line one</p>"), "{page}");
     assert!(page.contains("<p>Line two mentions &lt;br&gt; and &lt;p&gt; in passing</p>"), "{page}");
 }
+
+#[test]
+fn text_wrapped_by_an_unclosed_metadata_tag_is_kept() {
+    // Old Mobipocket files embed OPF metadata; the outer tag can be left open,
+    // so the parser nests the whole book inside it.
+    let (_, p) = convert_text(
+        "metadata",
+        b"<html><body><metadata><dc-metadata>Title Junk</dc-metadata></metadata>\
+<metadata href=\"x.htm\"><h1>Real heading</h1><p>Real text.</p></body></html>",
+    );
+    assert!(p.contains("<h1>Real heading</h1>") && p.contains("<p>Real text.</p>"), "{p}");
+    assert!(!p.contains("Title Junk") && !p.contains("<metadata"), "{p}");
+}
+
+#[test]
+fn a_dictionary_sized_book_is_grouped_and_its_links_still_resolve() {
+    // 2,100 one-line entries, each ending in a page break, with a link from
+    // the first entry to entry 2000.
+    let mut text = String::from("<html><body><p><a filepos=XXXXXXXXXX>jump</a></p><mbp:pagebreak/>");
+    let mut target = 0;
+    for i in 0..2100 {
+        if i == 2000 {
+            target = text.len();
+        }
+        text.push_str(&format!("<h3>Entry {i}</h3><p>Definition {i}.</p><mbp:pagebreak/>"));
+    }
+    text.push_str("</body></html>");
+    let text = text.replace("XXXXXXXXXX", &format!("{target:010}"));
+    let (epub, first) = convert_text("grouped", text.as_bytes());
+
+    let files = Book::open(&epub).unwrap().spine.len();
+    assert!(files > 1 && files < 60, "{files} files");
+    let href = first.split("href=\"").nth(2).unwrap().split('"').next().unwrap().to_string();
+    let (file, anchor) = href.split_once('#').expect("link has no anchor");
+    let page = read_zip(&epub, &format!("OEBPS/{file}"));
+    assert!(page.contains(&format!("<span id=\"{anchor}\"></span><h3>Entry 2000</h3>")), "{href}");
+    // Every entry and every page break is still there.
+    let mut entries = 0;
+    let mut breaks = 0;
+    for i in 1..=files {
+        let p = read_zip(&epub, &format!("OEBPS/part{i:04}.xhtml"));
+        entries += p.matches("<h3>Entry ").count();
+        breaks += p.matches("page-break-before:always").count();
+    }
+    assert_eq!(entries, 2100);
+    assert_eq!(breaks + files, 2101);
+}
