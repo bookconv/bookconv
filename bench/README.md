@@ -1,6 +1,6 @@
 # Conversion benchmarks
 
-See [content fidelity](FIDELITY.md) for the text and image retention comparison and [Kindle corpus and EPUBCheck](KINDLE.md) for the paired Gutenberg Kindle editions and output conformance results.
+See [content fidelity](FIDELITY.md) for the text and image retention comparison and [Kindle corpus and EPUBCheck](KINDLE.md) for the paired Gutenberg Kindle editions and output conformance results. The [complex-layout corpus](complex/README.md) covers books that are not Gutenberg editions (fixed layout, MathML, vertical text, footnotes, large tables, code) and lists what still goes wrong on them.
 
 Run from the repository root with Python 3.10 or later on macOS or Linux. Build bookconv in release mode and install [Calibre](https://calibre-ebook.com/download) for its `ebook-convert` CLI.
 
