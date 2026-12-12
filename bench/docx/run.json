@@ -1,0 +1,21 @@
+{
+  "started_at_utc": "2026-12-12T20:12:18.130322+00:00",
+  "platform": "macOS-27.0-arm64-arm-64bit-Mach-O",
+  "tools": {
+    "bookconv": "bookconv 0.1.0",
+    "calibre": "ebook-convert (calibre 9.20.0)\nCreated by: Kovid Goyal <kovid@kovidgoyal.net>"
+  },
+  "binary_sha256": {
+    "bookconv": "1355974b9d22121ed19f6a7e072d34ecd8c0fb26e7574ccb65bf2e55c090c50c",
+    "calibre": "c6710891e5a2806300d398c0c4b7fba3724dacb521f06e07fa75b8c7bc13a195"
+  },
+  "manifest_sha256": "6b3bff7d00c2fc5f0c96255702b2c23a8822800feeb13f2667ed09785a95f3c7",
+  "books": 2,
+  "repeats": 5,
+  "timeout_seconds": 120,
+  "input_format": "DOCX",
+  "output_format": "EPUB",
+  "bookconv_source": "2a1b024cc4cfd1176681c9e7d459fda2a726d16e",
+  "cpu": "Apple M4",
+  "background_load": "The host was shared with other workloads. The two-document run was sequential and alternated tool order."
+}

@@ -1,5 +1,5 @@
 use anyhow::{bail, Context, Result};
-use bookconv::{convert_file, epub::Book, md2epub::Options, mobi, Format};
+use bookconv::{convert_file, docx, epub::Book, md2epub::Options, mobi, Format};
 use clap::{Parser, Subcommand, ValueEnum};
 use rayon::prelude::*;
 use std::path::{Path, PathBuf};
@@ -14,17 +14,17 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Cmd {
-    /// Convert one file (EPUB, Markdown, or Kindle MOBI/AZW/AZW3 as input)
+    /// Convert one file (EPUB, Markdown, DOCX, or Kindle MOBI/AZW/AZW3 as input)
     Convert {
         input: PathBuf,
         output: PathBuf,
-        /// Book title (Markdown to EPUB only)
+        /// Book title (Markdown or DOCX to EPUB)
         #[arg(long)]
         title: Option<String>,
-        /// Author name (Markdown to EPUB only)
+        /// Author name (Markdown or DOCX to EPUB)
         #[arg(long)]
         author: Option<String>,
-        /// Language code such as en or hi (Markdown to EPUB only)
+        /// Language code such as en or hi (Markdown or DOCX to EPUB)
         #[arg(long)]
         lang: Option<String>,
     },
@@ -41,7 +41,7 @@ enum Cmd {
         #[arg(long)]
         force: bool,
     },
-    /// Show metadata for an EPUB or Kindle book
+    /// Show metadata for an EPUB, DOCX, or Kindle book
     Info { file: PathBuf },
 }
 
@@ -95,19 +95,44 @@ fn run(cli: Cli) -> Result<()> {
 }
 
 fn info(file: &Path) -> Result<()> {
+    if Format::from_path(file) == Some(Format::Docx) {
+        let book = docx::read(file, &Options::default())?;
+        println!("File:       {}", file.display());
+        println!("Format:     DOCX");
+        println!("Title:      {}", book.title);
+        println!("Author:     {}", book.authors.join(", "));
+        println!("Language:   {}", book.language);
+        println!("Headings:   {}", book.toc.len());
+        println!("Images:     {}", book.resources.len());
+        return Ok(());
+    }
     if Format::from_path(file) == Some(Format::Kindle) {
         let i = mobi::info(file)?;
         let size = std::fs::metadata(file).map(|m| m.len()).unwrap_or(0);
         println!("File:        {}", file.display());
-        println!("Title:       {}", if i.title.is_empty() { "-" } else { &i.title });
+        println!(
+            "Title:       {}",
+            if i.title.is_empty() { "-" } else { &i.title }
+        );
         println!(
             "Author:      {}",
-            if i.authors.is_empty() { "-".to_string() } else { i.authors.join(", ") }
+            if i.authors.is_empty() {
+                "-".to_string()
+            } else {
+                i.authors.join(", ")
+            }
         );
         println!("Language:    {}", i.language);
         println!("Format:      {}", i.kind);
         println!("Compression: {}", i.compression);
-        println!("DRM:         {}", if i.drm { "yes (cannot be converted)" } else { "no" });
+        println!(
+            "DRM:         {}",
+            if i.drm {
+                "yes (cannot be converted)"
+            } else {
+                "no"
+            }
+        );
         println!("Text blocks: {}", i.text_records);
         println!("Images:      {}", i.images);
         println!("Size:        {:.1} KB", size as f64 / 1024.0);
@@ -127,7 +152,10 @@ fn info(file: &Path) -> Result<()> {
         }
     );
     println!("Language:   {}", book.language.clone().unwrap_or_else(dash));
-    println!("Identifier: {}", book.identifier.clone().unwrap_or_else(dash));
+    println!(
+        "Identifier: {}",
+        book.identifier.clone().unwrap_or_else(dash)
+    );
     println!("EPUB:       {}", book.version.clone().unwrap_or_else(dash));
     println!("Chapters:   {}", book.spine.len());
     println!("Images:     {}", book.image_count());
@@ -151,7 +179,10 @@ fn collect(dir: &Path, want: &[Format], found: &mut Vec<PathBuf>) -> Result<()> 
 
 fn batch(dir: &Path, to: Target, out: Option<&Path>, force: bool) -> Result<()> {
     let (sources, target): (&[Format], Format) = match to {
-        Target::Epub => (&[Format::Markdown, Format::Kindle], Format::Epub),
+        Target::Epub => (
+            &[Format::Markdown, Format::Kindle, Format::Docx],
+            Format::Epub,
+        ),
         Target::Md => (&[Format::Epub, Format::Kindle], Format::Markdown),
     };
     let mut files = Vec::new();

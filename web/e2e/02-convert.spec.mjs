@@ -3,7 +3,7 @@ import { existsSync } from "node:fs";
 import path from "node:path";
 import {
   test, expect, openApp, addFiles, rowFor, rows, waitForDetails, convertRow, saveDownload, isZip, zipEntries,
-  bookInfo, sizePattern, sizeOf, showDetails, EPUBS, KINDLE, NO_KINDLE,
+  bookInfo, sizePattern, sizeOf, showDetails, EPUBS, KINDLE, NO_KINDLE, REPO,
 } from "./helpers.mjs";
 
 test("EPUB: real metadata, convert, and a real download", async ({ page, tmp }) => {
@@ -41,6 +41,20 @@ test("EPUB: real metadata, convert, and a real download", async ({ page, tmp }) 
   const entries = await zipEntries(got.file);
   expect(entries).toContain(`${book.stem}.md`);
   expect(entries.some((e) => e.startsWith(`${book.stem}_images/`) && e.length > `${book.stem}_images/`.length)).toBe(true);
+});
+
+test("DOCX upload shows metadata and downloads an EPUB", async ({ page, tmp }) => {
+  const name = "field-journal.docx";
+  await openApp(page);
+  await addFiles(page, path.join(REPO, "tests", "fixtures", name));
+  const row = rowFor(page, name);
+  await expect(row).toHaveAttribute("data-status", "ready");
+  await expect(row.locator("h3.row-title")).toHaveText("Field journal");
+  await expect(row.locator(".action button")).toHaveText("Convert to EPUB");
+  await convertRow(row);
+  const link = row.getByRole("link", { name: "Download field-journal.epub" });
+  const got = await saveDownload(page, tmp, () => link.click());
+  expect((await zipEntries(got.file))).toContain("OEBPS/document.xhtml");
 });
 
 test("Markdown -> EPUB with details, then the EPUB read back shows the title", async ({ page, tmp }) => {

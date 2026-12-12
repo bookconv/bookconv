@@ -1,6 +1,6 @@
 # Bookconv
 
-Convert EPUB, Markdown, and DRM-free Kindle ebooks on your computer. The CLI supports single books and parallel folder conversion.
+Convert EPUB, Markdown, Word documents, and DRM-free Kindle ebooks on your computer. The CLI supports single books and parallel folder conversion.
 
 ## Download and install
 
@@ -24,9 +24,12 @@ Run these commands from the extracted folder. In Windows PowerShell, replace `./
 | --- | --- |
 | EPUB | Markdown |
 | Markdown (`.md`, `.markdown`) | EPUB |
+| Word (`.docx`) | EPUB |
 | Compatible DRM-free Kindle MOBI, AZW, AZW3, and PRC | EPUB or Markdown |
 
-`info` reads EPUB and Kindle metadata. Markdown exports with illustrations use a companion image folder.
+DOCX import is available when [building the current source](DEVELOPMENT.md#build-from-source). Run `bookconv convert manuscript.docx manuscript.epub` with that build. The v0.1.0 archives predate DOCX support.
+
+`info` reads EPUB, DOCX, and Kindle metadata. Markdown exports with illustrations use a companion image folder.
 
 ## Browser interface
 
@@ -42,9 +45,10 @@ Open the address printed in your terminal, usually `http://127.0.0.1:4173/`. Kee
 
 ## Limitations
 
-- KFX, AZW4, PDF, and DOCX are unsupported. Bookconv cannot convert DRM-protected books or write Kindle formats.
+- KFX, AZW4, and PDF are unsupported. Bookconv cannot convert DRM-protected books or write Kindle or DOCX files.
 - Markdown exports drop ebook styles, embedded fonts, scripting, and complex layouts. CSS background images, standalone SVG artwork, media overlays, and interactive elements can be lost. Chapter navigation becomes document links and anchors, with missing destinations sometimes falling back to the start of a chapter.
 - Kindle-to-EPUB conversion rebuilds the EPUB. Legacy MOBI styling and pagination can change, and only recognized resource types are carried over. Some old PalmDoc inputs with legacy attributes or BMP images can still produce EPUBCheck errors.
+- DOCX import preserves the main story, heading navigation, common inline styles, links, numbered and bulleted lists, accessible image descriptions, tables with merged cells, and linked notes. It produces reflowable EPUB. Page layout, page headers and footers, embedded fonts, equations, and decorative picture bullets are outside this route’s current coverage.
 - Markdown-to-EPUB generates chapters from headings and applies its own stylesheet. Scripted and interactive manuscripts are outside the supported conversion profile. Use the CLI to include supported local images referenced by a Markdown manuscript.
 
 ## Verified benchmarks against Calibre
@@ -65,6 +69,8 @@ Calibre's default EPUB conversion hit a reproducible splitting error on Gutenber
 The timed paths use bookconv's own readers and exporters. EPUB chapters are read in spine order and rendered to Markdown with local image exports. The Kindle reader decodes MOBI or KF8 records into a publication, which the EPUB writer packages directly. Calibre runs only as the comparison tool. [EPUB reader](src/epub.rs) · [Kindle reader](src/mobi/mod.rs) · [EPUB writer](src/epubwrite.rs)
 
 [EPUB per-book results](bench/baseline/results.csv) · [Kindle per-book results](bench/kindle-performance/results.csv) · [Kindle summary](bench/kindle-performance/summary.json) · [Markdown per-book results](bench/markdown-performance/results.csv) · [Markdown run conditions](bench/markdown-performance/run.json)
+
+A separate DOCX-to-EPUB benchmark ran five conversions per tool on each of two documents. Both finished 10/10. Bookconv used **0.108 s** total wall time and **4.7 MiB** median peak RSS. Calibre used **22.762 s** and **133.4 MiB**. The 210.7× wall-time ratio describes those two files on a host with variable background load. [DOCX run and reproduction](bench/README.md#docx-to-epub) · [Raw DOCX measurements](bench/docx/results.csv)
 
 ## Content fidelity
 

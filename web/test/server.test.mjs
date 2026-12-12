@@ -7,7 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import { after, afterEach, before, describe, test } from "node:test";
 import {
-  BIN, BOOKS, KINDLE_SAMPLES, SERVER, WEB, run, startServer, api, raw, expectError, assertNoTempPath, field, unzip,
+  BIN, BOOKS, KINDLE_SAMPLES, REPO, SERVER, WEB, run, startServer, api, raw, expectError, assertNoTempPath, field, unzip,
 } from "./helpers.mjs";
 
 /** The same minimal MOBI 6 book that tests/kindle.rs builds: one text record, one image. */
@@ -325,6 +325,22 @@ describe("bookconv web server", () => {
     const { names } = await unzip(Buffer.from(await toMd.arrayBuffer()), scratch, "tiny.zip");
     assert.equal(names[0], "tiny.md");
     assert.ok(names.slice(1).every((n) => n.startsWith("tiny_images/")));
+  });
+
+  test("DOCX uploads expose metadata and convert to EPUB", async () => {
+    const input = await fs.readFile(path.join(REPO, "tests", "fixtures", "field-journal.docx"));
+    const name = "field-journal.DOCX";
+    const response = await api(srv, "info", { name }, input);
+    assert.equal(response.status, 200);
+    const info = await response.json();
+    assert.equal(info.format, "docx");
+    assert.deepEqual(info.targets, ["epub"]);
+    assert.equal(field(info, "Title"), "Field journal");
+    const converted = await api(srv, "convert", { name, to: "epub", title: "Edited journal" }, input);
+    assert.equal(converted.status, 200);
+    const epub = Buffer.from(await converted.arrayBuffer());
+    const epubInfo = await (await api(srv, "info", { name: "field-journal.epub" }, epub)).json();
+    assert.equal(field(epubInfo, "Title"), "Edited journal");
   });
 
   const sample = path.join(KINDLE_SAMPLES, "sample-ncx.mobi");

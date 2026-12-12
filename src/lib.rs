@@ -1,3 +1,4 @@
+pub mod docx;
 pub mod epub;
 pub mod epubwrite;
 pub mod md2epub;
@@ -13,6 +14,7 @@ use std::path::Path;
 pub enum Format {
     Epub,
     Markdown,
+    Docx,
     /// Kindle: MOBI, AZW, AZW3 (read only)
     Kindle,
 }
@@ -20,6 +22,7 @@ pub enum Format {
 impl Format {
     pub fn from_path(p: &Path) -> Option<Format> {
         match p.extension()?.to_str()?.to_lowercase().as_str() {
+            "docx" => Some(Format::Docx),
             "epub" => Some(Format::Epub),
             "md" | "markdown" => Some(Format::Markdown),
             "mobi" | "azw" | "azw3" | "prc" => Some(Format::Kindle),
@@ -28,6 +31,7 @@ impl Format {
     }
     pub fn extension(self) -> &'static str {
         match self {
+            Format::Docx => "docx",
             Format::Epub => "epub",
             Format::Markdown => "md",
             Format::Kindle => "azw3",
@@ -39,7 +43,7 @@ impl Format {
 pub fn convert_file(input: &Path, output: &Path, opts: &md2epub::Options) -> Result<String> {
     let from = Format::from_path(input).with_context(|| {
         format!(
-            "unsupported input type: {} (supported: .epub, .md, .mobi, .azw, .azw3)",
+            "unsupported input type: {} (supported: .epub, .md, .docx, .mobi, .azw, .azw3, .prc)",
             input.display()
         )
     })?;
@@ -95,8 +99,12 @@ pub fn convert_file(input: &Path, output: &Path, opts: &md2epub::Options) -> Res
             }
             Ok(s)
         }
-        (Format::Kindle, Format::Epub) => {
-            let book = mobi::read(input)?;
+        (Format::Kindle | Format::Docx, Format::Epub) => {
+            let book = if from == Format::Docx {
+                docx::read(input, opts)?
+            } else {
+                mobi::read(input)?
+            };
             epubwrite::write(&book, output)?;
             Ok(format!(
                 "{} parts, {} images",
@@ -124,6 +132,8 @@ pub fn convert_file(input: &Path, output: &Path, opts: &md2epub::Options) -> Res
             let _ = std::fs::remove_file(&tmp);
             result
         }
+        (_, Format::Docx) => bail!("writing DOCX is not supported yet"),
+        (Format::Docx, Format::Markdown) => bail!("DOCX input currently supports EPUB output"),
         (_, Format::Kindle) => bail!("writing Kindle formats is not supported yet"),
         _ => bail!(
             "nothing to do: input and output are both {}",
