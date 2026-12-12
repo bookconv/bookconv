@@ -86,6 +86,8 @@ On nine HTMLZ inputs, both tools completed **27/27** conversions. Bookconv took 
 
 On nine CBZ inputs, both tools completed **27/27** conversions. Bookconv took **0.355 s** total and used **4.3 MiB** median peak RSS. Calibre took **17.927 s** and used **105.1 MiB** with image processing disabled. Bookconv was **50.5× faster** on this run. Both preserved all **861** page images byte for byte in order. Bookconv produced fixed-layout EPUBs, and EPUBCheck reported zero errors and warnings across all nine outputs. [CBZ benchmark and reproduction](bench/README.md#cbz-to-epub) · [Per-file fidelity](bench/cbz/artwork.csv) · [EPUBCheck results for both tools](bench/cbz/epubcheck.csv)
 
+Both tools completed **36/36** conversions on each plain-text route across 12 Project Gutenberg titles. Bookconv took **1.107 s** for TXT → EPUB and **0.647 s** for EPUB → TXT, including process startup. Calibre took **104.660 s** and **55.950 s** on the same inputs, giving **94.5×** and **86.5×** wall-time ratios. Bookconv preserved every nonblank source line on import, and all 12 EPUBs passed EPUBCheck. [Plain-text benchmark and fidelity results](bench/README.md#plain-text-and-epub)
+
 ## Content fidelity
 
 The release audit converted all 900 pinned inputs and retained **100% of normalized text tokens and five-token phrases in every output**. EPUBCheck 5.4.0 reported **zero errors or warnings across all 600 Kindle-to-EPUB outputs**. [Content fidelity results](bench/FIDELITY.md#release-candidate-audit) · [Per-file conformance results](bench/KINDLE.md#release-candidate-conformance-audit)

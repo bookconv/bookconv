@@ -214,9 +214,17 @@ impl Book {
 
     /// Write UTF-8 text in spine order. Read each chapter once.
     pub fn write_plain_text(&mut self, mut output: impl Write) -> Result<usize> {
-        let chapters: Vec<_> = self.spine.iter().map(|&i| &self.manifest[i])
-            .filter(|item| item.media_type.contains("html") || item.media_type.is_empty() || item.media_type == "image/svg+xml")
-            .map(|item| item.path.clone()).collect();
+        let chapters: Vec<_> = self
+            .spine
+            .iter()
+            .map(|&i| &self.manifest[i])
+            .filter(|item| {
+                item.media_type.contains("html")
+                    || item.media_type.is_empty()
+                    || item.media_type == "image/svg+xml"
+            })
+            .map(|item| item.path.clone())
+            .collect();
         let prep = Prep::new();
         let mut sheets = HashMap::new();
         let mut written = 0;
@@ -226,9 +234,13 @@ impl Book {
                 .with_context(|| format!("cannot decode EPUB chapter {path}"))?;
             let mut styles = Styles::default();
             for href in prep.linked_css(&html) {
-                let css = sheets.entry(resolve(path, &href)).or_insert_with_key(|key| {
-                    self.read_bytes(key).ok().map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
-                });
+                let css = sheets
+                    .entry(resolve(path, &href))
+                    .or_insert_with_key(|key| {
+                        self.read_bytes(key)
+                            .ok()
+                            .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
+                    });
                 if let Some(css) = css {
                     styles.add_css(css);
                 }

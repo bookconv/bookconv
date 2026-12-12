@@ -1,0 +1,18 @@
+{
+  "started_at_utc": "2026-12-12T21:38:26.378783+00:00",
+  "platform": "macOS-27.0-arm64-arm-64bit-Mach-O",
+  "tools": {
+    "bookconv": "bookconv 0.1.0",
+    "calibre": "ebook-convert (calibre 9.20.0)\nCreated by: Kovid Goyal <kovid@kovidgoyal.net>"
+  },
+  "binary_sha256": {
+    "bookconv": "9d15425cce52133b6271a77c7c88ea77dd2dfa8eeeaa211e015aaa457844e8a8",
+    "calibre": "c6710891e5a2806300d398c0c4b7fba3724dacb521f06e07fa75b8c7bc13a195"
+  },
+  "manifest_sha256": "004b6e326580248a122a2dc3696cd7f5d2e951d36d031db72e8fd8fba9764500",
+  "books": 12,
+  "repeats": 3,
+  "timeout_seconds": 120,
+  "input_format": "TXT",
+  "output_format": "EPUB"
+}
