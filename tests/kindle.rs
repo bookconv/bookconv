@@ -1,0 +1,164 @@
+//! Builds a tiny old-format MOBI file in memory and converts it.
+
+use bookconv::{convert_file, epub::Book, md2epub::Options, mobi};
+use std::io::Read;
+use std::path::PathBuf;
+
+const PNG: &[u8] = &[
+    0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52,
+    0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1F, 0x15, 0xC4,
+    0x89, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9C, 0x63, 0x00, 0x01, 0x00, 0x00,
+    0x05, 0x00, 0x01, 0x0D, 0x0A, 0x2D, 0xB4, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE,
+    0x42, 0x60, 0x82,
+];
+
+fn tmp(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("bookconv-kindle-{}-{}", std::process::id(), name));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+fn put32(v: &mut [u8], o: usize, x: u32) {
+    v[o..o + 4].copy_from_slice(&x.to_be_bytes());
+}
+fn put16(v: &mut [u8], o: usize, x: u16) {
+    v[o..o + 2].copy_from_slice(&x.to_be_bytes());
+}
+
+/// A minimal uncompressed MOBI 6 book: one text record and one image.
+fn build_mobi(text: &[u8], encryption: u16) -> Vec<u8> {
+    let title = b"Tiny Book";
+    let author = b"A. Writer";
+    const HLEN: usize = 232;
+
+    let mut exth = Vec::new();
+    exth.extend_from_slice(b"EXTH");
+    exth.extend_from_slice(&((12 + 8 + author.len()) as u32).to_be_bytes());
+    exth.extend_from_slice(&1u32.to_be_bytes());
+    exth.extend_from_slice(&100u32.to_be_bytes());
+    exth.extend_from_slice(&((8 + author.len()) as u32).to_be_bytes());
+    exth.extend_from_slice(author);
+
+    let mut rec0 = vec![0u8; 16 + HLEN];
+    put16(&mut rec0, 0, 1); // no compression
+    put32(&mut rec0, 4, text.len() as u32);
+    put16(&mut rec0, 8, 1); // one text record
+    put16(&mut rec0, 10, 4096);
+    put16(&mut rec0, 12, encryption);
+    rec0[16..20].copy_from_slice(b"MOBI");
+    put32(&mut rec0, 20, HLEN as u32);
+    put32(&mut rec0, 24, 2);
+    put32(&mut rec0, 28, 65001);
+    put32(&mut rec0, 36, 6); // version
+    for o in (0x28..0x50).step_by(4) {
+        put32(&mut rec0, o, 0xffff_ffff);
+    }
+    put32(&mut rec0, 0x50, 2);
+    put32(&mut rec0, 0x54, (16 + HLEN + exth.len()) as u32);
+    put32(&mut rec0, 0x58, title.len() as u32);
+    put32(&mut rec0, 0x5c, 9);
+    put32(&mut rec0, 0x6c, 2); // first resource record
+    put32(&mut rec0, 0x80, 0x40); // EXTH present
+    put32(&mut rec0, 0xa8, 0xffff_ffff);
+    put32(&mut rec0, 0xf4, 0xffff_ffff); // no NCX index
+    rec0.extend_from_slice(&exth);
+    rec0.extend_from_slice(title);
+
+    let records: Vec<&[u8]> = vec![&rec0, text, PNG];
+    let mut out = vec![0u8; 78];
+    out[..9].copy_from_slice(b"Tiny_Book");
+    out[60..68].copy_from_slice(b"BOOKMOBI");
+    put16(&mut out, 76, records.len() as u16);
+    let mut offset = 78 + 8 * records.len();
+    for (i, r) in records.iter().enumerate() {
+        out.extend_from_slice(&(offset as u32).to_be_bytes());
+        out.extend_from_slice(&[0, 0, 0, i as u8]);
+        offset += r.len();
+    }
+    for r in records {
+        out.extend_from_slice(r);
+    }
+    out
+}
+
+fn sample_text() -> Vec<u8> {
+    let head = "<html><head><guide></guide></head><body><p>Hello <a filepos=XXXXXXXXXX>jump</a> &amp; caf\u{e9}<br><font size=3>unclosed</p><mbp:pagebreak/>";
+    let pos = head.len();
+    let head = head.replace("XXXXXXXXXX", &format!("{pos:010}"));
+    format!("{head}<h1>Two</h1><p><img recindex=\"00001\" hirecindex=\"00009\"></p></body></html>")
+        .into_bytes()
+}
+
+fn read_zip(path: &std::path::Path, name: &str) -> String {
+    let mut z = zip::ZipArchive::new(std::fs::File::open(path).unwrap()).unwrap();
+    let mut s = String::new();
+    z.by_name(name).unwrap().read_to_string(&mut s).unwrap();
+    s
+}
+
+#[test]
+fn old_mobi_to_epub() {
+    let dir = tmp("mobi6");
+    let src = dir.join("tiny.mobi");
+    std::fs::write(&src, build_mobi(&sample_text(), 0)).unwrap();
+
+    let info = mobi::info(&src).unwrap();
+    assert_eq!(info.title, "Tiny Book");
+    assert_eq!(info.authors, vec!["A. Writer".to_string()]);
+    assert_eq!(info.kind, "MOBI (old format)");
+    assert_eq!(info.images, 1);
+    assert!(!info.drm);
+
+    let epub = dir.join("tiny.epub");
+    convert_file(&src, &epub, &Options::default()).unwrap();
+    let book = Book::open(&epub).unwrap();
+    assert_eq!(book.title.as_deref(), Some("Tiny Book"));
+    assert_eq!(book.authors, vec!["A. Writer".to_string()]);
+    assert_eq!(book.spine.len(), 2);
+    assert_eq!(book.image_count(), 1);
+
+    let p1 = read_zip(&epub, "OEBPS/part0001.xhtml");
+    let p2 = read_zip(&epub, "OEBPS/part0002.xhtml");
+    // The byte-offset link now points at the page and anchor it meant.
+    let href = p1.split("href=\"").nth(2).unwrap().split('"').next().unwrap().to_string();
+    assert!(href.starts_with("part0002.xhtml#filepos"), "{href}");
+    let anchor = href.split('#').nth(1).unwrap();
+    assert!(p2.contains(&format!("<a id=\"{anchor}\"></a><h1>Two</h1>")), "{p2}");
+    // Tag soup became well-formed XHTML.
+    assert!(p1.contains("<br/>") && p1.contains("caf\u{e9}") && p1.contains("&amp;"));
+    assert!(p1.contains("</font>") && !p1.contains("filepos="));
+    assert!(p2.contains("src=\"images/img0001.png\"") && !p2.contains("recindex"));
+
+    // Kindle straight to Markdown also works.
+    let md = dir.join("tiny.md");
+    convert_file(&src, &md, &Options::default()).unwrap();
+    let text = std::fs::read_to_string(&md).unwrap();
+    assert!(text.contains("# Two") && text.contains("Hello"), "{text}");
+}
+
+#[test]
+fn drm_and_garbage_are_refused_clearly() {
+    let dir = tmp("refuse");
+    let drm = dir.join("locked.azw");
+    std::fs::write(&drm, build_mobi(&sample_text(), 2)).unwrap();
+    let err = format!("{:#}", convert_file(&drm, &dir.join("x.epub"), &Options::default()).err().unwrap());
+    assert!(err.contains("DRM-protected"), "{err}");
+    assert!(mobi::info(&drm).unwrap().drm);
+
+    let bad = dir.join("bad.mobi");
+    std::fs::write(&bad, vec![7u8; 500]).unwrap();
+    let err = format!("{:#}", mobi::read(&bad).err().unwrap());
+    assert!(err.contains("not a Kindle book"), "{err}");
+
+    // Truncating a real file anywhere must give an error or a book, never a crash.
+    let good = build_mobi(&sample_text(), 0);
+    for cut in (0..good.len()).step_by(7) {
+        let p = dir.join("cut.mobi");
+        std::fs::write(&p, &good[..cut]).unwrap();
+        let _ = mobi::read(&p);
+    }
+
+    let err = format!("{:#}", convert_file(&dir.join("a.epub"), &dir.join("a.azw3"), &Options::default()).err().unwrap());
+    assert!(err.contains("not supported yet"), "{err}");
+}

@@ -1,5 +1,5 @@
 use anyhow::{bail, Context, Result};
-use bookconv::{convert_file, epub::Book, md2epub::Options, Format};
+use bookconv::{convert_file, epub::Book, md2epub::Options, mobi, Format};
 use clap::{Parser, Subcommand, ValueEnum};
 use rayon::prelude::*;
 use std::path::{Path, PathBuf};
@@ -14,7 +14,7 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Cmd {
-    /// Convert one file (EPUB to Markdown, or Markdown to EPUB)
+    /// Convert one file (EPUB, Markdown, or Kindle MOBI/AZW/AZW3 as input)
     Convert {
         input: PathBuf,
         output: PathBuf,
@@ -41,7 +41,7 @@ enum Cmd {
         #[arg(long)]
         force: bool,
     },
-    /// Show metadata for an EPUB
+    /// Show metadata for an EPUB or Kindle book
     Info { file: PathBuf },
 }
 
@@ -95,6 +95,24 @@ fn run(cli: Cli) -> Result<()> {
 }
 
 fn info(file: &Path) -> Result<()> {
+    if Format::from_path(file) == Some(Format::Kindle) {
+        let i = mobi::info(file)?;
+        let size = std::fs::metadata(file).map(|m| m.len()).unwrap_or(0);
+        println!("File:        {}", file.display());
+        println!("Title:       {}", if i.title.is_empty() { "-" } else { &i.title });
+        println!(
+            "Author:      {}",
+            if i.authors.is_empty() { "-".to_string() } else { i.authors.join(", ") }
+        );
+        println!("Language:    {}", i.language);
+        println!("Format:      {}", i.kind);
+        println!("Compression: {}", i.compression);
+        println!("DRM:         {}", if i.drm { "yes (cannot be converted)" } else { "no" });
+        println!("Text blocks: {}", i.text_records);
+        println!("Images:      {}", i.images);
+        println!("Size:        {:.1} KB", size as f64 / 1024.0);
+        return Ok(());
+    }
     let book = Book::open(file)?;
     let size = std::fs::metadata(file).map(|m| m.len()).unwrap_or(0);
     let dash = || "-".to_string();
@@ -117,14 +135,14 @@ fn info(file: &Path) -> Result<()> {
     Ok(())
 }
 
-fn collect(dir: &Path, want: Format, found: &mut Vec<PathBuf>) -> Result<()> {
+fn collect(dir: &Path, want: &[Format], found: &mut Vec<PathBuf>) -> Result<()> {
     for entry in
         std::fs::read_dir(dir).with_context(|| format!("cannot read folder {}", dir.display()))?
     {
         let path = entry?.path();
         if path.is_dir() {
             collect(&path, want, found)?;
-        } else if Format::from_path(&path) == Some(want) {
+        } else if Format::from_path(&path).map_or(false, |f| want.contains(&f)) {
             found.push(path);
         }
     }
@@ -132,17 +150,17 @@ fn collect(dir: &Path, want: Format, found: &mut Vec<PathBuf>) -> Result<()> {
 }
 
 fn batch(dir: &Path, to: Target, out: Option<&Path>, force: bool) -> Result<()> {
-    let (source, target) = match to {
-        Target::Epub => (Format::Markdown, Format::Epub),
-        Target::Md => (Format::Epub, Format::Markdown),
+    let (sources, target): (&[Format], Format) = match to {
+        Target::Epub => (&[Format::Markdown, Format::Kindle], Format::Epub),
+        Target::Md => (&[Format::Epub, Format::Kindle], Format::Markdown),
     };
     let mut files = Vec::new();
-    collect(dir, source, &mut files)?;
+    collect(dir, sources, &mut files)?;
     files.sort();
     if files.is_empty() {
         bail!(
-            "no .{} files found under {}",
-            source.extension(),
+            "no files to convert to .{} found under {}",
+            target.extension(),
             dir.display()
         );
     }

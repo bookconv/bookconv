@@ -1,0 +1,138 @@
+//! Write a `Publication` as an EPUB 3 file.
+
+use crate::publication::Publication;
+use crate::util::{content_uuid, utc_now_iso, xml_escape};
+use anyhow::{Context, Result};
+use std::fs::File;
+use std::io::Write;
+use std::path::Path;
+use zip::write::SimpleFileOptions;
+use zip::{CompressionMethod, ZipWriter};
+
+pub fn write(book: &Publication, out: &Path) -> Result<()> {
+    anyhow::ensure!(!book.parts.is_empty(), "the book has no readable content");
+    let file =
+        File::create(out).with_context(|| format!("cannot create {}", out.display()))?;
+    let mut zip = ZipWriter::new(file);
+    let stored = SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
+    let deflated = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+
+    zip.start_file("mimetype", stored)?;
+    zip.write_all(b"application/epub+zip")?;
+    zip.start_file("META-INF/container.xml", deflated)?;
+    zip.write_all(
+        br#"<?xml version="1.0" encoding="UTF-8"?>
+<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
+  <rootfiles>
+    <rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/>
+  </rootfiles>
+</container>
+"#,
+    )?;
+
+    let uid = format!(
+        "urn:uuid:{}",
+        content_uuid(&[&book.title, &book.parts[0].xhtml])
+    );
+    let etitle = xml_escape(&book.title);
+    let elang = xml_escape(&book.language);
+
+    let mut opf = format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
+<package xmlns=\"http://www.idpf.org/2007/opf\" version=\"3.0\" unique-identifier=\"uid\" xml:lang=\"{elang}\">\n\
+<metadata xmlns:dc=\"http://purl.org/dc/elements/1.1/\">\n\
+<dc:identifier id=\"uid\">{uid}</dc:identifier>\n\
+<dc:title>{etitle}</dc:title>\n\
+<dc:language>{elang}</dc:language>\n"
+    );
+    for a in &book.authors {
+        opf.push_str(&format!("<dc:creator>{}</dc:creator>\n", xml_escape(a)));
+    }
+    if let Some(id) = &book.identifier {
+        opf.push_str(&format!("<dc:identifier>{}</dc:identifier>\n", xml_escape(id)));
+    }
+    opf.push_str(&format!(
+        "<meta property=\"dcterms:modified\">{}</meta>\n</metadata>\n<manifest>\n\
+<item id=\"nav\" href=\"nav.xhtml\" media-type=\"application/xhtml+xml\" properties=\"nav\"/>\n\
+<item id=\"ncx\" href=\"toc.ncx\" media-type=\"application/x-dtbncx+xml\"/>\n",
+        utc_now_iso()
+    ));
+    for (i, p) in book.parts.iter().enumerate() {
+        opf.push_str(&format!(
+            "<item id=\"p{}\" href=\"{}\" media-type=\"application/xhtml+xml\"/>\n",
+            i + 1,
+            xml_escape(&p.name)
+        ));
+    }
+    for (i, s) in book.styles.iter().enumerate() {
+        opf.push_str(&format!(
+            "<item id=\"s{}\" href=\"{}\" media-type=\"{}\"/>\n",
+            i + 1,
+            xml_escape(&s.name),
+            s.media_type
+        ));
+    }
+    for (i, r) in book.resources.iter().enumerate() {
+        opf.push_str(&format!(
+            "<item id=\"r{}\" href=\"{}\" media-type=\"{}\"{}/>\n",
+            i + 1,
+            xml_escape(&r.name),
+            r.media_type,
+            if r.cover { " properties=\"cover-image\"" } else { "" }
+        ));
+    }
+    opf.push_str("</manifest>\n<spine toc=\"ncx\">\n");
+    for i in 0..book.parts.len() {
+        opf.push_str(&format!("<itemref idref=\"p{}\"/>\n", i + 1));
+    }
+    opf.push_str("</spine>\n</package>\n");
+    zip.start_file("OEBPS/content.opf", deflated)?;
+    zip.write_all(opf.as_bytes())?;
+
+    let fallback = vec![(book.title.clone(), book.parts[0].name.clone())];
+    let toc = if book.toc.is_empty() { &fallback } else { &book.toc };
+    let mut nav = format!(
+        "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<!DOCTYPE html>\n\
+<html xmlns=\"http://www.w3.org/1999/xhtml\" xmlns:epub=\"http://www.idpf.org/2007/ops\" lang=\"{elang}\">\n\
+<head><meta charset=\"utf-8\"/><title>{etitle}</title></head>\n<body>\n\
+<nav epub:type=\"toc\" id=\"toc\"><h1>Contents</h1><ol>\n"
+    );
+    let mut ncx = format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
+<ncx xmlns=\"http://www.daisy.org/z3986/2005/ncx/\" version=\"2005-1\">\n\
+<head><meta name=\"dtb:uid\" content=\"{uid}\"/></head>\n\
+<docTitle><text>{etitle}</text></docTitle>\n<navMap>\n"
+    );
+    for (i, (label, href)) in toc.iter().enumerate() {
+        let (l, h) = (xml_escape(label), xml_escape(href));
+        nav.push_str(&format!("<li><a href=\"{h}\">{l}</a></li>\n"));
+        ncx.push_str(&format!(
+            "<navPoint id=\"n{0}\" playOrder=\"{0}\"><navLabel><text>{1}</text></navLabel>\
+<content src=\"{2}\"/></navPoint>\n",
+            i + 1,
+            l,
+            h
+        ));
+    }
+    nav.push_str("</ol></nav>\n</body>\n</html>\n");
+    ncx.push_str("</navMap>\n</ncx>\n");
+    zip.start_file("OEBPS/nav.xhtml", deflated)?;
+    zip.write_all(nav.as_bytes())?;
+    zip.start_file("OEBPS/toc.ncx", deflated)?;
+    zip.write_all(ncx.as_bytes())?;
+
+    for p in &book.parts {
+        zip.start_file(format!("OEBPS/{}", p.name), deflated)?;
+        zip.write_all(p.xhtml.as_bytes())?;
+    }
+    for s in &book.styles {
+        zip.start_file(format!("OEBPS/{}", s.name), deflated)?;
+        zip.write_all(s.content.as_bytes())?;
+    }
+    for r in &book.resources {
+        zip.start_file(format!("OEBPS/{}", r.name), stored)?;
+        zip.write_all(&r.data)?;
+    }
+    zip.finish()?;
+    Ok(())
+}

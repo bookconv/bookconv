@@ -1,5 +1,8 @@
 pub mod epub;
+pub mod epubwrite;
 pub mod md2epub;
+pub mod mobi;
+pub mod publication;
 pub mod util;
 
 use anyhow::{bail, Context, Result};
@@ -9,6 +12,8 @@ use std::path::Path;
 pub enum Format {
     Epub,
     Markdown,
+    /// Kindle: MOBI, AZW, AZW3 (read only)
+    Kindle,
 }
 
 impl Format {
@@ -16,6 +21,7 @@ impl Format {
         match p.extension()?.to_str()?.to_lowercase().as_str() {
             "epub" => Some(Format::Epub),
             "md" | "markdown" => Some(Format::Markdown),
+            "mobi" | "azw" | "azw3" | "prc" => Some(Format::Kindle),
             _ => None,
         }
     }
@@ -23,6 +29,7 @@ impl Format {
         match self {
             Format::Epub => "epub",
             Format::Markdown => "md",
+            Format::Kindle => "azw3",
         }
     }
 }
@@ -31,7 +38,7 @@ impl Format {
 pub fn convert_file(input: &Path, output: &Path, opts: &md2epub::Options) -> Result<String> {
     let from = Format::from_path(input).with_context(|| {
         format!(
-            "unsupported input type: {} (supported: .epub, .md)",
+            "unsupported input type: {} (supported: .epub, .md, .mobi, .azw, .azw3)",
             input.display()
         )
     })?;
@@ -87,6 +94,33 @@ pub fn convert_file(input: &Path, output: &Path, opts: &md2epub::Options) -> Res
             }
             Ok(s)
         }
+        (Format::Kindle, Format::Epub) => {
+            let book = mobi::read(input)?;
+            epubwrite::write(&book, output)?;
+            Ok(format!(
+                "{} parts, {} images",
+                book.parts.len(),
+                book.resources.len()
+            ))
+        }
+        (Format::Kindle, Format::Markdown) => {
+            // Go through a temporary EPUB so both paths share one Markdown exporter.
+            let book = mobi::read(input)?;
+            let nanos = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.subsec_nanos())
+                .unwrap_or(0);
+            let tmp = std::env::temp_dir().join(format!(
+                "bookconv-{}-{}.epub",
+                std::process::id(),
+                nanos
+            ));
+            epubwrite::write(&book, &tmp)?;
+            let result = convert_file(&tmp, output, opts);
+            let _ = std::fs::remove_file(&tmp);
+            result
+        }
+        (_, Format::Kindle) => bail!("writing Kindle formats is not supported yet"),
         _ => bail!(
             "nothing to do: input and output are both {}",
             from.extension()

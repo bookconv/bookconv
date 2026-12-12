@@ -1,0 +1,237 @@
+//! KF8 (AZW3): rebuild the original XHTML files from skeletons and fragments,
+//! and turn `kindle:` links back into ordinary file links.
+
+use super::index::read_index;
+use super::{first_resource, metadata, raw_text, resources, u32be, Container, Header, NONE};
+use crate::publication::{Part, Publication, Style};
+use anyhow::Result;
+use regex::{bytes, Captures, Regex};
+
+fn find(hay: &[u8], needle: u8, from: usize) -> Option<usize> {
+    hay.get(from..)?
+        .iter()
+        .position(|&b| b == needle)
+        .map(|p| p + from)
+}
+
+pub(super) fn build(c: &Container, main: &Header, h: &Header) -> Result<Publication> {
+    let raw = raw_text(c, h)?;
+
+    // Flow boundaries: flow 0 is the XHTML text, later flows are CSS or SVG.
+    let mut bounds: Vec<usize> = Vec::new();
+    if h.fdst != NONE {
+        if let Ok(rec) = c.record(h.start + h.fdst as usize) {
+            if rec.starts_with(b"FDST") {
+                let n = (u32be(rec, 8)? as usize).min(rec.len() / 8);
+                for j in 0..n {
+                    bounds.push((u32be(rec, 12 + 8 * j)? as usize).min(raw.len()));
+                }
+            }
+        }
+    }
+    if bounds.is_empty() {
+        bounds.push(0);
+    }
+    bounds.push(raw.len());
+    let flows: Vec<&[u8]> = bounds
+        .windows(2)
+        .map(|w| &raw[w[0].min(w[1])..w[1]])
+        .collect();
+    let text = flows[0];
+
+    // Rebuild each file: a skeleton with its fragments inserted.
+    let mut parts: Vec<Vec<u8>> = Vec::new();
+    let mut spans: Vec<(usize, usize)> = Vec::new(); // position range of each part in flow 0
+    let mut frag_rows: Vec<(usize, usize)> = Vec::new(); // (insert position, part number)
+    let skel = (h.skeleton_index != NONE)
+        .then(|| read_index(c, h.start + h.skeleton_index as usize).ok())
+        .flatten();
+    let frag = (h.fragment_index != NONE)
+        .then(|| read_index(c, h.start + h.fragment_index as usize).ok())
+        .flatten();
+    if let (Some(skel), Some(frag)) = (&skel, &frag) {
+        let mut fragptr = 0;
+        for e in &skel.entries {
+            let fragcnt = e.tag(1, 0).unwrap_or(0);
+            let skelpos = e.tag(6, 0).unwrap_or(0).min(text.len());
+            let skellen = e.tag(6, 1).unwrap_or(0);
+            let mut baseptr = skelpos.saturating_add(skellen).min(text.len());
+            let mut skeleton = text[skelpos..baseptr].to_vec();
+            for _ in 0..fragcnt {
+                let Some(f) = frag.entries.get(fragptr) else { break };
+                let insertpos: usize = std::str::from_utf8(&f.text)
+                    .ok()
+                    .and_then(|s| s.trim().parse().ok())
+                    .unwrap_or(skelpos);
+                let length = f.tag(6, 1).unwrap_or(0);
+                let end = baseptr.saturating_add(length).min(text.len());
+                let at = insertpos.saturating_sub(skelpos).min(skeleton.len());
+                skeleton.splice(at..at, text[baseptr..end].iter().copied());
+                frag_rows.push((insertpos, parts.len()));
+                baseptr = end;
+                fragptr += 1;
+            }
+            spans.push((skelpos, baseptr));
+            parts.push(skeleton);
+        }
+    }
+    if parts.is_empty() {
+        spans.push((0, text.len()));
+        parts.push(text.to_vec());
+    }
+    let part_name = |i: usize| format!("part{:04}.xhtml", i + 1);
+
+    // Every id/name attribute in each part, by the position where it ends.
+    let anchor_re =
+        bytes::Regex::new(r#"<[^<>]*\s(?:id|name)\s*=\s*["']([^"']*)["']"#).unwrap();
+    let anchors: Vec<Vec<(usize, String)>> = parts
+        .iter()
+        .map(|p| {
+            anchor_re
+                .captures_iter(p)
+                .map(|m| {
+                    (
+                        m.get(0).unwrap().end(),
+                        String::from_utf8_lossy(&m[1]).into_owned(),
+                    )
+                })
+                .collect()
+        })
+        .collect();
+
+    // kindle:pos:fid:X:off:Y  ->  file name plus the nearest anchor at or before the target.
+    let resolve = |fid: usize, off: usize| -> String {
+        let Some(&(insertpos, fpart)) = frag_rows.get(fid) else {
+            return part_name(0);
+        };
+        let pos = insertpos.saturating_add(off);
+        let Some(pi) = spans.iter().position(|&(s, e)| pos >= s && pos < e) else {
+            return part_name(fpart);
+        };
+        let block = &parts[pi];
+        let mut npos = (pos - spans[pi].0).min(block.len());
+        match (find(block, b'<', npos), find(block, b'>', npos)) {
+            (Some(l), Some(g)) if l == npos || g < l => npos = g + 1,
+            (None, Some(g)) => npos = g + 1,
+            _ => {}
+        }
+        let list = &anchors[pi];
+        let k = list.partition_point(|a| a.0 <= npos);
+        match k.checked_sub(1).map(|i| &list[i].1) {
+            Some(id) if !id.is_empty() => format!("{}#{}", part_name(pi), id),
+            _ => part_name(pi),
+        }
+    };
+
+    let cover = h.exth_u32(201).or_else(|| main.exth_u32(201));
+    let res = resources(c, first_resource(c, main, Some(h)), cover);
+
+    let b32 = |s: &str| usize::from_str_radix(s, 32).unwrap_or(usize::MAX);
+    let flow_re = Regex::new(r#"kindle:flow:([0-9A-Va-v]+)(?:\?mime=([^"')\s?&;]*)[^"')\s]*)?"#)
+        .unwrap();
+
+    // Decide each extra flow's file name from how it is referenced, else from its content.
+    let mut flow_ext: Vec<Option<&'static str>> = vec![None; flows.len()];
+    let decoded_parts: Vec<String> = parts
+        .iter()
+        .map(|p| String::from_utf8_lossy(p).into_owned())
+        .collect();
+    let decoded_flows: Vec<String> = flows
+        .iter()
+        .skip(1)
+        .map(|f| String::from_utf8_lossy(f).into_owned())
+        .collect();
+    for text in decoded_parts.iter().chain(decoded_flows.iter()) {
+        for m in flow_re.captures_iter(text) {
+            let i = b32(&m[1]);
+            if let (Some(slot), Some(mime)) = (flow_ext.get_mut(i), m.get(2)) {
+                *slot = Some(if mime.as_str().contains("svg") { "svg" } else { "css" });
+            }
+        }
+    }
+    let flow_name = |i: usize| -> Option<String> {
+        if i == 0 || i >= flows.len() {
+            return None;
+        }
+        let ext = flow_ext[i].unwrap_or_else(|| {
+            if decoded_flows[i - 1].trim_start().starts_with('<') { "svg" } else { "css" }
+        });
+        Some(format!("flow{i:04}.{ext}"))
+    };
+
+    let pos_re = Regex::new(r"kindle:pos:fid:([0-9A-Va-v]+):off:([0-9A-Va-v]+)").unwrap();
+    let embed_re =
+        Regex::new(r#"kindle:embed:([0-9A-Va-v]+)(?:\?mime=[^"')\s]*)?"#).unwrap();
+    let aid_re = Regex::new(r#"\s+aid=(?:"[^"]*"|'[^']*')"#).unwrap();
+    let rewrite = |text: &str, strip_aid: bool| -> String {
+        let t = pos_re.replace_all(text, |m: &Captures| resolve(b32(&m[1]), b32(&m[2])));
+        let t = embed_re.replace_all(&t, |m: &Captures| {
+            b32(&m[1])
+                .checked_sub(1)
+                .and_then(|i| res.names.get(i).cloned().flatten())
+                .unwrap_or_default()
+        });
+        let t = flow_re.replace_all(&t, |m: &Captures| flow_name(b32(&m[1])).unwrap_or_default());
+        if strip_aid {
+            aid_re.replace_all(&t, "").into_owned()
+        } else {
+            t.into_owned()
+        }
+    };
+
+    let out_parts: Vec<Part> = decoded_parts
+        .iter()
+        .enumerate()
+        .map(|(i, p)| Part {
+            name: part_name(i),
+            xhtml: rewrite(p, true),
+        })
+        .collect();
+    let styles: Vec<Style> = decoded_flows
+        .iter()
+        .enumerate()
+        .filter_map(|(i, f)| {
+            let name = flow_name(i + 1)?;
+            let media_type = if name.ends_with(".svg") { "image/svg+xml" } else { "text/css" };
+            Some(Style {
+                name,
+                content: rewrite(f, false),
+                media_type,
+            })
+        })
+        .collect();
+
+    // Table of contents from the NCX index.
+    let mut toc = Vec::new();
+    if h.ncx_index != NONE {
+        if let Ok(ncx) = read_index(c, h.start + h.ncx_index as usize) {
+            for e in &ncx.entries {
+                let label = e
+                    .tag(3, 0)
+                    .and_then(|o| ncx.ctoc.get(&o))
+                    .map(|b| String::from_utf8_lossy(b).trim().to_string())
+                    .unwrap_or_default();
+                if label.is_empty() {
+                    continue;
+                }
+                let href = match (e.tag(6, 0), e.tag(6, 1)) {
+                    (Some(fid), Some(off)) => resolve(fid, off),
+                    _ => continue,
+                };
+                toc.push((label, href));
+            }
+        }
+    }
+
+    let (title, authors, language, identifier) = metadata(main, h);
+    Ok(Publication {
+        title,
+        authors,
+        language,
+        identifier,
+        parts: out_parts,
+        styles,
+        resources: res.items,
+        toc,
+    })
+}

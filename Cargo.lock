@@ -95,6 +95,8 @@ dependencies = [
  "anyhow",
  "clap",
  "htmd",
+ "html5ever",
+ "markup5ever_rcdom",
  "percent-encoding",
  "pulldown-cmark",
  "rayon",
