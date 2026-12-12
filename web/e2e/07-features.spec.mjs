@@ -106,7 +106,7 @@ test.describe("folders", () => {
 
     const note = page.locator("#notes li.note-row");
     await expect(note).toHaveCount(1);
-    await expect(note).toHaveText(/^2\sfiles in My Library were not added because they are not EPUB, Markdown, DOCX, FictionBook, or Kindle books\.$/);
+    await expect(note).toHaveText(/^2\sfiles in My Library were not added because they are not EPUB, Markdown, DOCX, FictionBook, HTML, or Kindle books\.$/);
     // Hidden files and folders are passed over without a word.
     await expect(page.locator("#queue")).not.toContainText(".DS_Store");
     await expect(rowFor(page, EPUBS[3].name)).toHaveCount(0);
@@ -166,7 +166,7 @@ test.describe("folders", () => {
     expect(await names(page)).toEqual(["zeta.epub", "alpha.md", "book2.epub", "book10.epub"]);
     const note = page.locator("#notes li.note-row");
     await expect(note).toHaveCount(2);
-    await expect(note.nth(0)).toHaveText(/^3\sfiles in Library were not added because they are not EPUB, Markdown, DOCX, FictionBook, or Kindle books\.$/);
+    await expect(note.nth(0)).toHaveText(/^3\sfiles in Library were not added because they are not EPUB, Markdown, DOCX, FictionBook, HTML, or Kindle books\.$/);
     await expect(note.nth(1)).toHaveText(/^1\sitem in Library could not be read\. Check that you are allowed to open them\.$/);
     await expect.poll(() => page.evaluate(() => window.folderAnnouncements)).toEqual(
       expect.arrayContaining([expect.stringMatching(/^Added 4\sbooks\. 4\sfiles were not added\.\s?$/)]),
@@ -190,7 +190,7 @@ test.describe("folders", () => {
     expect(await names(page)).toEqual(["loose.md", "a.epub"]);
     const note = page.locator("#notes li.note-row");
     await expect(note).toHaveCount(3);
-    await expect(note.nth(0)).toHaveText(/^1\sfile in One was not added because it is not an EPUB, Markdown, DOCX, FictionBook, or Kindle book\.$/);
+    await expect(note.nth(0)).toHaveText(/^1\sfile in One was not added because it is not an EPUB, Markdown, DOCX, FictionBook, HTML, or Kindle book\.$/);
     await expect(note.nth(1)).toHaveText("Empty has no books in it.");
     // A folder name is untrusted text like any file name.
     await expect(note.nth(2)).toContainText("in <img src=x onerror=alert(1)> was not added");

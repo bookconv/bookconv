@@ -9,7 +9,7 @@ const VOID: &[&str] = &[
     "track", "wbr",
 ];
 /// Elements dropped together with everything inside them.
-const DROP: &[&str] = &[
+pub(crate) const DROP: &[&str] = &[
     "guide", "reference", "title", "meta", "link", "base", "script", "style", "template",
     // Old Mobipocket files embed their package metadata in the text. Only the
     // innermost containers are dropped with their content: in tag soup an outer
@@ -31,7 +31,7 @@ const SCHEMES: &[&str] = &["http:", "https:", "mailto:", "ftp:", "tel:"];
 pub(super) const IMAGE_ATTR: &str = "data-bookconv-src";
 /// The only elements written out. Anything else is unwrapped: its content is
 /// kept and the unknown tag itself is dropped, so the page stays valid XHTML5.
-const ALLOWED: &[&str] = &[
+pub(crate) const ALLOWED: &[&str] = &[
     "a", "abbr", "address", "article", "aside", "b", "bdi", "bdo", "blockquote", "br", "caption",
     "cite", "code", "col", "colgroup", "dd", "del", "dfn", "div", "dl", "dt", "em", "figcaption",
     "figure", "footer", "h1", "h2", "h3", "h4", "h5", "h6", "header", "hr", "i", "img", "ins",
@@ -361,10 +361,14 @@ fn normalize_body(html: &str, preserve_paths: bool) -> String {
     // reads the stray end tag as a second break, doubling every line gap.
     let single_breaks = html.replace("</br>", "").replace("</BR>", "");
     let dom = parse_document(RcDom::default(), ParseOpts::default()).one(single_breaks);
-    let mut out = String::with_capacity(html.len() + html.len() / 8);
     let Some(body) = find_body(&dom.document) else {
-        return out;
+        return String::new();
     };
+    serialize_body(&body, html.len() + html.len() / 8, preserve_paths)
+}
+
+pub(crate) fn serialize_body(body: &Handle, capacity: usize, preserve_paths: bool) -> String {
+    let mut out = String::with_capacity(capacity);
     let mut stack: Vec<Step> = body
         .children
         .borrow()

@@ -1,0 +1,7 @@
+@import "https://example.invalid/remote.css";
+@media screen {
+  .survey { margin: 1em; background-image: u\72l("../illustrations/river.png"); }
+}
+a { color: #35485e; }
+figure { background: image-set("https://example.invalid/cover.png" 1x) }
+p { color: #243234; }

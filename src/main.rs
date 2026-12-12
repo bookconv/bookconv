@@ -1,5 +1,5 @@
 use anyhow::{bail, Context, Result};
-use bookconv::{convert_file, docx, epub::Book, fb2, md2epub::Options, mobi, Format};
+use bookconv::{convert_file, docx, epub::Book, fb2, htmlbook, md2epub::Options, mobi, Format};
 use clap::{Parser, Subcommand, ValueEnum};
 use rayon::prelude::*;
 use std::path::{Path, PathBuf};
@@ -14,17 +14,17 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Cmd {
-    /// Convert one file (EPUB, Markdown, DOCX, FB2, or Kindle MOBI/AZW/AZW3 as input)
+    /// Convert one file (EPUB, Markdown, DOCX, FB2, HTML, or Kindle MOBI/AZW/AZW3 as input)
     Convert {
         input: PathBuf,
         output: PathBuf,
-        /// Book title (Markdown, DOCX, or FB2 to EPUB)
+        /// Book title (Markdown, DOCX, FB2, or HTML to EPUB)
         #[arg(long)]
         title: Option<String>,
-        /// Author name (Markdown, DOCX, or FB2 to EPUB)
+        /// Author name (Markdown, DOCX, FB2, or HTML to EPUB)
         #[arg(long)]
         author: Option<String>,
-        /// Language code such as en or hi (Markdown, DOCX, or FB2 to EPUB)
+        /// Language code such as en or hi (Markdown, DOCX, FB2, or HTML to EPUB)
         #[arg(long)]
         lang: Option<String>,
     },
@@ -41,7 +41,7 @@ enum Cmd {
         #[arg(long)]
         force: bool,
     },
-    /// Show metadata for an EPUB, DOCX, FB2, or Kindle book
+    /// Show metadata for an EPUB, DOCX, FB2, HTML, or Kindle book
     Info { file: PathBuf },
 }
 
@@ -95,12 +95,12 @@ fn run(cli: Cli) -> Result<()> {
 }
 
 fn info(file: &Path) -> Result<()> {
-    if let Some(format @ (Format::Docx | Format::Fb2)) = Format::from_path(file) {
+    if let Some(format @ (Format::Docx | Format::Fb2 | Format::Html)) = Format::from_path(file) {
         let opts = Options::default();
-        let (name, book) = if format == Format::Fb2 {
-            ("FB2", fb2::read(file, &opts)?)
-        } else {
-            ("DOCX", docx::read(file, &opts)?)
+        let (name, book) = match format {
+            Format::Fb2 => ("FB2", fb2::read(file, &opts)?),
+            Format::Html => ("HTML", htmlbook::read(file, &opts)?),
+            _ => ("DOCX", docx::read(file, &opts)?),
         };
         println!("File:       {}", file.display());
         println!("Format:     {name}");
@@ -111,7 +111,13 @@ fn info(file: &Path) -> Result<()> {
             println!("Translator: {}", book.metadata.translators.join(", "));
         }
         println!("Headings:   {}", book.toc.len());
-        println!("Images:     {}", book.resources.len());
+        println!(
+            "Images:     {}",
+            book.resources
+                .iter()
+                .filter(|res| res.media_type.starts_with("image/"))
+                .count()
+        );
         return Ok(());
     }
     if Format::from_path(file) == Some(Format::Kindle) {
@@ -188,7 +194,13 @@ fn collect(dir: &Path, want: &[Format], found: &mut Vec<PathBuf>) -> Result<()> 
 fn batch(dir: &Path, to: Target, out: Option<&Path>, force: bool) -> Result<()> {
     let (sources, target): (&[Format], Format) = match to {
         Target::Epub => (
-            &[Format::Markdown, Format::Kindle, Format::Docx, Format::Fb2],
+            &[
+                Format::Markdown,
+                Format::Kindle,
+                Format::Docx,
+                Format::Fb2,
+                Format::Html,
+            ],
             Format::Epub,
         ),
         Target::Md => (&[Format::Epub, Format::Kindle], Format::Markdown),
