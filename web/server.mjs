@@ -664,6 +664,10 @@ async function apiConvert(req, res, query, signal) {
         : `Converting ${from} to ${TARGET_LABEL[to]} is not supported.`,
     );
   }
+  const omitImageDescriptions = query.get("omitImageDescriptions");
+  if (omitImageDescriptions !== null && (to !== "txt" || omitImageDescriptions !== "1")) {
+    throw new HttpError(400, "Image descriptions can only be omitted in TXT output.");
+  }
   const options = [
     ["--title", textOption(query, "title", "Title")],
     ["--author", textOption(query, "author", "Author")],
@@ -679,6 +683,7 @@ async function apiConvert(req, res, query, signal) {
     const outPath = path.join(outDir, outName);
     // Absolute paths never look like flags; option values follow their flag as separate argv entries.
     const args = ["convert", inPath, outPath];
+    if (omitImageDescriptions === "1") args.push("--omit-image-descriptions");
     if (["markdown", "txt", "docx", "fb2", "html", "cbz"].includes(upload.format)) {
       for (const [flag, value] of options) if (value !== null) args.push(flag, value);
     }

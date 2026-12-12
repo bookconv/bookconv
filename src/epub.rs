@@ -213,7 +213,15 @@ impl Book {
     }
 
     /// Write UTF-8 text in spine order. Read each chapter once.
-    pub fn write_plain_text(&mut self, mut output: impl Write) -> Result<usize> {
+    pub fn write_plain_text(&mut self, output: impl Write) -> Result<usize> {
+        self.write_plain_text_with_descriptions(output, crate::plain::ImageDescriptions::Include)
+    }
+
+    pub(crate) fn write_plain_text_with_descriptions(
+        &mut self,
+        mut output: impl Write,
+        descriptions: crate::plain::ImageDescriptions,
+    ) -> Result<usize> {
         let chapters: Vec<_> = self
             .spine
             .iter()
@@ -248,7 +256,7 @@ impl Book {
             for css in prep.embedded_css(&html) {
                 styles.add_css(css);
             }
-            let text = crate::plain::render_html(&html, &styles);
+            let text = crate::plain::render_html(&html, &styles, descriptions);
             if !text.trim().is_empty() {
                 if written > 0 {
                     output.write_all(b"\n")?;

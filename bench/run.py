@@ -136,7 +136,8 @@ def measure(command, log_path, timeout):
     return os.waitstatus_to_exitcode(status), elapsed, rss, timed_out
 
 
-def convert(tool, binary, book, input_path, scratch, run_dir, repeat, position, timeout, plain_export=False):
+def convert(tool, binary, book, input_path, scratch, run_dir, repeat, position, timeout, *,
+            plain_export=False, omit_image_descriptions=False):
     edition = book.get("edition")
     markdown_output = {"bookconv": "output.md", "calibre": "output.txt"}
     markdown_input = input_path.suffix == ".md"
@@ -147,6 +148,8 @@ def convert(tool, binary, book, input_path, scratch, run_dir, repeat, position, 
         output = scratch / ("output.txt" if plain_export else markdown_output[tool])
     if tool == "bookconv":
         command = [binary, "convert", str(input_path), str(output)]
+        if omit_image_descriptions:
+            command.append("--omit-image-descriptions")
     else:
         command = [binary, str(input_path), str(output)]
         if markdown_input:
@@ -271,13 +274,18 @@ def main():
     route.add_argument("--html", action="store_true", help="convert the pinned HTMLZ inputs to EPUB")
     route.add_argument("--cbz", action="store_true", help="convert the pinned CBZ inputs to EPUB")
     route.add_argument("--txt-import", action="store_true", help="convert pinned plain text to EPUB")
-    route.add_argument("--txt-export", action="store_true", help="convert pinned EPUBs to plain text")
+    route.add_argument("--txt-export", action="store_true", help="convert the 12 paired EPUBs to plain text")
+    route.add_argument("--txt-export-corpus", action="store_true", help="convert all 300 pinned EPUBs to plain text")
+    parser.add_argument("--omit-image-descriptions", action="store_true", help="omit Bookconv image descriptions on TXT export runs")
     parser.add_argument("--books-dir", type=Path, help="override the input directory for the selected corpus")
     parser.add_argument("--out-dir", type=Path, help="new directory for this run (default: unique dir in bench/runs)")
     parser.add_argument("--timeout", type=float, default=120, help="seconds allowed per invocation")
     parser.add_argument("--repeats", type=int, default=1)
     parser.add_argument("--limit", type=int, help="benchmark only the first N manifest entries")
     args = parser.parse_args()
+    plain_export = args.txt_export or args.txt_export_corpus
+    if args.omit_image_descriptions and not plain_export:
+        parser.error("--omit-image-descriptions requires TXT export")
     if sys.platform not in ("darwin", "linux"):
         parser.error("this runner requires macOS or Linux")
     if not math.isfinite(args.timeout) or args.timeout <= 0 or args.repeats <= 0 or (
@@ -360,8 +368,11 @@ def main():
         }
     if args.markdown:
         metadata.update(input_format="Markdown", output_format="EPUB", derived_inputs_sha256=derived_hash)
-    if manifest in named_inputs:
-        metadata.update(input_format=route_label, output_format="TXT" if args.txt_export else "EPUB")
+    if plain_export:
+        descriptions = "omitted" if args.omit_image_descriptions else "included"
+        metadata.update(input_format="EPUB", output_format="TXT", bookconv_image_descriptions=descriptions)
+    elif manifest in named_inputs:
+        metadata.update(input_format=route_label, output_format="EPUB")
     (run_dir / "run.json").write_text(json.dumps(metadata, indent=2) + "\n", encoding="utf-8")
     print(f"Running {len(books)} books × {args.repeats} repeat(s) → {run_dir}", flush=True)
     rows = []
@@ -382,7 +393,8 @@ def main():
                     check_binary(tool, binary, identities[tool], parser)
                     with tempfile.TemporaryDirectory(dir=run_dir) as scratch:
                         row = convert(tool, binary, book, books_dir / book["filename"],
-                                      Path(scratch), run_dir, repeat, position, args.timeout, plain_export=args.txt_export)
+                                      Path(scratch), run_dir, repeat, position, args.timeout, plain_export=plain_export,
+                                      omit_image_descriptions=args.omit_image_descriptions)
                     writer.writerow(row)
                     stream.flush()
                     rows.append(row)

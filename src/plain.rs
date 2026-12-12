@@ -1,11 +1,12 @@
 //! Plain-text ebook import and a reading-order text renderer for EPUB.
 
+use crate::epub::Book;
 use crate::md2epub::Options;
 use crate::mdexport::Styles;
 use crate::publication::{Part, Publication, TocEntry};
 use crate::util::xml_escape;
 use anyhow::{ensure, Context, Result};
-use html5ever::{parse_document, tendril::TendrilSink, ParseOpts};
+use html5ever::{parse_document, tendril::TendrilSink, Attribute, ParseOpts};
 use markup5ever_rcdom::{Handle, NodeData, RcDom};
 use regex::Regex;
 use std::borrow::Cow;
@@ -16,6 +17,27 @@ use std::sync::LazyLock;
 static HEADING: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i)^(?:(?:chapter|book|part|section|chapitre|capítulo|kapitel)\s+(?:[0-9]+|[ivxlcdm]+)\b.*|prologue|epilogue|preface|appendix)$").unwrap()
 });
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum ImageDescriptions {
+    Include,
+    Omit,
+}
+
+/// Write an EPUB's text to a file without leaving a partial result on failure.
+pub fn export(input: &Path, output: &Path, descriptions: ImageDescriptions) -> Result<String> {
+    let mut book = Book::open(input)?;
+    let parent = output
+        .parent()
+        .filter(|path| !path.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let mut temp = tempfile::NamedTempFile::new_in(parent)
+        .with_context(|| format!("cannot create output beside {}", output.display()))?;
+    let parts = book.write_plain_text_with_descriptions(temp.as_file_mut(), descriptions)?;
+    temp.persist(output)
+        .with_context(|| format!("cannot write {}", output.display()))?;
+    Ok(format!("{parts} text sections"))
+}
 
 pub(crate) fn decode(bytes: &[u8]) -> Result<Cow<'_, str>> {
     if let Some((encoding, offset)) = encoding_rs::Encoding::for_bom(bytes) {
@@ -166,7 +188,67 @@ impl Text {
     }
 }
 
-pub(crate) fn render_html(html: &str, styles: &Styles) -> String {
+fn attr_value<'a>(attrs: &'a [Attribute], name: &str) -> Option<&'a str> {
+    attrs
+        .iter()
+        .find(|attr| attr.name.local.as_ref() == name)
+        .map(|attr| attr.value.as_ref())
+}
+
+fn starts_with_lowercase(node: &Handle, styles: &Styles) -> bool {
+    match &node.data {
+        NodeData::Text { contents } => contents
+            .borrow()
+            .chars()
+            .next()
+            .is_some_and(char::is_lowercase),
+        NodeData::Element { name, attrs, .. } if name.local.as_ref() == "span" => {
+            let attrs = attrs.borrow();
+            let hint = styles.lookup(
+                "span",
+                attr_value(&attrs, "class"),
+                attr_value(&attrs, "style"),
+            );
+            if hint.hidden
+                || hint.block
+                || attr_value(&attrs, "hidden").is_some()
+                || attr_value(&attrs, "aria-hidden") == Some("true")
+            {
+                return false;
+            }
+            node.children.borrow().first().is_some_and(|child| {
+                matches!(&child.data, NodeData::Text { contents }
+                    if contents.borrow().chars().next().is_some_and(char::is_lowercase))
+            })
+        }
+        _ => false,
+    }
+}
+
+fn isolated_initial(text: &str) -> Option<char> {
+    let mut letters = text
+        .trim_start_matches(['“', '‘', '„', '‚', '«', '‹', '"', '\''])
+        .chars();
+    letters
+        .next()
+        .filter(|letter| letter.is_uppercase() && letters.next().is_none())
+}
+
+// Books with illustrated drop caps can hide the initial in a span so the
+// image takes its place on screen. The inline text completes the body word.
+fn drop_cap_initial(node: &Handle) -> Option<char> {
+    let children = node.children.borrow();
+    let [child] = children.as_slice() else {
+        return None;
+    };
+    let NodeData::Text { contents } = &child.data else {
+        return None;
+    };
+    let contents = contents.borrow();
+    isolated_initial(&contents)
+}
+
+pub(crate) fn render_html(html: &str, styles: &Styles, descriptions: ImageDescriptions) -> String {
     enum Visit {
         Open(Handle, bool),
         Close(&'static str),
@@ -177,6 +259,7 @@ pub(crate) fn render_html(html: &str, styles: &Styles) -> String {
         out: String::new(),
         pending: "",
     };
+    let mut image_initial = None;
     while let Some(visit) = stack.pop() {
         let (node, mut verbatim) = match visit {
             Visit::Open(node, verbatim) => (node, verbatim),
@@ -186,7 +269,13 @@ pub(crate) fn render_html(html: &str, styles: &Styles) -> String {
             }
         };
         match &node.data {
-            NodeData::Text { contents } => text.push(&contents.borrow(), verbatim),
+            NodeData::Text { contents } => {
+                let contents = contents.borrow();
+                if image_initial.is_some() && !contents.trim().is_empty() {
+                    image_initial = None;
+                }
+                text.push(&contents, verbatim);
+            }
             NodeData::Element { name, attrs, .. } => {
                 let name = name.local.as_ref();
                 if matches!(
@@ -196,16 +285,25 @@ pub(crate) fn render_html(html: &str, styles: &Styles) -> String {
                     continue;
                 }
                 let attrs = attrs.borrow();
-                let attr = |name: &str| {
-                    attrs
-                        .iter()
-                        .find(|attr| attr.name.local.as_ref() == name)
-                        .map(|attr| attr.value.as_ref())
-                };
+                let attr = |name: &str| attr_value(&attrs, name);
                 let style = attr("style");
                 let hint = styles.lookup(name, attr("class"), style);
-                if hint.hidden || attr("hidden").is_some() || attr("aria-hidden") == Some("true") {
+                if attr("hidden").is_some() || attr("aria-hidden") == Some("true") {
                     continue;
+                }
+                if hint.hidden {
+                    let starts_line = text.out.is_empty() || text.pending.starts_with('\n');
+                    if name != "span" || !starts_line {
+                        continue;
+                    }
+                    let Some(initial) = drop_cap_initial(&node) else {
+                        continue;
+                    };
+                    let completes_word = matches!(stack.last(), Some(Visit::Open(next, _))
+                        if starts_with_lowercase(next, styles));
+                    if !completes_word && image_initial != Some(initial) {
+                        continue;
+                    }
                 }
                 verbatim |= name == "pre"
                     || style.is_some_and(|style| {
@@ -224,7 +322,15 @@ pub(crate) fn render_html(html: &str, styles: &Styles) -> String {
                             text.boundary("\n");
                         }
                     }
-                    "img" => text.push(attr("alt").unwrap_or(""), verbatim),
+                    "img" => {
+                        let alt = attr("alt").unwrap_or("");
+                        if descriptions == ImageDescriptions::Include {
+                            text.push(alt, verbatim);
+                        } else {
+                            // An immediately preceding image can stand for a whole word like “I”.
+                            image_initial = isolated_initial(alt.trim());
+                        }
+                    }
                     "td" | "th" => stack.push(Visit::Close("\t")),
                     "tr" | "li" | "dt" | "dd" => {
                         text.boundary("\n");
