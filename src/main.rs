@@ -58,6 +58,7 @@ enum Target {
     Epub,
     Md,
     Txt,
+    Htmlz,
 }
 
 fn main() {
@@ -131,13 +132,14 @@ fn info(file: &Path) -> Result<()> {
         println!("Direction:  {direction}");
         return Ok(());
     }
-    if let Some(format @ (Format::Docx | Format::Fb2 | Format::Html | Format::Text)) =
-        Format::from_path(file)
+    if let Some(
+        format @ (Format::Docx | Format::Fb2 | Format::Html | Format::Htmlz | Format::Text),
+    ) = Format::from_path(file)
     {
         let opts = Options::default();
         let (name, book) = match format {
             Format::Fb2 => ("FB2", fb2::read(file, &opts)?),
-            Format::Html => ("HTML", htmlbook::read(file, &opts)?),
+            Format::Html | Format::Htmlz => ("HTML", htmlbook::read(file, &opts)?),
             Format::Text => ("TXT", plain::read(file, &opts)?),
             _ => ("DOCX", docx::read(file, &opts)?),
         };
@@ -249,12 +251,14 @@ fn batch(
                 Format::Docx,
                 Format::Fb2,
                 Format::Html,
+                Format::Htmlz,
                 Format::Cbz,
             ],
             Format::Epub,
         ),
         Target::Md => (&[Format::Epub, Format::Kindle], Format::Markdown),
         Target::Txt => (&[Format::Epub], Format::Text),
+        Target::Htmlz => (&[Format::Epub], Format::Htmlz),
     };
     let mut files = Vec::new();
     collect(dir, sources, &mut files)?;

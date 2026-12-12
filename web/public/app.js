@@ -19,7 +19,7 @@ const KIND_BY_EXT = {
   azw3: "kindle",
   prc: "kindle",
 };
-const TARGET_LABEL = { epub: "EPUB", md: "Markdown", txt: "TXT" };
+const TARGET_LABEL = { epub: "EPUB", md: "Markdown", txt: "TXT", htmlz: "HTMLZ" };
 const HIDDEN_FIELDS = new Set(["title", "author", "identifier"]);
 const MAX_CONVERTING = 3;
 const MAX_READING = 4;
@@ -650,7 +650,7 @@ async function convert(row) {
     const blob = await res.blob();
     if (ctrl.signal.aborted) return;
     const type = res.headers.get("Content-Type") ?? "";
-    const isZip = type.startsWith("application/zip");
+    const isZip = row.target === "md" && type.startsWith("application/zip");
     let filename = "";
     let summary = "";
     try {

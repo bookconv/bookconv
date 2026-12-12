@@ -64,12 +64,13 @@ const INPUT_FORMATS = new Map([
   ["azw3", "kindle"],
   ["prc", "kindle"],
 ]);
-const TARGETS = { epub: ["md", "txt"], txt: ["epub"], markdown: ["epub"], docx: ["epub"], html: ["epub"], cbz: ["epub"], fb2: ["epub"], kindle: ["epub", "md"] };
+const TARGETS = { epub: ["md", "txt", "htmlz"], txt: ["epub"], markdown: ["epub"], docx: ["epub"], html: ["epub"], cbz: ["epub"], fb2: ["epub"], kindle: ["epub", "md"] };
 const FORMAT_LABEL = { epub: "EPUB", markdown: "Markdown", txt: "TXT", docx: "DOCX", html: "HTML", cbz: "CBZ", fb2: "FictionBook", kindle: "Kindle" };
-const TARGET_LABEL = { epub: "EPUB", md: "Markdown", txt: "TXT" };
+const TARGET_LABEL = { epub: "EPUB", md: "Markdown", txt: "TXT", htmlz: "HTMLZ" };
 
 const CONTENT_TYPES = {
   ".epub": "application/epub+zip",
+  ".htmlz": "application/zip",
   ".html": "text/html; charset=utf-8",
   ".htm": "text/html; charset=utf-8",
   ".css": "text/css; charset=utf-8",
@@ -652,8 +653,8 @@ function shorten(text, max) {
 async function apiConvert(req, res, query, signal) {
   const upload = parseUpload(query);
   const to = query.get("to");
-  if (to !== "epub" && to !== "md" && to !== "txt") {
-    throw new HttpError(400, 'Choose an output format: the "to" parameter must be "epub", "md", or "txt".');
+  if (!Object.hasOwn(TARGET_LABEL, to)) {
+    throw new HttpError(400, 'Choose an output format: the "to" parameter must be "epub", "md", "txt", or "htmlz".');
   }
   if (!TARGETS[upload.format].includes(to)) {
     const from = FORMAT_LABEL[upload.format];
