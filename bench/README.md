@@ -68,6 +68,18 @@ The MOBI timing covers the 299 inputs both tools converted. Calibre's default EP
 
 [Per-input results](kindle-performance/results.csv) · [Run metadata](kindle-performance/run.json) · [Summary](kindle-performance/summary.json)
 
+### Kindle reader integration spot check
+
+After the reader bounds and legacy navigation changes, the same harness timed the first 12 pairs in the pinned manifest with `--kindle --limit 24`. Bookconv from `6ce1ae9` and Calibre 9.20.0 converted every file. The full-corpus baseline above used earlier executables.
+
+| Input | Successful, Bookconv / Calibre | Total wall time, Bookconv / Calibre | Calibre / Bookconv time | Median peak RSS, Bookconv / Calibre |
+| --- | ---: | ---: | ---: | ---: |
+| Legacy MOBI | 12/12 · 12/12 | 0.282 s · 6.243 s | 22.1× | 11.1 MiB · 153.8 MiB |
+| KF8/AZW3 | 12/12 · 12/12 | 0.231 s · 5.803 s | 25.2× | 10.0 MiB · 132.5 MiB |
+
+[Timings](kindle-reader-integration/timing/results.csv) · [Run metadata](kindle-reader-integration/timing/run.json) · [Full-corpus conformance and link audit](KINDLE.md#kindle-reader-integration)
+
+
 ## Markdown to EPUB
 
 Run `python3 bench/run.py --markdown --out-dir bench/runs/markdown` after restoring the pinned EPUB corpus and building Bookconv in release mode. The harness first derives one Markdown manuscript and its local images from each source EPUB. This preparation is outside the timed region. Both converters take the same Markdown files and receive the same companion assets. The report records SHA-256 and sizes for the derived files in `inputs.csv`.

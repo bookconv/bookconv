@@ -81,3 +81,26 @@ Conversions and validation ran alongside other work. Their recorded elapsed time
 Bookconv built from `bc8f0f4` converted all 600 pinned Kindle editions. EPUBCheck 5.4.0 reported zero warnings or errors in all 600 outputs. The cover check found all 300 KF8 covers pointing to the original packaged JPEG. The legacy MOBI source-offset audit found zero missing or misplaced anchors across 29,723 targets.
 
 [Per-file EPUBCheck results](kindle-integrated/results.csv) · [Run metadata](kindle-integrated/run.json) · [Summary](kindle-integrated/summary.json) · [Integrated content fidelity results](FIDELITY.md#integrated-build)
+
+## Kindle reader integration
+
+Bookconv built from `6ce1ae9` converted all 600 pinned inputs after integrating the Kindle resource bounds and legacy MOBI navigation fixes. EPUBCheck 5.4.0 found **zero errors and warnings** across all 600 outputs.
+
+| Check | Legacy MOBI | KF8/AZW3 |
+| --- | ---: | ---: |
+| Converted and passed EPUBCheck | 300/300 | 300/300 |
+| Reading-order body text matches the preceding build after whitespace normalization | 300/300 | 300/300 |
+| Manifest assets match byte for byte | 300/300 | 300/300 |
+| Source-offset links that now point to another page | 1,820 body links and 30 contents links | 0 |
+| Unresolved internal links or duplicate IDs | 0 | 0 |
+
+The preceding build came from `292dfb1` with the same conversion source as `b0ac5b8`. The audit hashes the text in reading order and compares each packaged manifest asset. It matches source-offset links by their containing document, position, and fragment, then checks changes to the destination document. The unit test for a target at a page boundary verifies that it lands on the following page. This link audit covers the EPUB content and navigation documents. The mixed-compression libmobi fixture checks also passed.
+
+Use `bookconv batch <kindle-dir> --to epub --out <previous-epubs>` with the preceding build. Use the corpus validation command above with the integrated build to produce `<current-run>/epubs`.
+
+```sh
+python3 bench/kindle_links.py bench/kindle-baseline/inputs.csv \
+  <previous-epubs> <current-run>/epubs <links.csv>
+```
+
+[Per-file EPUBCheck results](kindle-reader-integration/results.csv) · [Run metadata](kindle-reader-integration/run.json) · [Summary](kindle-reader-integration/summary.json) · [Per-book preservation and link audit](kindle-reader-integration/links.csv)
