@@ -4,6 +4,7 @@
 //! headers; text records follow, then images and other resources. A file may
 //! hold an old MOBI book, a KF8 book, or both (a "combo" file).
 
+mod bmp;
 mod decompress;
 mod font;
 mod index;
@@ -387,10 +388,16 @@ pub(crate) fn resources_in(c: &Container, ranges: &[(usize, usize)], cover: Opti
             }
             let number = names.len() + 1;
             let resource = if let Some((ext, media_type)) = sniff(rec) {
+                // EPUB does not accept BMP; re-encode the kinds we can as PNG.
+                let converted = if ext == "bmp" { bmp::to_png(rec) } else { None };
+                let (ext, media_type, data) = match converted {
+                    Some(png) => ("png", "image/png", png),
+                    None => (ext, media_type, rec.to_vec()),
+                };
                 Some(Resource {
                     name: format!("images/img{number:04}.{ext}"),
                     media_type,
-                    data: rec.to_vec(),
+                    data,
                     cover: cover == Some(i),
                 })
             } else if let Some(media) = media(rec, number) {
