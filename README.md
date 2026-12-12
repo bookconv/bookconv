@@ -101,7 +101,7 @@ On **300 EPUB → HTMLZ** conversions, both tools finished every input. Bookconv
 
 On **300 EPUB → legacy MOBI** conversions, both tools finished every input. Bookconv took **3.830 s** versus Calibre’s **217.829 s** and used **7.3 MiB** versus **169.6 MiB** median peak memory. It was **56.9× faster** and matched the source word sequence and native contents hierarchy in **300/300** books. Calibre matched **289/300** word sequences and **83/300** native contents hierarchies. [MOBI export benchmark and fidelity audit](bench/mobi-export/)
 
-On **300 EPUB → AZW3** conversions, both tools finished every input. Bookconv took **3.035 s** versus Calibre’s **159.029 s**, or **52.4× faster**, and used **5.9 MiB** versus **151.7 MiB** median peak memory. Both preserved the exact normalized word sequence in all 300 books. Bookconv preserved the native contents hierarchy in **300/300** books and **2,535/2,535** source images byte for byte. Calibre matched **295/300** hierarchies and **2,534/2,535** images. [AZW3 benchmark and fidelity audit](bench/azw3-export/)
+On **300 EPUB → AZW3** conversions, both tools finished every input. Bookconv took **3.035 s** versus Calibre’s **159.029 s**, or **52.4× faster**, and used **5.9 MiB** versus **151.7 MiB** median peak memory. Both preserved the exact normalized word sequence in all 300 books. Bookconv preserved the native contents hierarchy in **300/300** books and **2,535/2,535** source images byte for byte. Calibre matched **295/300** hierarchies and **2,534/2,535** images. All 300 Bookconv AZW3 files reimported as EPUB and passed EPUBCheck 5.4.0 without errors or warnings. [AZW3 benchmark and fidelity audit](bench/azw3-export/)
 
 ## Content fidelity
 

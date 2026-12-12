@@ -27,6 +27,12 @@ Libmobi 0.12 independently unpacked all 600 files. The image count includes unre
 
 An authored fixture exercises text, styled XHTML, nested navigation, an accented link destination, CSS imports, SVG, raster images, and an embedded TrueType font. Bookconv and Calibre read its AZW3, and libmobi recovered identical font bytes. Bookconv’s reimport passed EPUBCheck 5.4.0 without errors or warnings. Libmobi leaves a nested CSS-to-CSS import in Kindle form when the imported stylesheet has no direct XHTML reference. Physical Kindle devices and pixel-level layout are outside the audit.
 
+## EPUBCheck conformance
+
+Bookconv reimported all 300 Bookconv AZW3 outputs as EPUB. EPUBCheck 5.4.0 reported **zero errors and zero warnings across all 300** using the reimport code from `fc663ac`. The first reimport converted every file but only 72 passed. Most validation findings came from EPUB 2 presentation carried into EPUB 3, such as legacy table attributes and document headers. The reimport now translates those attributes to CSS, carries table summaries into accessible names, and normalizes document headers. The same validator passed 296 of the original Gutenberg EPUBs. [Per-book counts](epubcheck.csv)
+
+The same build converted all 600 pinned Gutenberg Kindle files to EPUB without EPUBCheck errors or warnings. Compared with the reader in the timing build, all 600 EPUBs retained identical normalized reading-order body text and byte-identical packaged assets. Every internal body and navigation link resolved. [Kindle regression audit](kindle-regression.csv) · [Pinned Kindle inputs](../kindle-baseline/inputs.csv)
+
 ## Reproduce
 
 Restore the pinned EPUBs and build `mobitool` from the revision above. [Fidelity audit dependencies](../FIDELITY.md#reproduce)
@@ -38,4 +44,14 @@ python3 -B bench/run.py --azw3-export --keep-outputs --out-dir bench/runs/epub-a
 python3 -B bench/mobi-export/audit.py --extension azw3 --books-dir corpus/books \
   --outputs bench/runs/epub-azw3/outputs --mobitool /path/to/mobitool \
   > bench/runs/epub-azw3/fidelity.csv
+```
+
+Reimport the timed Bookconv outputs with the current release build. Use Java 17 or later and EPUBCheck 5.4.0 to reproduce the conformance run.
+
+```sh
+bookconv_bin=target/release/bookconv
+run_dir=bench/runs/epub-azw3
+mkdir -p "$run_dir/reimport" "$run_dir/epubcheck"
+"$bookconv_bin" batch "$run_dir/outputs/bookconv/1" --to epub --out "$run_dir/reimport"
+java -cp /path/to/epubcheck.jar bench/EpubCheckBatch.java   "$run_dir/reimport" "$run_dir/epubcheck" 0 1
 ```
