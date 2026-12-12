@@ -177,7 +177,8 @@ pub(super) fn build(c: &Container, h: &Header) -> Result<Publication> {
 
     // Every position something links to gets an anchor. `filepos` is only an
     // attribute inside a tag; the same letters in the book's prose are left alone.
-    let tag_bytes_re = bytes::Regex::new(r"<[^<>]*>").unwrap();
+    // A tag runs to the first `>` outside quotes, so `alt=">"` does not end it early.
+    let tag_bytes_re = bytes::Regex::new(r#"<[A-Za-z/](?:[^<>"']|"[^"]*"|'[^']*')*>"#).unwrap();
     let filepos_re = bytes::Regex::new(r#"(?i)\bfilepos\s*=\s*["']?(\d+)["']?"#).unwrap();
     let mut targets: BTreeSet<usize> = toc_raw.iter().map(|t| t.1).collect();
     for tag in tag_bytes_re.find_iter(&raw) {
@@ -227,7 +228,7 @@ pub(super) fn build(c: &Container, h: &Header) -> Result<Publication> {
     let res = resources(c, first_resource(c, h, None), h.exth_u32(201));
     let hires_re = Regex::new(r#"(?i)\s(?:hi|lo|low)recindex\s*=\s*["']?\d+["']?"#).unwrap();
     let recindex_re = Regex::new(r#"(?i)\brecindex\s*=\s*["']?(\d+)["']?"#).unwrap();
-    let img_tag_re = Regex::new(r"(?i)<img\b[^<>]*>").unwrap();
+    let img_tag_re = Regex::new(r#"(?i)<img\b(?:[^<>"']|"[^"]*"|'[^']*')*>"#).unwrap();
     let forged_re = Regex::new(&format!(
         r#"(?i)\s{IMAGE_ATTR}\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)"#
     ))
@@ -302,6 +303,7 @@ pub(super) fn build(c: &Container, h: &Header) -> Result<Publication> {
     let part_name = |i: usize| format!("part{:04}.xhtml", i + 1);
     let id_re = Regex::new(r#"\sid="([^"]*)""#).unwrap();
     let mut home: HashMap<String, usize> = HashMap::new();
+    let mut local_ids: Vec<HashSet<String>> = Vec::with_capacity(bodies.len());
     for (i, b) in bodies.iter_mut().enumerate() {
         let mut seen: HashSet<String> = HashSet::new();
         let deduped = id_re.replace_all(b, |m: &Captures| {
@@ -315,13 +317,22 @@ pub(super) fn build(c: &Container, h: &Header) -> Result<Publication> {
         if let std::borrow::Cow::Owned(text) = deduped {
             *b = text;
         }
+        local_ids.push(seen);
     }
     let href_re = Regex::new(r##"\shref="#([^"]*)""##).unwrap();
+    // An image must name a picture that is actually packaged.
+    let packaged: HashSet<&str> = res.items.iter().map(|r| r.name.as_str()).collect();
+    let img_src_re = Regex::new(r#"<img\b[^>]*?\ssrc="([^"]*)"[^>]*/>"#).unwrap();
     let parts: Vec<Part> = bodies
         .iter()
         .enumerate()
         .map(|(i, b)| {
-            let b = href_re.replace_all(b, |m: &Captures| match home.get(&m[1]) {
+            let b = img_src_re.replace_all(b, |m: &Captures| {
+                if packaged.contains(&m[1]) { m[0].to_string() } else { String::new() }
+            });
+            let b = href_re.replace_all(&b, |m: &Captures| match home.get(&m[1]) {
+                // An id on the same page wins, even if an earlier page has it too.
+                _ if local_ids[i].contains(&m[1]) => m[0].to_string(),
                 Some(&p) if p == i => m[0].to_string(),
                 Some(&p) => format!(" href=\"{}#{}\"", part_name(p), &m[1]),
                 // A position link whose target fell outside the text goes to the start.

@@ -540,31 +540,142 @@ fn an_unclosed_guide_does_not_swallow_the_book() {
     assert!(p.contains("Paragraph number 0 of") && p.contains("Paragraph number 199 of"), "{}", &p[..p.len().min(600)]);
 }
 
-#[test]
-fn tag_soup_with_many_unclosed_formatting_tags_stays_fast() {
-    // Without a nesting cap the parser re-opens every unclosed tag around each
-    // paragraph: 400 x 2,000 here, which took many seconds and hundreds of MB.
-    let mut text = String::from("<html><body>");
-    for i in 0..400 {
-        text.push_str(&format!("<font size={}>", i % 7 + 1));
+/// Visible text of a page: tags removed, entities for the XML specials undone.
+fn visible(page: &str) -> String {
+    let body = &page[page.find("<body>").unwrap()..];
+    let mut out = String::new();
+    let mut in_tag = false;
+    for c in body.chars() {
+        match c {
+            '<' => in_tag = true,
+            '>' => in_tag = false,
+            _ if !in_tag => out.push(c),
+            _ => {}
+        }
     }
-    for i in 0..2000 {
-        text.push_str(&format!("<p>para {i}"));
-    }
-    text.push_str("</body></html>");
-    let start = std::time::Instant::now();
-    let (_, p) = convert_text("soup", text.as_bytes());
-    assert!(start.elapsed().as_secs() < 20, "took {:?}", start.elapsed());
-    assert!(p.contains("para 0") && p.contains("para 1999"));
+    let text = out.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&amp;", "&");
+    // One space between words, whatever the page used to separate them.
+    let mut joined = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    joined.push(' ');
+    joined
+}
 
-    // One tag with tens of thousands of attributes is dropped, not parsed.
-    let mut text = String::from("<html><body><p ");
-    for i in 0..40_000 {
+#[test]
+fn hostile_tag_soup_is_bounded_and_keeps_its_text() {
+    // Unclosed, all-different formatting tags inside a paragraph are re-opened
+    // by the parser around every later paragraph: 1,000 x 4,000 elements here,
+    // which took over a minute and more than a gigabyte. Each spelling below
+    // slipped past an earlier, text-based guard.
+    for (label, open) in [
+        ("plain", "<font color=c{}>"),
+        ("doubled bracket", "<<font color=c{}>"),
+        ("self-closing slash", "<font color=c{}/>"),
+    ] {
+        let mut text = String::from("<html><body><p>");
+        for i in 0..1000 {
+            text.push_str(&open.replace("{}", &i.to_string()));
+        }
+        for i in 0..4000 {
+            text.push_str(&format!("<p>para {i} "));
+        }
+        text.push_str("<a filepos=0000000020>link</a></body></html>");
+        let start = std::time::Instant::now();
+        let (_, p) = convert_text("soup", text.as_bytes());
+        // Generous for a debug build; unbounded this takes minutes.
+        assert!(start.elapsed().as_secs() < 30, "{label}: took {:?}", start.elapsed());
+        let seen = visible(&p);
+        assert!(seen.contains("para 0 ") && seen.contains("para 3999 "), "{label}: text lost");
+        // The plain rendering still carries links and their targets.
+        assert!(p.contains("href=\"#filepos20\"") && p.contains("id=\"filepos20\""), "{label}: link lost");
+    }
+
+    // Tens of thousands of nested blocks: quadratic in the parser's stack scans.
+    let mut text = String::from("<html><body>");
+    for _ in 0..30_000 {
+        text.push_str("<div>");
+    }
+    for i in 0..30_000 {
+        text.push_str(&format!("<p>x{i} "));
+    }
+    let start = std::time::Instant::now();
+    let (_, p) = convert_text("deep", text.as_bytes());
+    assert!(start.elapsed().as_secs() < 30, "deep nesting took {:?}", start.elapsed());
+    let seen = visible(&p);
+    assert!(seen.contains("x0 ") && seen.contains("x29999 "));
+
+    // One tag with 100,000 attributes, the first of which contains a `>`.
+    let mut text = String::from("<html><body><p x=\">\" ");
+    for i in 0..100_000 {
         text.push_str(&format!("a{i}=\"1\" "));
     }
     text.push_str(">after</p><p>kept</p></body></html>");
     let start = std::time::Instant::now();
     let (_, p) = convert_text("attrs", text.as_bytes());
-    assert!(start.elapsed().as_secs() < 20, "took {:?}", start.elapsed());
-    assert!(p.contains("after") && p.contains("<p>kept</p>"), "{p}");
+    assert!(start.elapsed().as_secs() < 30, "attributes took {:?}", start.elapsed());
+    assert!(visible(&p).contains("after") && p.contains("<p>kept</p>"), "{}", &p[..p.len().min(400)]);
+}
+
+#[test]
+fn ordinary_messy_markup_is_not_degraded() {
+    // A stray "<" in prose followed by a long stretch without tags.
+    let filler = "word ".repeat(9000);
+    let text = format!("<html><body><p>START if a < b then. {filler}END</p></body></html>");
+    let (_, p) = convert_text("stray", text.as_bytes());
+    let seen = visible(&p);
+    assert!(seen.contains("START if a < b then.") && seen.contains("END"), "text after a stray < was lost");
+    assert_eq!(seen.matches("word ").count(), 9000);
+
+    // Forty headings whose named anchors are never closed, then a link and some italics.
+    let mut text = String::from("<html><body>");
+    for i in 0..40 {
+        text.push_str(&format!("<p><a name=\"n{i}\">Heading {i}</p>"));
+    }
+    text.push_str("<p><a href=\"#n39\">to the last</a> and <a href=\"https://example.org/\">out</a> <i>italic</i></p></body></html>");
+    let (_, p) = convert_text("anchors", text.as_bytes());
+    for i in 0..40 {
+        assert!(p.contains(&format!("id=\"n{i}\"")), "anchor n{i} lost");
+    }
+    assert!(p.contains("<a href=\"#n39\">to the last</a>"), "{}", &p[p.len().saturating_sub(500)..]);
+    assert!(p.contains("href=\"https://example.org/\"") && p.contains("<i>italic</i>"));
+
+    // Unclosed formatting, then properly closed formatting: later text stays plain.
+    let mut text = String::from("<html><body>");
+    text.push_str(&"<font size=3>".repeat(32));
+    text.push_str("<p><i>never closed</p>");
+    text.push_str(&"</font>".repeat(32));
+    text.push_str("<p>plain1 <i>word</i> plain2</p><p>plain3</p></body></html>");
+    let (_, p) = convert_text("pairing", text.as_bytes());
+    assert!(p.contains("<i>word</i> plain2"), "{}", &p[p.len().saturating_sub(400)..]);
+}
+
+#[test]
+fn nothing_in_a_converted_page_loads_from_outside_the_book() {
+    let (_, p) = convert_text(
+        "remote",
+        b"<html><body><p style=\"color:red;background:url(http://evil.example/a)\">a</p>\
+<table><tr><td style=\"background-image:url(//evil.example/b)\">b</td></tr></table>\
+<p><font face=\"x;background:url(http://evil.example/c)\">c</font></p>\
+<p><img recindex=\"1\" srcset=\"http://evil.example/d.png 2x\" lowsrc=\"http://evil.example/e\" \
+longdesc=\"http://evil.example/f\" style=\"content:url(http://evil.example/g)\"></p>\
+<p><img alt=\">\" data-bookconv-src=\"images/img9999.png\"></p></body></html>",
+    );
+    assert!(!p.contains("evil.example"), "{p}");
+    assert!(!p.contains("url("), "{p}");
+    // Harmless styling survives, and so does the real image.
+    assert!(p.contains("color:red"), "{p}");
+    assert!(p.contains("src=\"images/img0001.png\""), "{p}");
+    // A forged reference to a picture that is not in the book is removed.
+    assert!(!p.contains("img9999"), "{p}");
+    assert_eq!(p.matches("<img").count(), 1, "{p}");
+}
+
+#[test]
+fn a_link_prefers_a_target_on_its_own_page() {
+    let (epub, _) = convert_text(
+        "localid",
+        b"<html><body><p><a name=\"fn1\"></a>First page note.</p><mbp:pagebreak/>\
+<p><a href=\"#fn1\">note</a></p><p><a name=\"fn1\"></a>Second page note.</p></body></html>",
+    );
+    let p2 = read_zip(&epub, "OEBPS/part0002.xhtml");
+    assert!(p2.contains("<a href=\"#fn1\">note</a>"), "{p2}");
 }
