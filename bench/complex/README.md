@@ -2,7 +2,55 @@
 
 The other benchmarks here use Project Gutenberg editions, which share one production pipeline. This one uses books made by other tools: fixed-layout comics, MathML, vertical Japanese, Arabic and Hebrew, footnotes and endnotes, large specification tables, syntax-highlighted code, media overlays, SVG and image-only pages, and Wikisource exports. It records every conversion and every EPUBCheck message, including the failures.
 
-Bookconv does not fully support everything in these books. [What still goes wrong](#what-still-goes-wrong) lists the gaps this corpus shows.
+The [remaining gaps](#remaining-gaps) include Markdown structure and ebook layout. The current and historical measurements below record the affected routes.
+
+## Current integration
+
+The release comparison uses Bookconv from `1519c70` and the integrated converter from `8a7a921`, with Calibre 9.20.0 and EPUBCheck 5.4.0. This rerun includes 47 hash-verified source EPUBs and 110 Kindle files. The two pinned Wikisource exports returned HTTP 503. The results below use the same available inputs for both Bookconv builds. The original 49-EPUB and 116-Kindle run remains in the historical tables. [Current input coverage](results/integrated-current/run.json) · [Verified Kindle build manifest](results/current-kindle-comparison/calibre-inputs.csv)
+
+The integrated build completed every conversion in the table. The error columns distinguish EPUBCheck diagnostics that also occur in the source EPUB. The comparison matches severity, code, and normalized message text, including repeated messages. A clean output has zero errors. Warnings remain in the per-file reports.
+
+| Route and build | Clean | Only source errors | New errors | Failed |
+| --- | ---: | ---: | ---: | ---: |
+| EPUB → Markdown → EPUB, previous main | 41 | 1 | 1 | 4 |
+| EPUB → Markdown → EPUB, integrated | 47 | 0 | 0 | 0 |
+| Kindle → EPUB, previous main | 48 | 0 | 62 | 0 |
+| Kindle → EPUB, integrated | 106 | 4 | 0 | 0 |
+
+[Previous main results](results/baseline-current/summary.json) · [Integrated EPUB results](results/integrated-current/epub.csv) · [Integrated Kindle results](results/integrated-current/kindle.csv) · [EPUBCheck messages](results/integrated-current/messages.csv)
+
+Bookconv resolves the Japanese scroll sample's off-book links against the remote HTML base. The two SVG-spine samples export with their linked raster images, stylesheet, and fonts inside the SVGs. Chromium produced identical pixels for the source and exported origami, cartography, and styled text pages at 800 × 1200 pixels. The regular and italic source fonts loaded in both text renders. [SVG comparison with file hashes](results/current-svg/chromium.json)
+
+All 600 pinned Gutenberg Kindle editions and all 300 Gutenberg Markdown round trips completed. All 900 rebuilt EPUBs passed EPUBCheck with zero errors and zero warnings. [Per-file Gutenberg regression results](results/gutenberg-current/epubcheck.csv)
+
+### Current Kindle comparison against Calibre
+
+The shared harness alternates converters within each edition group and measures elapsed time and peak RSS in fresh processes. Calibre used its default EPUB 2 output settings. Bookconv wrote EPUB 3. The conformance comparison checks each output against its declared EPUB version. Other local test and validation processes ran during parts of this benchmark. Only successful pairs contribute to the speed ratios. [Raw measurements](results/current-kindle-comparison/results.csv) · [Timing summary](results/current-kindle-comparison/summary.json) · [Per-file fidelity and validation](results/current-kindle-comparison/fidelity.csv)
+
+| Kindle input | Completed, Bookconv vs Calibre | Total s, Bookconv / Calibre | Calibre time ÷ Bookconv time | Median peak RSS MiB, Bookconv / Calibre | EPUBs with zero errors, Bookconv / Calibre |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| AZW3 | 36/36 vs 34/36 | 3.555 / 150.709 | 42.4× | 10.6 / 131.9 | 34 / 0 |
+| MOBI | 37/37 vs 37/37 | 2.692 / 114.307 | 42.5× | 10.7 / 138.0 | 37 / 0 |
+| MOBI + KF8 | 37/37 vs 35/37 | 4.704 / 159.014 | 33.8× | 11.1 / 134.6 | 35 / 0 |
+
+Calibre’s default EPUB export raised a splitting error on both the English and Japanese JLREQ samples in AZW3 and MOBI + KF8. Bookconv converted all four and each output passed EPUBCheck. [English diagnostics](results/current-kindle-comparison/failures/1-jlreq-in-english.azw3-calibre.log) · [Japanese diagnostics](results/current-kindle-comparison/failures/1-jlreq-in-japanese.azw3-calibre.log)
+
+Character retention counted the letters and digits shared with the publisher EPUB, ignoring order. The comparison covered 103 successful pairs with text in the publisher EPUB. Bookconv and Calibre tied on 97 files. Bookconv retained more on both KF8 editions of `figure-gallery-bindings` and `quiz-bindings`. Calibre retained five additional characters on each of the two KF8 editions of `hefty-water`. The per-file audit records the source and output counts.
+
+To reproduce the comparison, build the complex Kindle editions using `make_kindle.py`, set `EPUBCHECK_JAR` to EPUBCheck 5.4.0, and run these commands after the source and Bookconv audit described below. The `calibre.csv` from your rebuilt corpus pins the inputs for your timing run.
+
+```sh
+run=bench/runs/complex-kindle
+python3 -B bench/run.py --complex-kindle --keep-outputs --out-dir "$run"
+for tool in bookconv calibre; do
+  mkdir -p "$run/check/$tool/1"
+  java -cp "$EPUBCHECK_JAR" bench/EpubCheckBatch.java \
+    "$run/outputs/$tool/1" "$run/check/$tool/1" 0 1
+done
+python3 -B bench/complex/audit_kindle.py --timing "$run" \
+  --source-reports bench/runs/complex/work/reports --output-reports "$run/check" \
+  > "$run/fidelity.csv"
+```
 
 ## What is in it
 
@@ -47,9 +95,9 @@ For the Calibre-built Kindle files, "only after conversion" means Calibre or boo
 
 The summary places each file in one of these groups: `clean`, `only_source_errors`, `errors_not_in_source`, or the stage that failed (`convert_error`, `timeout`, `checker_error`). Warnings are recorded in `messages.csv` and do not change the group.
 
-## Results
+## Historical results
 
-Both runs use the same inputs, EPUBCheck 5.4.0 and Calibre 9.20.0. "Before" is `main` at the commit named in its `run.json`; "after" is this change merged with that commit.
+Both original runs use the same inputs, EPUBCheck 5.4.0 and Calibre 9.20.0. "Before" is `main` at the commit named in its `run.json`; "after" is this change merged with that commit.
 
 ### EPUB → Markdown → EPUB (49 books)
 
@@ -143,18 +191,11 @@ Each defect below was reproduced on a corpus file, fixed, and given a regression
 
 `tests/complex.rs` also pins behaviour that `main` already had right when this corpus was added (links across chapters, repeated IDs, unclosed tags and escaped markup in raw HTML), so that it stays right.
 
-## What still goes wrong
+## Remaining gaps
 
-These are open. None is hidden from the results above.
+**Kindle → EPUB, errors also in the source**
 
-**EPUB → Markdown → EPUB, errors not in the source (3 books)**
-
-- `horizontally-scrollable-emakimono`: 30 links are relative to a remote `<base href>` in the source. The Markdown keeps them relative, so they point at files that do not exist.
-- `svg-in-spine` and `sous-le-vent_svg-in-spine`: the pages are SVG files that reference images and fonts. The SVG is exported as an image, but the files it references are not, so the rebuilt EPUB has 18 dangling references.
-
-**Kindle → EPUB, errors also in the source (4 books, 8 files)**
-
-`cc-shared-culture`, `eloquent-javascript` and both Wikisource exports produce invalid EPUBs because the source markup is invalid (heading content models, ARIA roles, RDFa attributes, a remote font). Bookconv passes that markup through unchanged and does not repair it.
+`cc-shared-culture` and `eloquent-javascript` produce invalid EPUBs in the current run. The earlier run also found errors in both Wikisource exports and identified invalid heading content models, ARIA roles, RDFa attributes, and a remote font across these books.
 
 **Markdown fidelity**
 
@@ -169,6 +210,6 @@ The [known-answer fixture](fixtures/known-answer.md) records what bookconv produ
 - Leading spaces in verse lines are lost.
 - Text inside an inline SVG is placed after its image as loose text.
 
-Not measured at all: fixed-layout positioning, media overlays (audio synchronisation), embedded fonts, and scripted interactivity. Markdown has no place for them and Kindle → EPUB carries the files without checking that they still work. Vertical writing and right-to-left text are carried as text; page direction is not checked.
+The SVG comparison covers three pages. The corpus has no rendered comparison for full fixed-layout books, embedded fonts outside those tested SVG pages, page direction, media overlays, or scripted interactivity.
 
 The retention figures count letters and words without regard to order, so they detect lost text, not misplaced text.
