@@ -211,6 +211,21 @@ fn open_tag(out: &mut String, tag: &str, node: &Handle, attrs: &[(String, String
                     _ => {}
                 }
             }
+            "summary" if preserve_paths && tag == "table" => {
+                if !v.is_empty() && !attrs.iter().any(|(name, _)| name == "aria-label") {
+                    kept.push(("aria-label", v.to_string()));
+                }
+            }
+            "cellpadding" if preserve_paths && tag == "table" => {
+                if let Some(len) = css_len(v) {
+                    css.push(format!("--bookconv-cell-padding:{len}"));
+                }
+            }
+            "cellspacing" if preserve_paths && tag == "table" => {
+                if let Some(len) = css_len(v) {
+                    css.push(format!("border-collapse:separate;border-spacing:{len}"));
+                }
+            }
             "name" if tag == "a" => {
                 if !has_id && !v.is_empty() {
                     kept.push(("id", v.to_string()));

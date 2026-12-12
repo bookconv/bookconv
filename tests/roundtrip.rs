@@ -89,6 +89,48 @@ fn markdown_chapters_share_references_and_footnotes() {
 }
 
 #[test]
+fn markdown_repairs_legacy_table_attributes_and_duplicate_ids() {
+    use std::io::Read;
+
+    let dir = tmp("legacy-markdown-table");
+    let source = dir.join("chapters.md");
+    let output = dir.join("chapters.epub");
+    let markdown = r##"# First
+
+[table entry](#entry)
+
+# Table
+
+<table summary="Column values" cellpadding="2" cellspacing="1">
+<tr><td align="right" id="entry">First</td><td id="entry">Second</td></tr>
+</table>
+"##;
+    std::fs::write(&source, markdown).unwrap();
+    convert_file(&source, &output, &Options::default()).unwrap();
+    let mut zip = zip::ZipArchive::new(std::fs::File::open(output).unwrap()).unwrap();
+    let mut read = |name| {
+        let mut text = String::new();
+        zip.by_name(name).unwrap().read_to_string(&mut text).unwrap();
+        text
+    };
+    assert!(read("OEBPS/ch0001.xhtml").contains("ch0002.xhtml#entry"));
+    let table = read("OEBPS/ch0002.xhtml");
+    for expected in [
+        "aria-label=\"Column values\"",
+        "--bookconv-cell-padding:2px",
+        "border-spacing:1px",
+        "text-align:right",
+        ">Second</td>",
+    ] {
+        assert!(table.contains(expected), "{table}");
+    }
+    assert_eq!(table.matches(r#"id="entry""#).count(), 1, "{table}");
+    for removed in ["summary=", "cellpadding=", "cellspacing=", " align="] {
+        assert!(!table.contains(removed), "{table}");
+    }
+}
+
+#[test]
 fn contributor_credits_round_trip_without_joining_names() {
     let dir = tmp("credits");
     let source = dir.join("credits.md");
