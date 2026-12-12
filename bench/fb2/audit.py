@@ -11,6 +11,7 @@ import subprocess
 import unicodedata
 import xml.etree.ElementTree as ET
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from urllib.parse import unquote
 from zipfile import ZipFile
@@ -130,21 +131,31 @@ def main():
             exe, str(source), str(out), "--epub-version", "3", "--no-default-epub-cover",
         ]),
     }
+    for tool in converters:
+        (args.out_dir / tool).mkdir()
+    for book in books:
+        source = args.books_dir / book["filename"]
+        if digest(source.read_bytes()) != book["sha256"]:
+            raise ValueError(f"Changed input: {source}")
+
+    def audit_input(task):
+        tool, book = task
+        command, converter = converters[tool]
+        source = args.books_dir / book["filename"]
+        row = audit(source, book["id"], args.epubcheck, converter, command, args.out_dir / tool)
+        return (book["id"], tool, *row)
+
     with (args.out_dir / "audit.csv").open("w", encoding="utf-8", newline="") as stream:
         writer = csv.writer(stream, lineterminator="\n")
         writer.writerow(("input", "converter", "fatals", "errors", "warnings", "source_tokens",
                          "matched_tokens", "source_five_token_phrases", "matched_five_token_phrases",
                          "source_unique_images", "identical_images", "identical_token_sequence"))
-        for tool, (command, converter) in converters.items():
-            output = args.out_dir / tool
-            output.mkdir()
-            for book in books:
-                source = args.books_dir / book["filename"]
-                if digest(source.read_bytes()) != book["sha256"]:
-                    raise ValueError(f"Changed input: {source}")
-                row = audit(source, book["id"], args.epubcheck, converter, command, output)
-                writer.writerow((book["id"], tool, *row))
+        tasks = [(tool, book) for tool in converters for book in books]
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            for row in pool.map(audit_input, tasks):
+                writer.writerow(row)
                 stream.flush()
+
 
 
 if __name__ == "__main__":

@@ -3,18 +3,18 @@
     "attempts": 30,
     "successes": 30,
     "failures": 0,
-    "total_wall_seconds": 0.9387380410917103,
-    "median_success_wall_seconds": 0.024777312471996993,
-    "median_success_peak_rss_bytes": 7700480.0,
-    "max_peak_rss_bytes": 18759680
+    "total_wall_seconds": 0.9494293739553541,
+    "median_success_wall_seconds": 0.021953478979412466,
+    "median_success_peak_rss_bytes": 7503872.0,
+    "max_peak_rss_bytes": 19103744
   },
   "calibre": {
     "attempts": 30,
     "successes": 30,
     "failures": 0,
-    "total_wall_seconds": 113.97467600106029,
-    "median_success_wall_seconds": 2.0031459584715776,
-    "median_success_peak_rss_bytes": 179396608.0,
-    "max_peak_rss_bytes": 293453824
+    "total_wall_seconds": 95.25031750102062,
+    "median_success_wall_seconds": 1.6242008124827407,
+    "median_success_peak_rss_bytes": 179707904.0,
+    "max_peak_rss_bytes": 295616512
   }
 }

@@ -18,7 +18,7 @@ GUTENBERG = ("31479", "11301", "9046", "33275", "1012", "27927", "30859", "16314
 FIXTURE = ROOT / "tests" / "fixtures" / "fb2-field-notes.fb2"
 
 
-def normalize_document_info(path, title_id):
+def normalize_export(path, title_id):
     source = path.read_bytes()
 
     def normalize(block):
@@ -26,7 +26,12 @@ def normalize_document_info(path, title_id):
         info = re.sub(rb"<date>[^<]*</date>", b"<date>01.01.2026</date>", info, count=1)
         return re.sub(rb"<id>[^<]*</id>", f"<id>urn:gutenberg:{title_id}</id>".encode(), info, count=1)
 
-    path.write_bytes(re.sub(rb"<document-info>.*?</document-info>", normalize, source, count=1, flags=re.S))
+    source = re.sub(rb"<document-info>.*?</document-info>", normalize, source, count=1, flags=re.S)
+    binary = re.compile(rb'<binary id="([^"]+)"[^>]*>[^<]*</binary>')
+    # Calibre emits these top-level blocks in a different order on separate runs.
+    ordered = iter(sorted(binary.finditer(source), key=lambda match: match[1]))
+    source = binary.sub(lambda _: next(ordered)[0], source)
+    path.write_bytes(source)
 
 
 def prepare(output, epub_dir, calibre):
@@ -51,7 +56,7 @@ def prepare(output, epub_dir, calibre):
         name = f"pg{title_id}"
         path = output / f"{name}.fb2"
         subprocess.run([calibre, str(epub_dir / entry["filename"]), str(path)], check=True, stdout=sys.stderr)
-        normalize_document_info(path, title_id)
+        normalize_export(path, title_id)
         prepared.append((name, path, entry["language"]))
 
     writer = csv.writer(sys.stdout, lineterminator="\n")
