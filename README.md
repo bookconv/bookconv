@@ -50,6 +50,7 @@ EPUB exports to Markdown, Markdown exports to EPUB, and compatible DRM-free MOBI
 
 - [`src/`](src/) contains the Rust CLI and converters. [`src/mobi/`](src/mobi/) contains the Kindle parser, decompression, and navigation code.
 - [`tests/`](tests/) contains round-trip and Kindle coverage. Run the Rust suite with `cargo test --locked`.
+- [GitHub Actions](https://github.com/bookconv/bookconv/actions/workflows/conversion-checks.yml) runs the Rust suite and pinned Kindle fixture checks on pull requests and pushes to `main`.
 - [`bench/`](bench/) contains the benchmark runners, conformance tooling, and recorded results.
 - [`corpus/`](corpus/) contains the manifests and fetch scripts.
 

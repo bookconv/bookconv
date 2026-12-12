@@ -1,0 +1,36 @@
+name: Conversion checks
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  conversion:
+    name: Rust tests and Kindle fixtures
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Check out bookconv
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          persist-credentials: false
+
+      - name: Run Rust tests
+        run: cargo +stable test --locked
+
+      - name: Build the CLI for fixture verification
+        run: cargo +stable build --locked --bin bookconv
+
+      - name: Verify the pinned Kindle fixtures
+        env:
+          LIBMOBI_REVISION: 906274205c11944b628da1c553b255acb1af7c55
+        run: |
+          fixture_checkout="$RUNNER_TEMP/libmobi"
+          git init "$fixture_checkout"
+          git -C "$fixture_checkout" fetch --depth=1 https://github.com/bfabiszewski/libmobi.git "$LIBMOBI_REVISION"
+          git -C "$fixture_checkout" checkout --detach FETCH_HEAD
+          python3 tests/kindle_fixtures.py "$fixture_checkout/tests/samples"
