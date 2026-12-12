@@ -2,6 +2,8 @@
 
 The Kindle corpus uses both editions that Project Gutenberg publishes for each of the [300 pinned titles](../corpus/manifest.csv). It attempts 300 older-Kindle downloads and 300 KF8 downloads. The edition label tracks the download link. The conversion results record the actual container and compression that bookconv detected.
 
+For a wall-time and memory comparison with Calibre on these inputs, see the [MOBI and AZW3 to EPUB benchmark](README.md#mobi-and-azw3-to-epub).
+
 Run from the repository root with Python 3.10+, Java 17+ and the [official EPUBCheck distribution](https://www.w3.org/publishing/epubcheck/docs/installation/). Extract the complete distribution so its `lib` folder sits next to `epubcheck.jar`.
 
 ```sh

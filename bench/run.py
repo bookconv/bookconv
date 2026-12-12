@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compare bookconv and Calibre on the pinned EPUB corpus."""
+"""Compare bookconv and Calibre on the pinned EPUB or Kindle corpus."""
 
 import argparse
 import csv
@@ -7,6 +7,7 @@ import json
 import math
 import os
 import platform
+import re
 import shutil
 import signal
 import statistics
@@ -22,10 +23,30 @@ ROOT = BENCH.parent
 sys.path.insert(0, str(ROOT))
 from corpus.fetch import MANIFEST, matches, read_manifest, sha256
 
+KINDLE_MANIFEST = BENCH / "kindle-baseline" / "inputs.csv"
+KINDLE_EDITIONS = {"legacy": "MOBI", "kf8": "AZW3"}
 FIELDS = (
     "repeat", "position", "id", "filename", "language", "input_bytes", "tool",
     "status", "exit_code", "wall_seconds", "peak_rss_bytes", "output_bytes", "log",
 )
+
+
+def read_kindle_manifest():
+    with KINDLE_MANIFEST.open(encoding="utf-8", newline="") as stream:
+        books = list(csv.DictReader(stream))
+    seen = set()
+    for book in books:
+        book_id, edition = book["id"], book["edition"]
+        suffix = {"legacy": "", "kf8": "-kf8"}.get(edition)
+        key = (book_id, edition)
+        if (not re.fullmatch(r"[1-9][0-9]*", book_id) or suffix is None
+                or book["filename"] != f"pg{book_id}-images{suffix}.mobi"
+                or book["status"] != "ok" or key in seen):
+            raise ValueError(f"Invalid or duplicate Kindle manifest entry: {book['filename']}")
+        seen.add(key)
+    if not books:
+        raise ValueError("The Kindle corpus manifest is empty")
+    return books
 
 
 def executable(name):
@@ -94,12 +115,17 @@ def measure(command, log_path, timeout):
 
 
 def convert(tool, binary, book, input_path, scratch, run_dir, repeat, position, timeout):
-    output = scratch / ("output.md" if tool == "bookconv" else "output.txt")
+    edition = book.get("edition")
+    markdown_output = {"bookconv": "output.md", "calibre": "output.txt"}
+    output = scratch / ("output.epub" if edition else markdown_output[tool])
     if tool == "bookconv":
         command = [binary, "convert", str(input_path), str(output)]
     else:
-        command = [binary, str(input_path), str(output), "--txt-output-formatting", "markdown"]
-    log_path = run_dir / "failures" / f"{repeat}-{book['id']}-{tool}.log"
+        command = [binary, str(input_path), str(output)]
+        if not edition:
+            command.extend(["--txt-output-formatting", "markdown"])
+    entry = Path(book["filename"]).stem if edition else book["id"]
+    log_path = run_dir / "failures" / f"{repeat}-{entry}-{tool}.log"
     try:
         code, elapsed, rss, timed_out = measure(command, log_path, timeout)
         size = output.stat().st_size if output.is_file() else 0
@@ -117,12 +143,17 @@ def convert(tool, binary, book, input_path, scratch, run_dir, repeat, position, 
         status = "execution_error"
     if status == "ok":
         log_path.unlink()
-    return dict(
+    row = dict(
         repeat=repeat, position=position, id=book["id"], filename=book["filename"],
-        language=book["language"], input_bytes=int(book["bytes"]), tool=tool,
+        input_bytes=int(book["bytes"]), tool=tool,
         status=status, exit_code=code, wall_seconds=elapsed, peak_rss_bytes=rss,
         output_bytes=size, log=str(log_path.relative_to(run_dir)) if status != "ok" else "",
     )
+    if edition:
+        row["input_format"] = KINDLE_EDITIONS[edition]
+    else:
+        row["language"] = book["language"]
+    return row
 
 
 def summarize(rows, tools):
@@ -144,12 +175,32 @@ def summarize(rows, tools):
     return summary
 
 
+def summarize_kindle(rows, tools):
+    summary = {}
+    for input_format in KINDLE_EDITIONS.values():
+        attempts = [row for row in rows if row["input_format"] == input_format]
+        paired = {}
+        for row in attempts:
+            if row["status"] == "ok":
+                paired.setdefault((row["repeat"], row["id"]), {})[row["tool"]] = row["wall_seconds"]
+        matched = [pair for pair in paired.values() if pair.keys() == tools.keys()]
+        times = {tool: sum(pair[tool] for pair in matched) for tool in tools}
+        summary[input_format] = {
+            "tools": summarize(attempts, tools),
+            "matched_successes": len(matched),
+            "matched_wall_seconds": times,
+            "calibre_to_bookconv_wall_time_ratio": times["calibre"] / times["bookconv"] if matched else None,
+        }
+    return summary
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--bookconv", default=str(ROOT / "target/release/bookconv"))
     calibre = "/Applications/calibre.app/Contents/MacOS/ebook-convert"
     parser.add_argument("--calibre", default=shutil.which("ebook-convert") or calibre)
-    parser.add_argument("--books-dir", type=Path, default=MANIFEST.parent / "books")
+    parser.add_argument("--kindle", action="store_true", help="convert the pinned MOBI and AZW3 inputs to EPUB")
+    parser.add_argument("--books-dir", type=Path, help="override the input directory for the selected corpus")
     parser.add_argument("--out-dir", type=Path, help="new directory for this run (default: unique dir in bench/runs)")
     parser.add_argument("--timeout", type=float, default=120, help="seconds allowed per invocation")
     parser.add_argument("--repeats", type=int, default=1)
@@ -167,11 +218,15 @@ def main():
         identities = {tool: file_identity(binary) for tool, binary in tools.items()}
         versions = {tool: version(binary) for tool, binary in tools.items()}
         binary_hashes = {tool: sha256(Path(binary)) for tool, binary in tools.items()}
-        books = read_manifest()[:args.limit]
-        books_dir = args.books_dir.resolve()
+        manifest = KINDLE_MANIFEST if args.kindle else MANIFEST
+        manifest_hash = sha256(manifest)
+        books = (read_kindle_manifest() if args.kindle else read_manifest())[:args.limit]
+        books_dir = (args.books_dir or MANIFEST.parent / ("kindle" if args.kindle else "books")).resolve()
         invalid = [book["filename"] for book in books if not matches(books_dir / book["filename"], book)]
         if invalid:
-            raise ValueError(f"{len(invalid)} missing or changed input(s), including {invalid[0]}. Run corpus/fetch.py.")
+            fetch = ("corpus/fetch_kindle.py <output.csv> --expect bench/kindle-baseline/inputs.csv"
+                     if args.kindle else "corpus/fetch.py")
+            raise ValueError(f"{len(invalid)} missing or changed input(s), including {invalid[0]}. Run {fetch}.")
         if args.out_dir:
             run_dir = args.out_dir.resolve()
             run_dir.mkdir(parents=True)
@@ -188,21 +243,31 @@ def main():
         "platform": platform.platform(),
         "tools": versions,
         "binary_sha256": binary_hashes,
-        "manifest_sha256": sha256(MANIFEST),
+        "manifest_sha256": manifest_hash,
         "books": len(books),
         "repeats": args.repeats,
         "timeout_seconds": args.timeout,
     }
+    if args.kindle:
+        metadata["output_format"] = "EPUB"
+        metadata["input_counts"] = {
+            name: sum(book["edition"] == edition for book in books)
+            for edition, name in KINDLE_EDITIONS.items()
+        }
     (run_dir / "run.json").write_text(json.dumps(metadata, indent=2) + "\n", encoding="utf-8")
     print(f"Running {len(books)} books × {args.repeats} repeat(s) → {run_dir}", flush=True)
     rows = []
     with (run_dir / "results.csv").open("w", encoding="utf-8", newline="") as stream:
-        writer = csv.DictWriter(stream, fieldnames=FIELDS, lineterminator="\n")
+        fields = tuple("input_format" if field == "language" else field for field in FIELDS) if args.kindle else FIELDS
+        writer = csv.DictWriter(stream, fieldnames=fields, lineterminator="\n")
         writer.writeheader()
         for repeat in range(1, args.repeats + 1):
+            edition_positions = {}
             for position, book in enumerate(books, 1):
+                edition = book.get("edition")
+                edition_positions[edition] = edition_positions.get(edition, 0) + 1
                 order = tuple(tools)
-                if (position + repeat) % 2:
+                if (edition_positions[edition] + repeat) % 2:
                     order = order[::-1]
                 for tool in order:
                     binary = tools[tool]
@@ -217,10 +282,10 @@ def main():
                     print(f"Repeat {repeat}: {position}/{len(books)} books", flush=True)
     for tool, binary in tools.items():
         check_binary(tool, binary, identities[tool], parser)
-    summary = summarize(rows, tools)
+    summary = summarize_kindle(rows, tools) if args.kindle else summarize(rows, tools)
     (run_dir / "summary.json").write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
     print(json.dumps(summary, indent=2))
-    return int(any(result["failures"] for result in summary.values()))
+    return int(any(row["status"] != "ok" for row in rows))
 
 
 if __name__ == "__main__":
