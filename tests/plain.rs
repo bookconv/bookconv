@@ -58,6 +58,8 @@ fn exports_spine_order_without_hidden_content_or_markup() {
             <h1>Prologue</h1><p>Two <i>words</i>&nbsp;&amp; three<br/>a second line <img src="irrelevant.png" alt="printed map"/>.</p>
             <p><span class="hidden">„É</span>coute la mer.</p>
             <p><em><span style="display: none">H</span>ans</em> Andersen.</p>
+            <p><span><span class="hidden">M</span></span><span>ost</span> readers.</p>
+            <p><span class="hidden">Z</span><span aria-hidden="true">ebra</span> Keep.</p>
             <p><span class="hidden">A</span> separate word <span class="hidden">X</span>follows.</p>
             <p><span hidden>H</span>as hidden content.</p>
             <p class="hidden">Suppressed.</p><script>Hidden script.</script></body></html>"#),
@@ -79,7 +81,7 @@ fn exports_spine_order_without_hidden_content_or_markup() {
     convert_file(&epub, &output, &Options::default()).unwrap();
     assert_eq!(
         fs::read_to_string(output).unwrap(),
-        "Prologue\n\nTwo words\u{a0}& three\na second line printed map.\n\n„Écoute la mer.\n\nHans Andersen.\n\nseparate word follows.\n\nas hidden content.\n\nA\tB\n\n  code\n    line\n"
+        "Prologue\n\nTwo words\u{a0}& three\na second line printed map.\n\n„Écoute la mer.\n\nHans Andersen.\n\nMost readers.\n\nKeep.\n\nseparate word follows.\n\nas hidden content.\n\nA\tB\n\n  code\n    line\n"
     );
 }
 
