@@ -10,6 +10,8 @@ The manuscript fixture exercises shared references, repeated footnote numbering,
 
 EPUBCheck also validated all 300 Bookconv roundtrip outputs. **256 passed with zero issues**. The other **44** had a total of **183 XHTML errors**, primarily obsolete HTML attributes and duplicate IDs. This run used the same derived manuscripts and companion files as the timing benchmark, verified by SHA-256 for all 2,838 files. [Per-book conformance](markdown-roundtrip/epubcheck.csv)
 
+All 300 books passed after the XHTML repairs. [Final Markdown roundtrip conformance](markdown-roundtrip/CONFORMANCE.md#release-candidate-audit)
+
 To reproduce the link audit, use the updated build to run `bookconv batch corpus/books --to md --out <manuscripts>`. Convert that directory using both builds with `bookconv batch <manuscripts> --to epub --out <output>`, using a separate output directory for each build. Run `python3 bench/markdown_links.py <previous-output> <updated-output> links.csv`. The Rust test `markdown_chapters_share_references_and_footnotes` checks the fixture through the normal converter.
 
 ## Release candidate audit
