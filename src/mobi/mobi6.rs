@@ -7,13 +7,81 @@ use super::{decode, first_resource, metadata, raw_text, resources, Container, He
 use crate::publication::{Part, Publication, Style, TocEntry};
 use anyhow::Result;
 use regex::{bytes, Captures, Regex};
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::LazyLock;
 
 /// Page-break pages are grouped into larger files only above this count.
 const GROUP_ABOVE: usize = 2000;
 
 const CSS: &str = "body{line-height:1.4;margin:1em}img{max-width:100%;height:auto}";
+
+/// A link target that sits at the very end of a page, with nothing visible
+/// after it, means "the start of the next page": the position pointed at the
+/// page break itself. Move such anchors to the top of the following page so
+/// links and contents entries open where the reader expects.
+fn move_trailing_anchors(bodies: &mut [String]) {
+    let token_re = Regex::new(r"<[^>]+>|[^<]+").unwrap();
+    for i in 0..bodies.len().saturating_sub(1) {
+        let body = &bodies[i];
+        // Only the tail matters; start it on a tag so no tag is cut in half.
+        let mut from = body.len().saturating_sub(8192);
+        while !body.is_char_boundary(from) {
+            from += 1;
+        }
+        let Some(lt) = body[from..].find('<') else { continue };
+        let from = from + lt;
+        let tail = &body[from..];
+        let tokens: Vec<&str> = token_re.find_iter(tail).map(|m| m.as_str()).collect();
+        let mut moved: Vec<usize> = Vec::new();
+        for (k, tok) in tokens.iter().enumerate().rev() {
+            if !tok.starts_with('<') {
+                if tok.trim().is_empty() {
+                    continue;
+                }
+                break;
+            }
+            if tok.starts_with("</") {
+                continue;
+            }
+            let is_anchor = tok.starts_with("<span id=\"filepos")
+                && tok.ends_with("\">")
+                && tokens.get(k + 1) == Some(&"</span>");
+            if is_anchor {
+                moved.push(k);
+                continue;
+            }
+            let name: String = tok[1..].chars().take_while(|c| c.is_ascii_alphanumeric()).collect();
+            // Line breaks and rules after the anchor are only spacing before the
+            // page break; pictures and media are content.
+            if matches!(name.as_str(), "img" | "svg" | "video" | "audio") {
+                break;
+            }
+        }
+        if moved.is_empty() {
+            continue;
+        }
+        moved.reverse();
+        let mut kept = String::with_capacity(tail.len());
+        let mut carried = String::new();
+        let mut skip_next = false;
+        for (k, tok) in tokens.iter().enumerate() {
+            if skip_next {
+                skip_next = false;
+                continue;
+            }
+            if moved.contains(&k) {
+                carried.push_str(tok);
+                carried.push_str("</span>");
+                skip_next = true;
+            } else {
+                kept.push_str(tok);
+            }
+        }
+        let head = body[..from].to_string();
+        bodies[i] = head + &kept;
+        bodies[i + 1].insert_str(0, &carried);
+    }
+}
 
 /// Move a link target out of the middle of a tag, to the tag's start.
 fn tag_safe(raw: &[u8], pos: usize) -> usize {
@@ -107,12 +175,16 @@ pub(super) fn build(c: &Container, h: &Header) -> Result<Publication> {
         }
     }
 
-    // Every position something links to gets an anchor.
+    // Every position something links to gets an anchor. `filepos` is only an
+    // attribute inside a tag; the same letters in the book's prose are left alone.
+    let tag_bytes_re = bytes::Regex::new(r"<[^<>]*>").unwrap();
     let filepos_re = bytes::Regex::new(r#"(?i)\bfilepos\s*=\s*["']?(\d+)["']?"#).unwrap();
     let mut targets: BTreeSet<usize> = toc_raw.iter().map(|t| t.1).collect();
-    for m in filepos_re.captures_iter(&raw) {
-        if let Some(n) = std::str::from_utf8(&m[1]).ok().and_then(|s| s.parse().ok()) {
-            targets.insert(n);
+    for tag in tag_bytes_re.find_iter(&raw) {
+        for m in filepos_re.captures_iter(tag.as_bytes()) {
+            if let Some(n) = std::str::from_utf8(&m[1]).ok().and_then(|s| s.parse().ok()) {
+                targets.insert(n);
+            }
         }
     }
     let mut inserts: Vec<(usize, usize)> = targets
@@ -131,17 +203,35 @@ pub(super) fn build(c: &Container, h: &Header) -> Result<Publication> {
         last = at;
     }
     marked.extend_from_slice(&raw[last..]);
-    let marked = filepos_re.replace_all(&marked, |m: &bytes::Captures| {
-        let n: u64 = std::str::from_utf8(&m[1])
-            .ok()
-            .and_then(|s| s.parse().ok())
-            .unwrap_or(0);
-        format!("href=\"#filepos{n}\"").into_bytes()
+    // In a tag that has `filepos`, that is the link: any `href` beside it is a
+    // leftover file name, and the parser would keep whichever comes first.
+    let stale_href_re =
+        bytes::Regex::new(r#"(?i)\shref\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)"#).unwrap();
+    let marked = tag_bytes_re.replace_all(&marked, |t: &bytes::Captures| {
+        let tag = &t[0];
+        if !filepos_re.is_match(tag) {
+            return tag.to_vec();
+        }
+        let tag = stale_href_re.replace_all(tag, &b""[..]);
+        filepos_re
+            .replace_all(&tag, |m: &bytes::Captures| {
+                let n: u64 = std::str::from_utf8(&m[1])
+                    .ok()
+                    .and_then(|s| s.parse().ok())
+                    .unwrap_or(0);
+                format!("href=\"#filepos{n}\"").into_bytes()
+            })
+            .into_owned()
     });
 
     let res = resources(c, first_resource(c, h, None), h.exth_u32(201));
     let hires_re = Regex::new(r#"(?i)\s(?:hi|lo|low)recindex\s*=\s*["']?\d+["']?"#).unwrap();
     let recindex_re = Regex::new(r#"(?i)\brecindex\s*=\s*["']?(\d+)["']?"#).unwrap();
+    let img_tag_re = Regex::new(r"(?i)<img\b[^<>]*>").unwrap();
+    let forged_re = Regex::new(&format!(
+        r#"(?i)\s{IMAGE_ATTR}\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)"#
+    ))
+    .unwrap();
     let tag_re = Regex::new(r"<[^>]*>").unwrap();
     let break_re = bytes::Regex::new(r"(?i)<\s*/?\s*mbp:pagebreak[^>]*>").unwrap();
 
@@ -150,15 +240,22 @@ pub(super) fn build(c: &Container, h: &Header) -> Result<Publication> {
     let mut carry = String::new();
     for chunk in break_re.split(&marked) {
         let html = decode(chunk, h.codepage);
-        let html = hires_re.replace_all(&html, "");
-        let html = recindex_re.replace_all(&html, |m: &Captures| {
-            let name = m[1]
-                .parse::<usize>()
-                .ok()
-                .and_then(|n| n.checked_sub(1))
-                .and_then(|i| res.names.get(i).cloned().flatten())
-                .unwrap_or_default();
-            format!("{IMAGE_ATTR}=\"{name}\"")
+        // `recindex` is an attribute of an image tag; the same letters in prose are left alone.
+        let html = img_tag_re.replace_all(&html, |t: &Captures| {
+            // Our own marker attribute is never taken from the book.
+            let tag = forged_re.replace_all(&t[0], "");
+            let tag = hires_re.replace_all(&tag, "");
+            recindex_re
+                .replace_all(&tag, |m: &Captures| {
+                    let name = m[1]
+                        .parse::<usize>()
+                        .ok()
+                        .and_then(|n| n.checked_sub(1))
+                        .and_then(|i| res.names.get(i).cloned().flatten())
+                        .unwrap_or_default();
+                    format!("{IMAGE_ATTR}=\"{name}\"")
+                })
+                .into_owned()
         });
         let body = body_xhtml(&html);
         let visible = body.contains("<img") || !tag_re.replace_all(&body, "").trim().is_empty();
@@ -175,6 +272,8 @@ pub(super) fn build(c: &Container, h: &Header) -> Result<Publication> {
             None => bodies.push(carry),
         }
     }
+
+    move_trailing_anchors(&mut bodies);
 
     // Dictionaries break the page after every entry, which would mean many
     // thousands of tiny files. Only at that scale are pages grouped (each break
@@ -197,23 +296,38 @@ pub(super) fn build(c: &Container, h: &Header) -> Result<Publication> {
         bodies = grouped;
     }
 
-    // Point each link at the page that now holds its anchor.
+    // Point each link at the page that now holds its target. Every id counts,
+    // not only the anchors this reader inserted: a book may link to its own
+    // `<a name>` on another page. A repeated id keeps its first occurrence.
     let part_name = |i: usize| format!("part{:04}.xhtml", i + 1);
-    let id_re = Regex::new(r#"<span id="filepos(\d+)""#).unwrap();
+    let id_re = Regex::new(r#"\sid="([^"]*)""#).unwrap();
     let mut home: HashMap<String, usize> = HashMap::new();
-    for (i, b) in bodies.iter().enumerate() {
-        for m in id_re.captures_iter(b) {
-            home.entry(m[1].to_string()).or_insert(i);
+    for (i, b) in bodies.iter_mut().enumerate() {
+        let mut seen: HashSet<String> = HashSet::new();
+        let deduped = id_re.replace_all(b, |m: &Captures| {
+            if seen.insert(m[1].to_string()) {
+                home.entry(m[1].to_string()).or_insert(i);
+                m[0].to_string()
+            } else {
+                String::new()
+            }
+        });
+        if let std::borrow::Cow::Owned(text) = deduped {
+            *b = text;
         }
     }
-    let href_re = Regex::new(r##"href="#filepos(\d+)""##).unwrap();
+    let href_re = Regex::new(r##"\shref="#([^"]*)""##).unwrap();
     let parts: Vec<Part> = bodies
         .iter()
         .enumerate()
         .map(|(i, b)| {
             let b = href_re.replace_all(b, |m: &Captures| match home.get(&m[1]) {
-                Some(&p) => format!("href=\"{}#filepos{}\"", part_name(p), &m[1]),
-                None => format!("href=\"{}\"", part_name(0)),
+                Some(&p) if p == i => m[0].to_string(),
+                Some(&p) => format!(" href=\"{}#{}\"", part_name(p), &m[1]),
+                // A position link whose target fell outside the text goes to the start.
+                None if m[1].starts_with("filepos") => format!(" href=\"{}\"", part_name(0)),
+                // Any other link to an id the book does not have is not a link.
+                None => String::new(),
             });
             Part {
                 name: part_name(i),
@@ -225,7 +339,7 @@ pub(super) fn build(c: &Container, h: &Header) -> Result<Publication> {
     let toc = toc_raw
         .into_iter()
         .filter_map(|(label, pos, depth)| {
-            let p = *home.get(&pos.to_string())?;
+            let p = *home.get(&format!("filepos{pos}"))?;
             Some(TocEntry {
                 label,
                 href: format!("{}#filepos{}", part_name(p), pos),

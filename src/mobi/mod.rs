@@ -523,10 +523,15 @@ fn palmdoc(c: &Container, path: &Path) -> Result<Publication> {
     let raw = raw_text(c, &h)?;
     // Treat it as HTML only on real evidence of markup, not a passing mention of a tag.
     let head = String::from_utf8_lossy(&raw[..raw.len().min(65536)]).to_ascii_lowercase();
+    // Closing tags are the best sign: prose that mentions "<br>" rarely closes anything.
     let count = |t: &str| head.matches(t).count();
+    let closing = ["</p>", "</h1>", "</h2>", "</h3>", "</i>", "</b>", "</a>", "</div>", "</font>", "</em>"]
+        .iter()
+        .map(|t| count(t))
+        .sum::<usize>();
     let is_html = head.contains("<html")
         || head.contains("<body")
-        || count("</p>") >= 3
+        || closing >= 2
         || count("<p>") + count("<p ") + count("<br") + count("<div") >= 8;
     if is_html {
         return mobi6::build(c, &h);
