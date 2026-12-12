@@ -64,14 +64,15 @@ const INPUT_FORMATS = new Map([
   ["azw3", "kindle"],
   ["prc", "kindle"],
 ]);
-const TARGETS = { epub: ["md", "txt", "htmlz", "mobi"], txt: ["epub"], markdown: ["epub"], docx: ["epub"], html: ["epub"], cbz: ["epub"], fb2: ["epub"], kindle: ["epub", "md"] };
+const TARGETS = { epub: ["md", "txt", "htmlz", "mobi", "azw3"], txt: ["epub"], markdown: ["epub"], docx: ["epub"], html: ["epub"], cbz: ["epub"], fb2: ["epub"], kindle: ["epub", "md"] };
 const FORMAT_LABEL = { epub: "EPUB", markdown: "Markdown", txt: "TXT", docx: "DOCX", html: "HTML", cbz: "CBZ", fb2: "FictionBook", kindle: "Kindle" };
-const TARGET_LABEL = { epub: "EPUB", md: "Markdown", txt: "TXT", htmlz: "HTMLZ", mobi: "MOBI" };
+const TARGET_LABEL = { epub: "EPUB", md: "Markdown", txt: "TXT", htmlz: "HTMLZ", mobi: "MOBI", azw3: "AZW3" };
 
 const CONTENT_TYPES = {
   ".epub": "application/epub+zip",
   ".htmlz": "application/zip",
   ".mobi": "application/x-mobipocket-ebook",
+  ".azw3": "application/vnd.amazon.mobi8-ebook",
   ".html": "text/html; charset=utf-8",
   ".htm": "text/html; charset=utf-8",
   ".css": "text/css; charset=utf-8",
@@ -655,7 +656,7 @@ async function apiConvert(req, res, query, signal) {
   const upload = parseUpload(query);
   const to = query.get("to");
   if (!Object.hasOwn(TARGET_LABEL, to)) {
-    throw new HttpError(400, 'Choose an output format: the "to" parameter must be "epub", "md", "txt", "htmlz", or "mobi".');
+    throw new HttpError(400, 'Choose an output format: the "to" parameter must be "epub", "md", "txt", "htmlz", "mobi", or "azw3".');
   }
   if (!TARGETS[upload.format].includes(to)) {
     const from = FORMAT_LABEL[upload.format];

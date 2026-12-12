@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compare the pinned EPUBs with independently unpacked legacy MOBI files."""
+"""Compare the pinned EPUBs with independently unpacked Kindle files."""
 
 import argparse
 from collections import Counter
@@ -114,7 +114,7 @@ def unpack(mobitool, path, destination):
 
 
 def audit(job):
-    book, source, outputs, mobitool = job
+    book, source, outputs, mobitool, extension = job
     text, images = epub_content(source)
     toc = source_toc(source)
     source_words = Counter(text)
@@ -122,7 +122,7 @@ def audit(job):
     expected = [(label, depth) for label, depth, _ in toc]
     rows = []
     for tool in ("bookconv", "calibre"):
-        path = outputs / tool / "1" / f"{book['id']}.mobi"
+        path = outputs / tool / "1" / f"{book['id']}.{extension}"
         row = {
             "id": book["id"], "tool": tool, "input_words": len(text),
             "input_phrases": max(0, len(text) - 4), "input_images": len(images),
@@ -152,6 +152,7 @@ def main():
     parser.add_argument("--books-dir", type=Path, required=True)
     parser.add_argument("--outputs", type=Path, required=True, help="outputs/ directory from the timing run")
     parser.add_argument("--mobitool", required=True)
+    parser.add_argument("--extension", choices=("mobi", "azw3"), default="mobi")
     parser.add_argument("--jobs", type=int, default=4)
     parser.add_argument("--limit", type=int)
     args = parser.parse_args()
@@ -162,7 +163,7 @@ def main():
         source = (args.books_dir / book["filename"]).resolve()
         if not matches(source, book):
             parser.error(f"missing or changed EPUB: {source}")
-        jobs.append((book, source, args.outputs.resolve(), args.mobitool))
+        jobs.append((book, source, args.outputs.resolve(), args.mobitool, args.extension))
     fields = (
         "id", "tool", "status", "input_words", "output_words", "exact_words", "retained_words",
         "input_phrases", "retained_phrases", "input_images", "output_images", "retained_images",

@@ -16,6 +16,7 @@ Run these commands from the extracted folder. In Windows PowerShell, replace `./
 ./bookconv convert book.epub book.md
 ./bookconv convert book.azw3 book.epub
 ./bookconv convert book.epub book.mobi
+./bookconv convert book.epub book.azw3
 ./bookconv convert draft.md draft.epub --title "My Book"
 ./bookconv info book.mobi
 ./bookconv batch ./books --to epub --out ./converted
@@ -23,7 +24,7 @@ Run these commands from the extracted folder. In Windows PowerShell, replace `./
 
 | Input | Output |
 | --- | --- |
-| EPUB | Markdown, plain text, HTMLZ, or legacy MOBI |
+| EPUB | Markdown, plain text, HTMLZ, legacy MOBI, or AZW3 |
 | Markdown (`.md`, `.markdown`) | EPUB |
 | Plain text (`.txt`) | EPUB |
 | Word (`.docx`) | EPUB |
@@ -32,7 +33,7 @@ Run these commands from the extracted folder. In Windows PowerShell, replace `./
 | Comic Book ZIP (`.cbz`) | Fixed-layout EPUB |
 | Compatible DRM-free Kindle MOBI, AZW, AZW3, and PRC | EPUB or Markdown |
 
-Plain-text conversion and DOCX, FictionBook, HTML, and CBZ import are available when [building the current source](DEVELOPMENT.md#build-from-source). Run `bookconv convert manuscript.docx manuscript.epub` or `bookconv convert novel.fb2.zip novel.epub`. For HTML, run `bookconv convert index.html book.epub`. For comics, run `bookconv convert comic.cbz comic.epub`. Use `bookconv convert book.epub book.txt` or `bookconv convert book.txt book.epub` for plain text. Use `bookconv convert book.epub book.htmlz` to export a linked HTML archive. Extract it and open `index.html` to read the book. Use `bookconv convert book.epub book.mobi` or `bookconv batch ./books --to mobi` to write DRM-free legacy MOBI. The v0.1.0 archives predate these routes. Add `--omit-image-descriptions` to EPUB-to-TXT conversions to keep body text and captions without image alternative text. The flag also works with `bookconv batch ./books --to txt`.
+Plain-text conversion and DOCX, FictionBook, HTML, and CBZ import are available when [building the current source](DEVELOPMENT.md#build-from-source). Run `bookconv convert manuscript.docx manuscript.epub` or `bookconv convert novel.fb2.zip novel.epub`. For HTML, run `bookconv convert index.html book.epub`. For comics, run `bookconv convert comic.cbz comic.epub`. Use `bookconv convert book.epub book.txt` or `bookconv convert book.txt book.epub` for plain text. Use `bookconv convert book.epub book.htmlz` to export a linked HTML archive. Extract it and open `index.html` to read the book. Use `bookconv convert book.epub book.mobi` or `bookconv batch ./books --to mobi` to write DRM-free legacy MOBI. Use `bookconv convert book.epub book.azw3` or `bookconv batch ./books --to azw3` to write standalone DRM-free KF8. The v0.1.0 archives predate these routes. Add `--omit-image-descriptions` to EPUB-to-TXT conversions to keep body text and captions without image alternative text. The flag also works with `bookconv batch ./books --to txt`.
 
 `info` reads EPUB, TXT, DOCX, FictionBook, HTML, CBZ, and Kindle metadata. Markdown exports with illustrations use a companion image folder.
 
@@ -50,9 +51,10 @@ Open the address printed in your terminal, usually `http://127.0.0.1:4173/`. Kee
 
 ## Limitations
 
-- KFX, AZW4, and PDF are unsupported. Bookconv cannot convert DRM-protected books or write AZW3, DOCX, FictionBook, standalone HTML, or CBZ files.
+- KFX, AZW4, and PDF are unsupported. Bookconv cannot convert DRM-protected books or write DOCX, FictionBook, standalone HTML, or CBZ files.
 - Markdown exports drop ebook styles, embedded fonts, scripting, and complex layouts. CSS background images, standalone SVG artwork, media overlays, and interactive elements can be lost. Chapter navigation becomes document links and anchors, with missing destinations sometimes falling back to the start of a chapter.
 - EPUB-to-MOBI export produces a reflowable legacy MOBI 6 file with PalmDOC compression. It carries across reading order, native nested navigation, internal links, common HTML formatting, and linked JPEG, PNG, and GIF images. Embedded fonts, vector drawing, fixed layout, and the full EPUB stylesheet cascade are outside this route.
+- EPUB-to-AZW3 export writes standalone KF8 with PalmDOC compression. It preserves reading-order XHTML, nested navigation, linked stylesheets, SVG, supported raster images, and unobfuscated TrueType and OpenType fonts. EPUB-specific media overlays, scripts, and fixed-layout device behavior are outside this route.
 - Kindle-to-EPUB conversion rebuilds the EPUB. Legacy MOBI styling and pagination can change, and only recognized resource types are carried over. Embedded BMP artwork is converted losslessly to PNG. Unreadable bitmaps and those beyond the decoding limits are skipped.
 - DOCX import preserves the main story, heading navigation, common inline styles, links, numbered and bulleted lists, accessible image descriptions, tables with merged cells, and linked notes. It produces reflowable EPUB. Page layout, page headers and footers, embedded fonts, equations, and decorative picture bullets are outside this route’s current coverage.
 - FictionBook 2 import preserves nested chapter navigation, linked notes, verse, tables, contributor metadata, and embedded raster images. Each ZIP must contain a single FB2 book. This route uses its own stylesheet and skips unsupported binary assets.

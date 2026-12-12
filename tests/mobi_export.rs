@@ -101,7 +101,7 @@ fn mobi_round_trip_keeps_bytes_links_and_nested_navigation() {
 }
 
 #[test]
-fn missing_spine_file_keeps_existing_output_and_azw3_stays_read_only() {
+fn missing_spine_file_keeps_existing_output_and_azw_stays_read_only() {
     let dir = tempfile::tempdir().unwrap();
     let epub = dir.path().join("input.epub");
     let output = dir.path().join("output.mobi");
@@ -109,7 +109,7 @@ fn missing_spine_file_keeps_existing_output_and_azw3_stays_read_only() {
     std::fs::write(&output, b"previous book").unwrap();
     assert!(convert_file(&epub, &output, &Options::default()).is_err());
     assert_eq!(std::fs::read(&output).unwrap(), b"previous book");
-    let azw3 = dir.path().join("output.azw3");
-    assert!(convert_file(&epub, &azw3, &Options::default()).is_err());
-    assert!(!azw3.exists());
+    let azw = dir.path().join("output.azw");
+    assert!(convert_file(&epub, &azw, &Options::default()).is_err());
+    assert!(!azw.exists());
 }
