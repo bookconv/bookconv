@@ -136,6 +136,10 @@ The release benchmark compares Bookconv’s native MOBI 6 writer with Calibre 9.
 
 The native Word export comparison covers all 300 pinned Gutenberg EPUBs. The separate audit checks extracted text, embedded images, link targets, and Open XML conformance. [Results and reproduction](docx-export/)
 
+## EPUB to Kobo KEPUB
+
+The 300-book comparison measures Bookconv against Calibre's direct Kobo device-transfer converter and its full KEPUB export. The audit checks word order, original chapter and archive bytes, and EPUBCheck conformance. [Results and reproduction](kepub-export/)
+
 ## EPUB to AZW3
 
 The standalone KF8 comparison covers all 300 pinned Gutenberg EPUBs. Both tools converted every input. The benchmark records speed and memory, and the audit compares the text, raster images, native navigation, and links recovered by libmobi. [Results, fidelity comparison, and reproduction](azw3-export/)

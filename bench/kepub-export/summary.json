@@ -1,0 +1,29 @@
+{
+  "bookconv": {
+    "attempts": 300,
+    "successes": 300,
+    "failures": 0,
+    "total_wall_seconds": 6.102007717476226,
+    "median_success_wall_seconds": 0.016226042003836483,
+    "median_success_peak_rss_bytes": 5750784.0,
+    "max_peak_rss_bytes": 12566528
+  },
+  "calibre": {
+    "attempts": 300,
+    "successes": 300,
+    "failures": 0,
+    "total_wall_seconds": 286.18389521870995,
+    "median_success_wall_seconds": 0.7190816669899505,
+    "median_success_peak_rss_bytes": 120610816.0,
+    "max_peak_rss_bytes": 226312192
+  },
+  "calibre-kobo": {
+    "attempts": 300,
+    "successes": 300,
+    "failures": 0,
+    "total_wall_seconds": 163.34090378065594,
+    "median_success_wall_seconds": 0.46545787499053404,
+    "median_success_peak_rss_bytes": 102318080.0,
+    "max_peak_rss_bytes": 144457728
+  }
+}

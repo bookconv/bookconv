@@ -6,6 +6,7 @@ pub mod epubwrite;
 pub mod fb2;
 pub mod htmlbook;
 pub mod htmlz;
+mod kepub;
 pub mod md2epub;
 pub mod mdexport;
 pub mod mobi;
@@ -20,6 +21,7 @@ use std::path::Path;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Format {
     Epub,
+    Kepub,
     Markdown,
     Text,
     Docx,
@@ -34,12 +36,13 @@ pub enum Format {
 impl Format {
     pub fn from_path(p: &Path) -> Option<Format> {
         let extension = p.extension()?.to_str()?.to_ascii_lowercase();
+        let preceding = p.file_stem().and_then(|stem| Path::new(stem).extension());
         match extension.as_str() {
-            "zip"
-                if p.file_stem()
-                    .and_then(|stem| Path::new(stem).extension())
-                    .is_some_and(|extension| extension.eq_ignore_ascii_case("fb2")) =>
-            {
+            "kepub" => Some(Format::Kepub),
+            "epub" if preceding.is_some_and(|ext| ext.eq_ignore_ascii_case("kepub")) => {
+                Some(Format::Kepub)
+            }
+            "zip" if preceding.is_some_and(|extension| extension.eq_ignore_ascii_case("fb2")) => {
                 Some(Format::Fb2)
             }
             "fb2" => Some(Format::Fb2),
@@ -62,6 +65,7 @@ impl Format {
             Format::Htmlz => "htmlz",
             Format::Cbz => "cbz",
             Format::Epub => "epub",
+            Format::Kepub => "kepub.epub",
             Format::Markdown => "md",
             Format::Text => "txt",
             Format::Kindle => "azw3",
@@ -73,13 +77,13 @@ impl Format {
 pub fn convert_file(input: &Path, output: &Path, opts: &md2epub::Options) -> Result<String> {
     let from = Format::from_path(input).with_context(|| {
         format!(
-            "unsupported input type: {} (supported: .epub, .md, .txt, .docx, .fb2, .fb2.zip, .html, .htmlz, .cbz, .mobi, .azw, .azw3, .prc)",
+            "unsupported input type: {} (supported: .epub, .kepub.epub, .md, .txt, .docx, .fb2, .fb2.zip, .html, .htmlz, .cbz, .mobi, .azw, .azw3, .prc)",
             input.display()
         )
     })?;
     let to = Format::from_path(output).with_context(|| {
         format!(
-            "unsupported output type: {} (supported: .epub, .md, .txt, .htmlz, .mobi, .azw3, .docx)",
+            "unsupported output type: {} (supported: .epub, .md, .txt, .htmlz, .mobi, .azw3, .docx, .kepub.epub)",
             output.display()
         )
     })?;
@@ -90,20 +94,23 @@ pub fn convert_file(input: &Path, output: &Path, opts: &md2epub::Options) -> Res
         .to_string();
 
     match (from, to) {
-        (Format::Epub, Format::Kindle)
+        (Format::Epub | Format::Kepub, Format::Kindle)
             if output.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("mobi")) =>
         {
             mobiexport::export(input, output)
         }
-        (Format::Epub, Format::Kindle)
+        (Format::Epub | Format::Kepub, Format::Kindle)
             if output.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("azw3")) =>
         {
             mobiexport::export_azw3(input, output)
         }
-        (Format::Epub, Format::Docx) => docxexport::export(input, output),
-        (Format::Epub, Format::Htmlz) => htmlz::export(input, output),
-        (Format::Epub, Format::Text) => plain::export(input, output, plain::ImageDescriptions::Include),
-        (Format::Epub, Format::Markdown) => {
+        (Format::Epub, Format::Kepub) => kepub::export(input, output),
+        (Format::Epub | Format::Kepub, Format::Docx) => docxexport::export(input, output),
+        (Format::Epub | Format::Kepub, Format::Htmlz) => htmlz::export(input, output),
+        (Format::Epub | Format::Kepub, Format::Text) => {
+            plain::export(input, output, plain::ImageDescriptions::Include)
+        }
+        (Format::Epub | Format::Kepub, Format::Markdown) => {
             let mut book = epub::Book::open(input)?;
             let images_dir = format!("{stem}_images");
             let export = book.to_markdown(&images_dir)?;
@@ -192,6 +199,7 @@ pub fn convert_file(input: &Path, output: &Path, opts: &md2epub::Options) -> Res
         (_, Format::Cbz) => bail!("writing CBZ is not supported yet"),
         (Format::Cbz, Format::Markdown) => bail!("CBZ input currently supports EPUB output"),
         (_, Format::Html) => bail!("writing HTML is not supported yet"),
+        (_, Format::Kepub) => bail!("Kobo KEPUB export requires an EPUB input"),
         (_, Format::Htmlz) => bail!("HTMLZ output currently requires EPUB input"),
         (Format::Html | Format::Htmlz, Format::Markdown) => bail!("HTML input currently supports EPUB output"),
         (_, Format::Fb2) => bail!("writing FictionBook is not supported yet"),
