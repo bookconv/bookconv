@@ -97,6 +97,8 @@ With image descriptions omitted, Bookconv matched the complete normalized body-t
 
 On **300 EPUB → HTMLZ** conversions, both tools finished every input. Bookconv took **5.458 s** versus **167.438 s** for Calibre and used **4.5 MiB** versus **160.5 MiB** median peak memory. Bookconv was **30.7× faster** on this corpus and kept all 7,138 local manifest files byte for byte. [HTMLZ export benchmark and fidelity audit](bench/README.md#epub-to-htmlz)
 
+On **300 EPUB → legacy MOBI** conversions, both tools finished every input. Bookconv took **3.830 s** versus Calibre’s **217.829 s** and used **7.3 MiB** versus **169.6 MiB** median peak memory. It was **56.9× faster** and matched the source word sequence and native contents hierarchy in **300/300** books. Calibre matched **289/300** word sequences and **83/300** native contents hierarchies. [MOBI export benchmark and fidelity audit](bench/mobi-export/)
+
 ## Content fidelity
 
 For the authored SVG fixture, Bookconv kept both vector illustrations byte for byte through HTML and HTMLZ import. Both converters matched the original rendered pixels in Chromium and WebKit. Bookconv passed EPUBCheck on both inputs. [SVG fidelity and conformance](bench/html/vector/)
