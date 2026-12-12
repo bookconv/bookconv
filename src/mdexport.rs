@@ -610,6 +610,7 @@ impl Prep {
         let mut in_fence = false;
         let mut fence_start = 0;
         let mut fence_anchors = String::new();
+        let mut open_fence = ('`', 3);
         let has_tokens = md.contains(TOKEN_PREFIX);
         let anchor_for = |c: &regex::Captures| match c[1]
             .parse::<usize>()
@@ -636,7 +637,28 @@ impl Prep {
             } else {
                 line
             };
-            let fence = line.trim_start().starts_with("```") || line.trim_start().starts_with("~~~");
+            // A fence closes only on a line of the same character, at least as
+            // long as the opening run, with nothing after it: code that happens to
+            // start with backticks or tildes must not end the block.
+            let marker = line.trim_start();
+            let run = marker
+                .chars()
+                .next()
+                .filter(|c| matches!(c, '`' | '~'))
+                .map(|c| (c, marker.chars().take_while(|&x| x == c).count()))
+                .filter(|&(_, length)| length >= 3);
+            let fence = match (run, in_fence) {
+                (Some(open), false) => {
+                    open_fence = open;
+                    true
+                }
+                (Some((c, length)), true) => {
+                    c == open_fence.0
+                        && length >= open_fence.1
+                        && marker[length..].trim().is_empty()
+                }
+                (None, _) => false,
+            };
             if fence {
                 in_fence = !in_fence;
                 if in_fence {
@@ -1211,6 +1233,65 @@ fn dl_handler(handlers: &dyn Handlers, element: &Element) -> Option<HandlerResul
 }
 
 /// The HTML to Markdown converter used for every chapter of a book.
+/// Remove markup whose text is not book text before the body reaches the HTML parser.
+///
+/// Scripts and style sheets would be exported as paragraphs, and a self-closing
+/// `<script/>` or `<style/>` (legal XHTML) makes an HTML parser swallow the text
+/// after it. Inline markup inside `<pre>` (syntax highlighting, permalinks) would
+/// leak link syntax into the code block, so a bare `<pre>` keeps only its text;
+/// IDs inside it move in front so links to them still resolve.
+pub fn strip_non_content(body: &str) -> std::borrow::Cow<'_, str> {
+    use std::sync::LazyLock;
+    static EMPTY: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?is)<(?:script|style|title|textarea|iframe|noscript)\b[^>]*/>").unwrap()
+    });
+    static SCRIPT: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"(?is)<script\b[^>]*>.*?</script\s*>").unwrap());
+    static STYLE: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"(?is)<style\b[^>]*>.*?</style\s*>").unwrap());
+    static PRE: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"(?is)<pre\b([^>]*)>(.*?)</pre\s*>").unwrap());
+    static TAG: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r#"</?[A-Za-z][A-Za-z0-9:_-]*(?:[^<>"']|"[^"]*"|'[^']*')*>"#).unwrap()
+    });
+    static ID: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r#"\sid\s*=\s*("[^"]*"|'[^']*')"#).unwrap());
+    static LANGUAGE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r#"(?:data-language\s*=\s*["']|\blang(?:uage)?-)([A-Za-z0-9_+#.-]+)"#).unwrap()
+    });
+
+    let mut text = std::borrow::Cow::Borrowed(body);
+    for pattern in [&*EMPTY, &*SCRIPT, &*STYLE] {
+        if let std::borrow::Cow::Owned(cleaned) = pattern.replace_all(&text, "") {
+            text = std::borrow::Cow::Owned(cleaned);
+        }
+    }
+    let rewritten = PRE.replace_all(&text, |pre: &regex::Captures| {
+        let inner = &pre[2];
+        let starts_with_code = inner
+            .trim_start()
+            .get(..5)
+            .is_some_and(|start| start.eq_ignore_ascii_case("<code"));
+        if starts_with_code || !inner.contains('<') {
+            return pre[0].to_string();
+        }
+        let anchors: String = TAG
+            .find_iter(inner)
+            .filter_map(|tag| ID.captures(tag.as_str()))
+            .map(|id| format!("<span id={}></span>", &id[1]))
+            .collect();
+        let class = LANGUAGE
+            .captures(&pre[1])
+            .map(|language| format!(" class=\"language-{}\"", &language[1]))
+            .unwrap_or_default();
+        format!("{anchors}<pre{}><code{class}>{}</code></pre>", &pre[1], TAG.replace_all(inner, ""))
+    });
+    match rewritten {
+        std::borrow::Cow::Owned(rewritten) => std::borrow::Cow::Owned(rewritten),
+        std::borrow::Cow::Borrowed(_) => text,
+    }
+}
+
 pub fn converter(styles: Arc<Styles>) -> HtmlToMarkdown {
     let for_span = styles.clone();
     let for_blocks = styles;
@@ -1564,4 +1645,36 @@ mod tests {
     fn yaml_strings_escape_quotes_and_backslashes() {
         assert_eq!(yaml_string("A \"B\" C\\D"), r#""A \"B\" C\\D""#);
     }
+    #[test]
+    fn scripts_and_style_sheets_are_not_book_text() {
+        let body = "<p>one</p><style>.a { color: red }</style><script>var x = 1;</script><script src=\"a.js\"/><p>two</p><svg><style>.s{fill:#000}</style></svg><p>three</p>";
+        let md = convert_book(&[("c.xhtml", strip_non_content(body).as_ref())], "", &[]);
+        assert_eq!(md[0], "one\n\ntwo\n\nthree");
+        // Nothing to remove: the text is borrowed, not copied.
+        assert!(matches!(strip_non_content("<p>plain</p>"), std::borrow::Cow::Borrowed(_)));
+    }
+
+    #[test]
+    fn highlighted_pre_blocks_become_clean_fences() {
+        let body = "<p><a href=\"#c1\">listing</a></p>\
+<pre class=\"snippet\" data-language=\"javascript\"><a class=\"c_ident\" id=\"c1\" href=\"#c1\"></a><span class=\"tok\">let</span> a = b &lt; c;</pre>\
+<pre class=\"lang-rust\"><b>fn</b> main() {}</pre>\
+<pre><code class=\"language-c\">int <i>x</i>;</code></pre><pre>no markup</pre>";
+        let md = convert_book(&[("c.xhtml", strip_non_content(body).as_ref())], "", &[]);
+        assert_eq!(
+            md[0],
+            "[listing](#c1)\n\n<a id=\"c1\"></a>\n\n```javascript\nlet a = b < c;\n```\n\n```rust\nfn main() {}\n```\n\n```c\nint x;\n```\n\n```\nno markup\n```"
+        );
+    }
+
+    #[test]
+    fn code_that_starts_with_fence_characters_does_not_end_the_block() {
+        // Anchors after the block must not be pulled in front of it.
+        let body = "<p><a href=\"#after\">down</a></p><pre>````\n```js\n~~~\n````</pre><p id=\"after\">after</p>";
+        let md = convert_book(&[("c.xhtml", strip_non_content(body).as_ref())], "", &[]);
+        let (fence_end, anchor) = (md[0].rfind("`````").unwrap(), md[0].find("<a id=\"after\"></a>").unwrap());
+        assert!(fence_end < anchor, "{}", md[0]);
+        assert!(md[0].ends_with("<a id=\"after\"></a>after"), "{}", md[0]);
+    }
+
 }

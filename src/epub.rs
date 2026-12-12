@@ -1,6 +1,6 @@
 //! EPUB reading: container, package document, spine, and Markdown export.
 
-use crate::mdexport::{converter, yaml_string, Backgrounds, Prep, Styles};
+use crate::mdexport::{converter, strip_non_content, yaml_string, Backgrounds, Prep, Styles};
 use crate::util::resolve;
 use anyhow::{anyhow, bail, Context, Result};
 use std::collections::{HashMap, HashSet};
@@ -248,12 +248,25 @@ impl Book {
         }
         out.push_str("---\n\n");
 
-        let chapters: Vec<String> = self
+        // Reading order: XHTML chapters, plus pages that are a bare image.
+        let reading_order: Vec<(String, bool)> = self
             .spine
             .iter()
             .map(|&i| &self.manifest[i])
-            .filter(|m| m.media_type.contains("html") || m.media_type.is_empty())
-            .map(|m| m.path.clone())
+            .filter_map(|m| {
+                if m.media_type.contains("html") || m.media_type.is_empty() {
+                    Some((m.path.clone(), true))
+                } else if m.media_type.starts_with("image/") {
+                    Some((m.path.clone(), false))
+                } else {
+                    None
+                }
+            })
+            .collect();
+        let chapters: Vec<String> = reading_order
+            .iter()
+            .filter(|(_, is_chapter)| *is_chapter)
+            .map(|(path, _)| path.clone())
             .collect();
 
         let prep = Prep::new();
@@ -277,11 +290,14 @@ impl Book {
             }
             texts.push(html);
         }
+        // What the HTML parser sees: the body without scripts, style sheets or markup inside code.
+        let bodies: Vec<std::borrow::Cow<'_, str>> =
+            texts.iter().map(|html| strip_non_content(body_of(html))).collect();
         let links = prep.links(
             chapters
                 .iter()
-                .zip(&texts)
-                .map(|(p, t)| (p.as_str(), body_of(t))),
+                .zip(&bodies)
+                .map(|(p, body)| (p.as_str(), body.as_ref())),
         );
         let converter = converter(Arc::new(styles));
 
@@ -289,7 +305,30 @@ impl Book {
         let mut taken: HashSet<String> = HashSet::new();
         let mut order: Vec<String> = Vec::new();
 
-        for (path, html) in chapters.iter().zip(&texts) {
+        let mut next_chapter = 0;
+        for (path, is_chapter) in &reading_order {
+            if !*is_chapter {
+                // A page that is only an image keeps its place in the book.
+                let base = path.rsplit('/').next().unwrap_or("image").to_string();
+                let name = match names.get(path) {
+                    Some(n) => n.clone(),
+                    None => {
+                        let n = if taken.contains(&base) {
+                            format!("{}-{}", names.len(), base)
+                        } else {
+                            base
+                        };
+                        taken.insert(n.clone());
+                        names.insert(path.clone(), n.clone());
+                        order.push(path.clone());
+                        n
+                    }
+                };
+                out.push_str(&format!("![]({images_dir}/{name})\n\n"));
+                continue;
+            }
+            let (html, body) = (&texts[next_chapter], &bodies[next_chapter]);
+            next_chapter += 1;
             let mut backgrounds = Backgrounds::default();
             for href in prep.linked_css(html) {
                 if let Some(sheet) = sheet_backgrounds.get(&resolve(path, &href)) {
@@ -320,7 +359,7 @@ impl Book {
                 };
                 Some(format!("{images_dir}/{name}"))
             };
-            let prepared = prep.rewrite(body_of(html), path, &links, &backgrounds, &mut image);
+            let prepared = prep.rewrite(body, path, &links, &backgrounds, &mut image);
             let md = converter
                 .convert(prepared.as_str())
                 .map_err(|e| anyhow!("could not convert chapter {path}: {e}"))?;
