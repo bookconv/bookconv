@@ -173,6 +173,10 @@ fn build_palmdoc(text: &[u8], encryption: u16) -> Vec<u8> {
     put16(&mut rec0, 8, 1);
     put16(&mut rec0, 10, 4096);
     put16(&mut rec0, 12, encryption);
+    if encryption != 0 {
+        // Old Mobipocket files with DRM carry a longer first record than plain PalmDoc.
+        rec0.resize(65, 0);
+    }
     let records: Vec<&[u8]> = vec![&rec0, text];
     let mut out = vec![0u8; 78];
     out[..8].copy_from_slice(b"Old_Text");
@@ -265,4 +269,88 @@ fn damaged_files_never_panic() {
         let _ = mobi::read(&path);
         let _ = mobi::info(&path);
     }
+}
+
+fn convert_text(name: &str, text: &[u8]) -> (PathBuf, String) {
+    let dir = tmp(name);
+    let src = dir.join("book.mobi");
+    std::fs::write(&src, build_mobi(text, 0)).unwrap();
+    let epub = dir.join("book.epub");
+    convert_file(&src, &epub, &Options::default()).unwrap();
+    let page = read_zip(&epub, "OEBPS/part0001.xhtml");
+    (epub, page)
+}
+
+#[test]
+fn prose_that_mentions_markup_is_left_alone() {
+    // A book about HTML: the text itself contains href="..." and src="...".
+    let (_, p) = convert_text(
+        "prose",
+        b"<html><body><p>Write &lt;a href=\"page.html\"&gt;x&lt;/a&gt; and set href=\"other.html\" \
+too, or &lt;img src=\"\"&gt;. See href=\"#filepos12\".</p></body></html>",
+    );
+    assert!(p.contains("href=&quot;page.html&quot;"), "{p}");
+    assert!(p.contains("set href=&quot;other.html&quot; too"), "{p}");
+    assert!(p.contains("&lt;img src=&quot;&quot;&gt;"), "{p}");
+    assert!(p.contains("See href=&quot;#filepos12&quot;."), "{p}");
+}
+
+#[test]
+fn only_safe_links_and_resolved_images_survive() {
+    let (_, p) = convert_text(
+        "links",
+        b"<html><body><p><a href=\"javascript:alert(1)\">js</a> <a href=\"part2.html\">file</a> \
+<a href=\"HTTPS://example.org/x\">web</a> <a href=\"mailto:a@b.c\">mail</a></p>\
+<p><img recindex=\"1\" data-src=\"x.jpg\"><img src=\"images/cover.jpg\" recindex=\"00001\">\
+<img alt=\"no source\"><img src=\"images/ghost.jpg\"><img recindex=\"99\"></p></body></html>",
+    );
+    assert!(p.contains("<a>js</a>") && p.contains("<a>file</a>"), "{p}");
+    assert!(p.contains("<a href=\"HTTPS://example.org/x\">web</a>"), "{p}");
+    assert!(p.contains("<a href=\"mailto:a@b.c\">mail</a>"), "{p}");
+    // Two images resolve to the one real resource; the three unresolvable ones are gone.
+    assert_eq!(p.matches("<img").count(), 2, "{p}");
+    assert_eq!(p.matches("src=\"images/img0001.png\"").count(), 2, "{p}");
+    assert!(!p.contains("cover.jpg") && !p.contains("ghost") && !p.contains("no source"), "{p}");
+    assert!(!p.contains("data-bookconv-src"), "{p}");
+}
+
+#[test]
+fn unknown_containers_keep_their_text_and_spacing() {
+    let (_, p) = convert_text(
+        "unwrap",
+        b"<html><body><p>a<noscript>fallback</noscript>b<object>alt text</object>c\
+<textarea>ta text</textarea>d<blink>in</blink>line</p></body></html>",
+    );
+    for needle in ["a fallback b", "alt text", "ta text", "inline"] {
+        assert!(p.contains(needle), "missing {needle:?} in {p}");
+    }
+}
+
+#[test]
+fn a_book_with_many_short_chapters_is_not_merged() {
+    let mut text = String::from("<html><body>");
+    for i in 0..600 {
+        text.push_str(&format!("<h2>Chapter {i}</h2><p>Short.</p><mbp:pagebreak/>"));
+    }
+    text.push_str("</body></html>");
+    let (epub, _) = convert_text("chapters", text.as_bytes());
+    assert_eq!(Book::open(&epub).unwrap().spine.len(), 600);
+}
+
+#[test]
+fn palmdoc_reading_position_is_not_mistaken_for_drm() {
+    let dir = tmp("position");
+    // A true 16-byte PalmDoc header stores the reading position at offset 12.
+    let mut file = build_palmdoc(b"Line one\nLine two mentions <br> and <p> in passing\n", 0);
+    let rec0 = 78 + 8 * 2;
+    file[rec0 + 12..rec0 + 16].copy_from_slice(&70_000u32.to_be_bytes());
+    let src = dir.join("pos.prc");
+    std::fs::write(&src, &file).unwrap();
+    assert!(!mobi::info(&src).unwrap().drm);
+    let epub = dir.join("pos.epub");
+    convert_file(&src, &epub, &Options::default()).unwrap();
+    let page = read_zip(&epub, "OEBPS/part0001.xhtml");
+    // Still plain text: one paragraph per line, tags shown as text.
+    assert!(page.contains("<p>Line one</p>"), "{page}");
+    assert!(page.contains("<p>Line two mentions &lt;br&gt; and &lt;p&gt; in passing</p>"), "{page}");
 }

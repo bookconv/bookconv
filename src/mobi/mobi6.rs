@@ -2,13 +2,16 @@
 //! links (`filepos`) and numbered image references (`recindex`).
 
 use super::index::{read_index, toc_order};
-use super::xhtml::{body_xhtml, wrap};
+use super::xhtml::{body_xhtml, wrap, IMAGE_ATTR};
 use super::{decode, first_resource, metadata, raw_text, resources, Container, Header, NONE};
 use crate::publication::{Part, Publication, Style, TocEntry};
 use anyhow::Result;
 use regex::{bytes, Captures, Regex};
 use std::collections::{BTreeSet, HashMap};
 use std::sync::LazyLock;
+
+/// Page-break pages are grouped into larger files only above this count.
+const GROUP_ABOVE: usize = 2000;
 
 const CSS: &str = "body{line-height:1.4;margin:1em}img{max-width:100%;height:auto}";
 
@@ -155,7 +158,7 @@ pub(super) fn build(c: &Container, h: &Header) -> Result<Publication> {
                 .and_then(|n| n.checked_sub(1))
                 .and_then(|i| res.names.get(i).cloned().flatten())
                 .unwrap_or_default();
-            format!("src=\"{name}\"")
+            format!("{IMAGE_ATTR}=\"{name}\"")
         });
         let body = body_xhtml(&html);
         let visible = body.contains("<img") || !tag_re.replace_all(&body, "").trim().is_empty();
@@ -173,9 +176,10 @@ pub(super) fn build(c: &Container, h: &Header) -> Result<Publication> {
         }
     }
 
-    // Dictionaries and similar files break the page after every entry, which
-    // would mean thousands of tiny files. Group them, keeping each break as CSS.
-    if bodies.len() > 500 {
+    // Dictionaries break the page after every entry, which would mean many
+    // thousands of tiny files. Only at that scale are pages grouped (each break
+    // is kept as CSS); a book with a few hundred short chapters is left alone.
+    if bodies.len() > GROUP_ABOVE {
         let mut grouped: Vec<String> = Vec::new();
         let mut current = String::new();
         for b in bodies {
@@ -202,13 +206,6 @@ pub(super) fn build(c: &Container, h: &Header) -> Result<Publication> {
             home.entry(m[1].to_string()).or_insert(i);
         }
     }
-    // Links and images that point at files the book does not contain are removed.
-    let local = |v: &str| {
-        let part = v.strip_prefix("part").map_or(false, |r| r.starts_with(|c: char| c.is_ascii_digit()));
-        part || v.starts_with('#') || v.starts_with("images/") || v.contains(':')
-    };
-    let dead_img_re = Regex::new(r#"<img\b[^>]*\bsrc="([^"]*)"[^>]*/>"#).unwrap();
-    let dead_href_re = Regex::new(r##"\shref="([^"#][^"]*)""##).unwrap();
     let href_re = Regex::new(r##"href="#filepos(\d+)""##).unwrap();
     let parts: Vec<Part> = bodies
         .iter()
@@ -217,12 +214,6 @@ pub(super) fn build(c: &Container, h: &Header) -> Result<Publication> {
             let b = href_re.replace_all(b, |m: &Captures| match home.get(&m[1]) {
                 Some(&p) => format!("href=\"{}#filepos{}\"", part_name(p), &m[1]),
                 None => format!("href=\"{}\"", part_name(0)),
-            });
-            let b = dead_img_re.replace_all(&b, |m: &Captures| {
-                if m[1].starts_with("images/") { m[0].to_string() } else { String::new() }
-            });
-            let b = dead_href_re.replace_all(&b, |m: &Captures| {
-                if local(&m[1]) { m[0].to_string() } else { String::new() }
             });
             Part {
                 name: part_name(i),

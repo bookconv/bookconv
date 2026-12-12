@@ -293,6 +293,13 @@ pub(crate) fn raw_text(c: &Container, h: &Header) -> Result<Vec<u8>> {
         }
         other => bail!("unknown text compression type {other}"),
     };
+    // The format stores text in records of a fixed uncompressed size (4096
+    // bytes in practice), so a book's text cannot legitimately exceed
+    // records x record size. Allow generous slack, then refuse: this is what
+    // stops a small crafted file from expanding into gigabytes.
+    let record_size = (u16be(c.record(h.start)?, 10).unwrap_or(4096) as usize).max(4096);
+    let record_limit = record_size * 16;
+    let budget = h.text_records * record_size * 2 + (1 << 20);
     let mut out = Vec::with_capacity((h.text_records * 4096).min(64 << 20));
     for i in 1..=h.text_records {
         let rec = c.record(h.start + i)?;
@@ -300,8 +307,11 @@ pub(crate) fn raw_text(c: &Container, h: &Header) -> Result<Vec<u8>> {
         match (h.compression, huff.as_mut()) {
             (1, _) => out.extend_from_slice(body),
             (2, _) => decompress::palmdoc(body, &mut out),
-            (_, Some(reader)) => reader.unpack(body, &mut out)?,
+            (_, Some(reader)) => reader.unpack(body, &mut out, record_limit)?,
             _ => unreachable!(),
+        }
+        if out.len() > budget {
+            bail!("book text is larger than the format allows (file is corrupt or crafted)");
         }
     }
     Ok(out)
@@ -399,11 +409,20 @@ pub(crate) fn kf8_resources(c: &Container, main: &Header, h: &Header) -> Resourc
     }
     let shared = main.first_resource as usize;
     let own = if h.first_resource == NONE { c.count() } else { h.start + h.first_resource as usize };
-    let is_image = |i: usize| c.record(i).map_or(false, |r| sniff(r).is_some());
+    let ranges = [(shared, h.start.saturating_sub(1)), (own, c.count())];
+    // A cover candidate only counts if it is an image inside a range that is
+    // actually listed (each range stops at its first BOUNDARY record).
+    let listed = |i: usize| {
+        ranges.iter().any(|&(first, end)| {
+            i >= first
+                && i < end.min(c.count())
+                && (first..=i).all(|k| c.record(k).map_or(false, |r| !r.starts_with(b"BOUNDARY")))
+        }) && c.record(i).map_or(false, |r| sniff(r).is_some())
+    };
     let cover = cover_offset.and_then(|o| {
-        [own + o, shared + o].into_iter().find(|&i| is_image(i))
+        [own.saturating_add(o), shared.saturating_add(o)].into_iter().find(|&i| listed(i))
     });
-    resources_in(c, &[(shared, h.start.saturating_sub(1)), (own, c.count())], cover)
+    resources_in(c, &ranges, cover)
 }
 
 struct Opened {
@@ -457,7 +476,9 @@ fn palmdoc_header(c: &Container) -> Result<Header> {
         start: 0,
         compression: u16be(rec0, 0)?,
         text_records,
-        encryption: u16be(rec0, 12)?,
+        // Old Mobipocket files reuse this field for encryption. A true PalmDoc
+        // header is exactly 16 bytes and stores the reading position here.
+        encryption: if rec0.len() > 16 { u16be(rec0, 12)? } else { 0 },
         codepage: 1252,
         version: 1,
         language_code: NONE,
@@ -484,8 +505,14 @@ fn palmdoc(c: &Container, path: &Path) -> Result<Publication> {
         );
     }
     let raw = raw_text(c, &h)?;
+    // Treat it as HTML only on real evidence of markup, not a passing mention of a tag.
     let head = String::from_utf8_lossy(&raw[..raw.len().min(65536)]).to_ascii_lowercase();
-    if ["<html", "<body", "<p>", "<p ", "<br", "<div"].iter().any(|t| head.contains(t)) {
+    let count = |t: &str| head.matches(t).count();
+    let is_html = head.contains("<html")
+        || head.contains("<body")
+        || count("</p>") >= 3
+        || count("<p>") + count("<p ") + count("<br") + count("<div") >= 8;
+    if is_html {
         return mobi6::build(c, &h);
     }
     // No markup: each line becomes a paragraph.
@@ -498,8 +525,9 @@ fn palmdoc(c: &Container, path: &Path) -> Result<Publication> {
         .map(str::trim)
         .filter(|l| !l.is_empty())
         .map(|l| {
-            let clean: String = l.chars().filter(|c| !c.is_control()).collect();
-            format!("<p>{}</p>", crate::util::xml_escape(&clean))
+            let mut escaped = String::with_capacity(l.len() + 8);
+            xhtml::push_escaped(&mut escaped, l, false);
+            format!("<p>{escaped}</p>")
         })
         .collect();
     if paragraphs.is_empty() {
@@ -586,7 +614,7 @@ pub fn info(path: &Path) -> Result<Info> {
                 2 => "PalmDOC",
                 _ => "unknown",
             },
-            drm: u16be(rec0, 12)? != 0,
+            drm: palmdoc_header(&c)?.encryption != 0,
             text_records: u16be(rec0, 8)? as usize,
             images: 0,
         });

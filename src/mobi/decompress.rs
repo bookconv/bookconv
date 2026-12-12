@@ -41,9 +41,8 @@ pub fn palmdoc(data: &[u8], out: &mut Vec<u8>) {
     }
 }
 
-/// No text record or dictionary phrase legitimately expands beyond this.
-/// The cap stops a small crafted file from expanding into gigabytes.
-const MAX_EXPANSION: usize = 1 << 20;
+/// No dictionary phrase legitimately expands beyond this.
+const MAX_PHRASE: usize = 1 << 20;
 
 pub struct HuffCdic {
     dict1: Vec<(u32, bool, u64)>,
@@ -109,11 +108,19 @@ impl HuffCdic {
         Ok(())
     }
 
-    pub fn unpack(&mut self, data: &[u8], out: &mut Vec<u8>) -> Result<()> {
-        self.unpack_depth(data, out, 0)
+    /// Decompress one text record, appending to `out`. `limit` is the most
+    /// this one record may add; the caller also enforces a whole-book budget.
+    pub fn unpack(&mut self, data: &[u8], out: &mut Vec<u8>, limit: usize) -> Result<()> {
+        self.unpack_depth(data, out, 0, limit)
     }
 
-    fn unpack_depth(&mut self, data: &[u8], out: &mut Vec<u8>, depth: u32) -> Result<()> {
+    fn unpack_depth(
+        &mut self,
+        data: &[u8],
+        out: &mut Vec<u8>,
+        depth: u32,
+        limit: usize,
+    ) -> Result<()> {
         if depth > 32 {
             bail!("compressed text is corrupt (dictionary loop)");
         }
@@ -161,12 +168,12 @@ impl HuffCdic {
             if !self.dictionary[r].1 {
                 let raw = std::mem::take(&mut self.dictionary[r].0);
                 let mut expanded = Vec::new();
-                self.unpack_depth(&raw, &mut expanded, depth + 1)?;
+                self.unpack_depth(&raw, &mut expanded, depth + 1, MAX_PHRASE)?;
                 self.dictionary[r] = (expanded, true);
             }
             out.extend_from_slice(&self.dictionary[r].0);
-            if out.len() - start_len > MAX_EXPANSION {
-                bail!("compressed text is corrupt (it expands without limit)");
+            if out.len() - start_len > limit {
+                bail!("compressed text is corrupt (it expands beyond what the format allows)");
             }
         }
         Ok(())
@@ -186,12 +193,9 @@ mod tests {
         assert_eq!(out, b"abcabc a\xc3\xa9");
     }
 
-    /// A dictionary whose phrases each expand to two copies of the next one
-    /// doubles in size per level. It must be refused, not expanded.
-    #[test]
-    fn huffman_bomb_is_refused() {
-        // HUFF table: every byte prefix is a terminal 8-bit code, so code value v
-        // maps to dictionary entry 255 - v.
+    /// A HUFF table where every byte is a terminal 8-bit code and code value v
+    /// selects dictionary phrase 255 - v.
+    fn byte_coded_reader() -> HuffCdic {
         let mut huff = Vec::new();
         huff.extend_from_slice(b"HUFF\x00\x00\x00\x18");
         huff.extend_from_slice(&24u32.to_be_bytes());
@@ -204,35 +208,68 @@ mod tests {
             huff.extend_from_slice(&0u32.to_be_bytes());
             huff.extend_from_slice(&0xffff_ffffu32.to_be_bytes());
         }
-        let mut reader = HuffCdic::new(&huff).unwrap();
+        HuffCdic::new(&huff).unwrap()
+    }
 
-        // 40 phrases: phrase r is two copies of the code for phrase r + 1 (not yet
-        // expanded), and the last phrase is literal text. Size doubles per level.
-        let n = 40u32;
-        let mut cdic = Vec::new();
-        cdic.extend_from_slice(b"CDIC\x00\x00\x00\x10");
-        cdic.extend_from_slice(&n.to_be_bytes());
-        cdic.extend_from_slice(&8u32.to_be_bytes());
-        let table = 2 * n as usize;
+    /// Phrases given as (bytes, is_literal); a non-literal phrase is itself compressed.
+    fn cdic(phrases: &[(Vec<u8>, bool)]) -> Vec<u8> {
+        let mut out = Vec::new();
+        out.extend_from_slice(b"CDIC\x00\x00\x00\x10");
+        out.extend_from_slice(&(phrases.len() as u32).to_be_bytes());
+        out.extend_from_slice(&8u32.to_be_bytes());
+        let table = 2 * phrases.len();
         let mut body = Vec::new();
-        for r in 0..n {
-            cdic.extend_from_slice(&((table + body.len()) as u16).to_be_bytes());
-            if r + 1 < n {
+        for (bytes, literal) in phrases {
+            out.extend_from_slice(&((table + body.len()) as u16).to_be_bytes());
+            let flag = if *literal { 0x8000u16 } else { 0 };
+            body.extend_from_slice(&(flag | bytes.len() as u16).to_be_bytes());
+            body.extend_from_slice(bytes);
+        }
+        out.extend_from_slice(&body);
+        out
+    }
+
+    /// Each phrase is two copies of the next, so size doubles per level: 24
+    /// levels of a 4-byte literal would be 64 MB. The chain is shorter than the
+    /// recursion limit, so only the size cap can stop it.
+    #[test]
+    fn doubling_dictionary_is_stopped_by_the_size_cap() {
+        let levels = 24u32;
+        let mut phrases = Vec::new();
+        for r in 0..levels {
+            if r + 1 < levels {
                 let code = (255 - (r + 1)) as u8;
-                body.extend_from_slice(&2u16.to_be_bytes());
-                body.extend_from_slice(&[code, code]);
+                phrases.push((vec![code, code], false));
             } else {
-                body.extend_from_slice(&(0x8000u16 | 4).to_be_bytes());
-                body.extend_from_slice(b"boom");
+                phrases.push((b"boom".to_vec(), true));
             }
         }
-        cdic.extend_from_slice(&body);
-        reader.add_cdic(&cdic).unwrap();
-
+        let mut reader = byte_coded_reader();
+        reader.add_cdic(&cdic(&phrases)).unwrap();
         let mut out = Vec::new();
-        let result = reader.unpack(&[255u8], &mut out);
-        assert!(result.is_err(), "bomb expanded to {} bytes", out.len());
-        assert!(out.len() <= 2 * MAX_EXPANSION);
+        let err = reader.unpack(&[255u8], &mut out, 1 << 16).unwrap_err();
+        assert!(err.to_string().contains("expands beyond"), "{err}");
+        assert!(out.len() <= 2 * MAX_PHRASE);
+    }
+
+    /// One byte of input selecting a phrase just under the phrase cap must
+    /// still be refused by the per-record limit the caller passes in.
+    #[test]
+    fn a_single_record_cannot_exceed_its_limit() {
+        let big = vec![b'x'; 32_000];
+        // Phrase 0 is 30 references to phrase 1 (the 32,000-byte literal): 960,000 bytes.
+        let phrases = vec![(vec![254u8; 30], false), (big, true)];
+        let mut reader = byte_coded_reader();
+        reader.add_cdic(&cdic(&phrases)).unwrap();
+        let mut out = Vec::new();
+        assert!(reader.unpack(&[255u8], &mut out, 1 << 16).is_err());
+
+        // The same record is fine when the caller allows that much.
+        let mut reader = byte_coded_reader();
+        reader.add_cdic(&cdic(&phrases)).unwrap();
+        let mut out = Vec::new();
+        reader.unpack(&[255u8], &mut out, 1 << 20).unwrap();
+        assert_eq!(out.len(), 960_000);
     }
 
     #[test]

@@ -46,6 +46,108 @@ fn find(hay: &[u8], needle: u8, from: usize) -> Option<usize> {
         .map(|p| p + from)
 }
 
+/// Build one file from its skeleton and fragments.
+///
+/// Each fragment is inserted at `min(position, current length)`, where the
+/// position is in the coordinates of the file as assembled so far. Fragments
+/// almost always arrive in increasing order, which lets the file be built in
+/// one pass; the first one that does not switches to inserting in place.
+fn assemble(skel: &[u8], fragments: &[(usize, &[u8])]) -> Vec<u8> {
+    let mut built: Vec<u8> = Vec::with_capacity(skel.len());
+    let mut consumed = 0usize; // skeleton bytes already copied into `built`
+    let mut in_place: Option<Vec<u8>> = None;
+    for &(position, slice) in fragments {
+        if let Some(buf) = &mut in_place {
+            let at = position.min(buf.len());
+            buf.splice(at..at, slice.iter().copied());
+            continue;
+        }
+        // While building in one pass the file so far is `built` + `skel[consumed..]`.
+        let at = position.min(built.len() + (skel.len() - consumed));
+        if at >= built.len() {
+            let upto = consumed + (at - built.len());
+            built.extend_from_slice(&skel[consumed..upto]);
+            built.extend_from_slice(slice);
+            consumed = upto;
+        } else {
+            let mut buf = std::mem::take(&mut built);
+            buf.extend_from_slice(&skel[consumed..]);
+            consumed = skel.len();
+            buf.splice(at..at, slice.iter().copied());
+            in_place = Some(buf);
+        }
+    }
+    match in_place {
+        Some(buf) => buf,
+        None => {
+            built.extend_from_slice(&skel[consumed..]);
+            built
+        }
+    }
+}
+
+#[cfg(test)]
+mod assemble_tests {
+    use super::assemble;
+
+    /// The definition: insert each fragment in place, one after another.
+    fn reference(skel: &[u8], fragments: &[(usize, &[u8])]) -> Vec<u8> {
+        let mut buf = skel.to_vec();
+        for &(position, slice) in fragments {
+            let at = position.min(buf.len());
+            buf.splice(at..at, slice.iter().copied());
+        }
+        buf
+    }
+
+    #[test]
+    fn one_pass_assembly_matches_in_place_insertion() {
+        let mut state = 0x9e37_79b9_7f4a_7c15u64;
+        let mut next = move || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state
+        };
+        for case in 0..20_000 {
+            let skel: Vec<u8> = (0..next() % 40).map(|i| b'a' + (i % 26) as u8).collect();
+            let count = (next() % 7) as usize;
+            let pieces: Vec<Vec<u8>> = (0..count)
+                .map(|k| vec![b'0' + k as u8; (next() % 6) as usize])
+                .collect();
+            let mut position = 0usize;
+            let fragments: Vec<(usize, &[u8])> = pieces
+                .iter()
+                .map(|piece| {
+                    // Mostly increasing, sometimes jumping backwards or far past the end.
+                    position = match next() % 10 {
+                        0..=6 => position.saturating_add(piece.len() + (next() % 8) as usize),
+                        7 => position.saturating_sub((next() % 12) as usize),
+                        8 => (next() % 60) as usize,
+                        _ => usize::MAX - (next() % 3) as usize,
+                    };
+                    (position, piece.as_slice())
+                })
+                .collect();
+            assert_eq!(
+                assemble(&skel, &fragments),
+                reference(&skel, &fragments),
+                "case {case}: skel {:?} fragments {:?}",
+                String::from_utf8_lossy(&skel),
+                fragments
+            );
+        }
+    }
+
+    #[test]
+    fn fragments_after_an_out_of_order_one_keep_their_positions() {
+        // The second fragment lands inside what is already built, forcing the
+        // in-place path; the third must still go where it says, not at offset 0.
+        let fragments: Vec<(usize, &[u8])> = vec![(4, b"XX"), (1, b"YY"), (9, b"ZZ")];
+        assert_eq!(assemble(b"abcdefgh", &fragments), b"aYYbcdXXeZZfgh");
+    }
+}
+
 /// KF8 can carry HTML or pre-HTML5 XHTML chapter headers. Make their document
 /// metadata EPUB-compatible without reserializing the body or its anchors.
 fn normalize_document(xhtml: &str, title: &str) -> String {
@@ -249,14 +351,8 @@ pub(super) fn build(c: &Container, main: &Header, h: &Header) -> Result<Publicat
             let skelpos = e.tag(6, 0).unwrap_or(0).min(text.len());
             let skellen = e.tag(6, 1).unwrap_or(0);
             let mut baseptr = skelpos.saturating_add(skellen).min(text.len());
-            // The file is the skeleton with each fragment inserted at a position
-            // given in the coordinates of the file as assembled so far. Fragments
-            // almost always arrive in increasing order, which lets the file be
-            // built in one pass; anything else falls back to inserting in place.
             let skel = &text[skelpos..baseptr];
-            let mut built: Vec<u8> = Vec::with_capacity(skel.len());
-            let mut consumed = 0usize; // skeleton bytes already copied into `built`
-            let mut in_place: Option<Vec<u8>> = None;
+            let mut fragments: Vec<(usize, &[u8])> = Vec::new();
             for _ in 0..fragcnt {
                 let Some(f) = frag.entries.get(fragptr) else { break };
                 let insertpos: usize = std::str::from_utf8(&f.text)
@@ -265,39 +361,12 @@ pub(super) fn build(c: &Container, main: &Header, h: &Header) -> Result<Publicat
                     .unwrap_or(skelpos);
                 let length = f.tag(6, 1).unwrap_or(0);
                 let end = baseptr.saturating_add(length).min(text.len());
-                let slice = &text[baseptr..end];
-                let total = built.len() + (skel.len() - consumed);
-                let at = insertpos.saturating_sub(skelpos).min(total);
-                match &mut in_place {
-                    Some(buf) => {
-                        let at = at.min(buf.len());
-                        buf.splice(at..at, slice.iter().copied());
-                    }
-                    None if at >= built.len() => {
-                        let upto = consumed + (at - built.len());
-                        built.extend_from_slice(&skel[consumed..upto]);
-                        built.extend_from_slice(slice);
-                        consumed = upto;
-                    }
-                    None => {
-                        let mut buf = std::mem::take(&mut built);
-                        buf.extend_from_slice(&skel[consumed..]);
-                        consumed = skel.len();
-                        buf.splice(at..at, slice.iter().copied());
-                        in_place = Some(buf);
-                    }
-                }
+                fragments.push((insertpos.saturating_sub(skelpos), &text[baseptr..end]));
                 frag_rows.push((insertpos, parts.len()));
                 baseptr = end;
                 fragptr += 1;
             }
-            let skeleton = match in_place {
-                Some(buf) => buf,
-                None => {
-                    built.extend_from_slice(&skel[consumed..]);
-                    built
-                }
-            };
+            let skeleton = assemble(skel, &fragments);
             spans.push((skelpos, baseptr));
             parts.push(skeleton);
         }
@@ -393,7 +462,7 @@ pub(super) fn build(c: &Container, main: &Header, h: &Header) -> Result<Publicat
     let aid_re = Regex::new(r#"\s+(?:aid|cid)=(?:"[^"]*"|'[^']*')"#).unwrap();
     // An image whose resource could not be found has no valid form; drop the tag.
     // (normalize_document handles the rest of each page's head.)
-    let empty_img_re = Regex::new(r#"<img\b[^>]*\bsrc=""[^>]*>"#).unwrap();
+    let empty_img_re = Regex::new(r#"<img\b(?:[^>"']|"[^"]*"|'[^']*')*?\ssrc=""(?:[^>"']|"[^"]*"|'[^']*')*>"#).unwrap();
     let normalize_shell = |t: &str| -> String { empty_img_re.replace_all(t, "").into_owned() };
 
     let rewrite = |text: &str, strip_aid: bool| -> String {
