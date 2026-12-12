@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 120" width="240" height="120">
+  <title>Night beacon</title>
+  <defs>
+    <linearGradient id="sky" x2="0" y2="1">
+      <stop offset="0" stop-color="#283d61"/>
+      <stop offset="1" stop-color="#52748e"/>
+    </linearGradient>
+  </defs>
+  <rect width="240" height="120" rx="8" fill="url(&quot;#sky&quot;)"/>
+  <path d="M109 91 L113 43 H127 L131 91 Z" fill="#fff"/>
+  <path d="M107 43 L120 30 L133 43 Z" fill="#ffc071"/>
+  <path d="M23 94 H217" stroke="#fff" stroke-opacity=".6" stroke-width="3"/>
+</svg>
