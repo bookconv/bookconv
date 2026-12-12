@@ -109,6 +109,8 @@ On **300 EPUB → AZW3** conversions, both tools finished every input. Bookconv 
 
 On **300 EPUB → DOCX** conversions, both tools finished every input. Bookconv took **6.772 s** versus Calibre’s **304.853 s**, or **45.0× faster**, and used **6.8 MiB** versus **131.5 MiB** median peak memory. Bookconv matched the source word sequence in all 300 documents, and Microsoft’s Open XML SDK reported zero errors. Both converters preserved **2,533/2,535** source images byte for byte. [DOCX export benchmark and fidelity audit](bench/docx-export/)
 
+On **300 EPUB → Kobo KEPUB** conversions, all three tools finished every input. Bookconv took **6.102 s** and **5.5 MiB** median peak memory, compared with Calibre’s direct Kobo transfer at **163.341 s** and **97.6 MiB**. Bookconv was **26.8× faster** on the direct comparison and **46.9× faster** than Calibre’s full conversion. Bookconv’s EPUBCheck results matched the source books with **zero new errors**. [KEPUB benchmark and fidelity audit](bench/kepub-export/)
+
 ## Content fidelity
 
 For the authored SVG fixture, Bookconv kept both vector illustrations byte for byte through HTML and HTMLZ import. Both converters matched the original rendered pixels in Chromium and WebKit. Bookconv passed EPUBCheck on both inputs. [SVG fidelity and conformance](bench/html/vector/)
