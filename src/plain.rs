@@ -166,6 +166,23 @@ impl Text {
     }
 }
 
+// Books with illustrated drop caps can hide the initial in a span so the
+// image takes its place on screen. The inline text completes the body word.
+fn is_drop_cap(node: &Handle) -> bool {
+    let children = node.children.borrow();
+    let [child] = children.as_slice() else {
+        return false;
+    };
+    let NodeData::Text { contents } = &child.data else {
+        return false;
+    };
+    let contents = contents.borrow();
+    let mut letters = contents
+        .trim_start_matches(['“', '‘', '„', '‚', '«', '‹', '"', '\''])
+        .chars();
+    letters.next().is_some_and(char::is_uppercase) && letters.next().is_none()
+}
+
 pub(crate) fn render_html(html: &str, styles: &Styles) -> String {
     enum Visit {
         Open(Handle, bool),
@@ -204,8 +221,17 @@ pub(crate) fn render_html(html: &str, styles: &Styles) -> String {
                 };
                 let style = attr("style");
                 let hint = styles.lookup(name, attr("class"), style);
-                if hint.hidden || attr("hidden").is_some() || attr("aria-hidden") == Some("true") {
+                if attr("hidden").is_some() || attr("aria-hidden") == Some("true") {
                     continue;
+                }
+                if hint.hidden {
+                    let starts_line = text.out.is_empty() || text.pending.starts_with('\n');
+                    let completes_word = matches!(stack.last(), Some(Visit::Open(next, _))
+                        if matches!(&next.data, NodeData::Text { contents }
+                            if contents.borrow().chars().next().is_some_and(char::is_lowercase)));
+                    if name != "span" || !starts_line || !completes_word || !is_drop_cap(&node) {
+                        continue;
+                    }
                 }
                 verbatim |= name == "pre"
                     || style.is_some_and(|style| {
