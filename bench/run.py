@@ -1,0 +1,208 @@
+#!/usr/bin/env python3
+"""Compare bookconv and Calibre on the pinned EPUB corpus."""
+
+import argparse
+import csv
+import json
+import math
+import os
+import platform
+import shutil
+import signal
+import statistics
+import subprocess
+import sys
+import tempfile
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+
+BENCH = Path(__file__).resolve().parent
+ROOT = BENCH.parent
+sys.path.insert(0, str(ROOT))
+from corpus.fetch import MANIFEST, matches, read_manifest, sha256
+
+FIELDS = (
+    "repeat", "position", "id", "filename", "language", "input_bytes", "tool",
+    "status", "exit_code", "wall_seconds", "peak_rss_bytes", "output_bytes", "log",
+)
+
+
+def executable(name):
+    path = shutil.which(name)
+    if path is None:
+        raise ValueError(f"Executable unavailable: {name}")
+    return str(Path(path).absolute())
+
+
+def version(path):
+    result = subprocess.run([path, "--version"], capture_output=True, text=True, check=True, timeout=30)
+    return (result.stdout or result.stderr).strip()
+
+
+def measure(command, log_path, timeout):
+    # wait4 returns usage for exactly this invocation, including its native RSS high-water mark.
+    timed_out = False
+
+    def kill_group():
+        try:
+            os.killpg(pid, signal.SIGKILL)
+        except ProcessLookupError:
+            return False
+        return True
+
+    def expire(_signum, _frame):
+        nonlocal timed_out
+        timed_out = kill_group()
+
+    with log_path.open("wb") as log:
+        actions = [
+            (os.POSIX_SPAWN_OPEN, 0, os.devnull, os.O_RDONLY, 0),
+            (os.POSIX_SPAWN_DUP2, log.fileno(), 1),
+            (os.POSIX_SPAWN_DUP2, log.fileno(), 2),
+        ]
+        started = time.perf_counter()
+        pid = os.posix_spawn(command[0], command, os.environ, file_actions=actions, setpgroup=0)
+        previous = signal.signal(signal.SIGALRM, expire)
+        try:
+            signal.setitimer(signal.ITIMER_REAL, timeout)
+            _, status, usage = os.wait4(pid, 0)
+            elapsed = time.perf_counter() - started
+        except KeyboardInterrupt:
+            kill_group()
+            os.waitpid(pid, 0)
+            raise
+        finally:
+            signal.setitimer(signal.ITIMER_REAL, 0)
+            signal.signal(signal.SIGALRM, previous)
+
+    rss = usage.ru_maxrss * (1024 if sys.platform == "linux" else 1)
+    return os.waitstatus_to_exitcode(status), elapsed, rss, timed_out
+
+
+def convert(tool, binary, book, input_path, scratch, run_dir, repeat, position, timeout):
+    output = scratch / ("output.md" if tool == "bookconv" else "output.txt")
+    if tool == "bookconv":
+        command = [binary, "convert", str(input_path), str(output)]
+    else:
+        command = [binary, str(input_path), str(output), "--txt-output-formatting", "markdown"]
+    log_path = run_dir / "failures" / f"{repeat}-{book['id']}-{tool}.log"
+    try:
+        code, elapsed, rss, timed_out = measure(command, log_path, timeout)
+        size = output.stat().st_size if output.is_file() else 0
+        if timed_out:
+            status = "timeout"
+        elif code != 0:
+            status = "exit_error"
+        elif not size:
+            status = "empty_output"
+        else:
+            status = "ok"
+    except OSError as error:
+        log_path.write_text(f"{error}\n", encoding="utf-8")
+        code, elapsed, rss, size = None, None, None, None
+        status = "execution_error"
+    if status == "ok":
+        log_path.unlink()
+    return dict(
+        repeat=repeat, position=position, id=book["id"], filename=book["filename"],
+        language=book["language"], input_bytes=int(book["bytes"]), tool=tool,
+        status=status, exit_code=code, wall_seconds=elapsed, peak_rss_bytes=rss,
+        output_bytes=size, log=str(log_path.relative_to(run_dir)) if status != "ok" else "",
+    )
+
+
+def summarize(rows, tools):
+    summary = {}
+    for tool in tools:
+        attempts = [row for row in rows if row["tool"] == tool]
+        passed = [row for row in attempts if row["status"] == "ok"]
+        timings = [row["wall_seconds"] for row in attempts if row["wall_seconds"] is not None]
+        memory = [row["peak_rss_bytes"] for row in attempts if row["peak_rss_bytes"] is not None]
+        summary[tool] = {
+            "attempts": len(attempts),
+            "successes": len(passed),
+            "failures": len(attempts) - len(passed),
+            "total_wall_seconds": sum(timings),
+            "median_success_wall_seconds": statistics.median(row["wall_seconds"] for row in passed) if passed else None,
+            "median_success_peak_rss_bytes": statistics.median(row["peak_rss_bytes"] for row in passed) if passed else None,
+            "max_peak_rss_bytes": max(memory, default=None),
+        }
+    return summary
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--bookconv", default=str(ROOT / "target/release/bookconv"))
+    calibre = "/Applications/calibre.app/Contents/MacOS/ebook-convert"
+    parser.add_argument("--calibre", default=shutil.which("ebook-convert") or calibre)
+    parser.add_argument("--books-dir", type=Path, default=MANIFEST.parent / "books")
+    parser.add_argument("--out-dir", type=Path, help="new directory for this run (default: unique dir in bench/runs)")
+    parser.add_argument("--timeout", type=float, default=120, help="seconds allowed per invocation")
+    parser.add_argument("--repeats", type=int, default=1)
+    parser.add_argument("--limit", type=int, help="benchmark only the first N manifest entries")
+    args = parser.parse_args()
+    if sys.platform not in ("darwin", "linux"):
+        parser.error("this runner requires macOS or Linux")
+    if not math.isfinite(args.timeout) or args.timeout <= 0 or args.repeats <= 0 or (
+        args.limit is not None and args.limit <= 0
+    ):
+        parser.error("timeout, repeats, and limit must be positive")
+
+    try:
+        tools = {"bookconv": executable(args.bookconv), "calibre": executable(args.calibre)}
+        versions = {tool: version(binary) for tool, binary in tools.items()}
+        books = read_manifest()[:args.limit]
+        books_dir = args.books_dir.resolve()
+        invalid = [book["filename"] for book in books if not matches(books_dir / book["filename"], book)]
+        if invalid:
+            raise ValueError(f"{len(invalid)} missing or changed input(s), including {invalid[0]}. Run corpus/fetch.py.")
+        if args.out_dir:
+            run_dir = args.out_dir.resolve()
+            run_dir.mkdir(parents=True)
+        else:
+            runs = BENCH / "runs"
+            runs.mkdir(exist_ok=True)
+            run_dir = Path(tempfile.mkdtemp(prefix="run-", dir=runs))
+    except (ValueError, OSError, subprocess.SubprocessError) as error:
+        parser.exit(2, f"{error}\n")
+
+    (run_dir / "failures").mkdir()
+    metadata = {
+        "started_at_utc": datetime.now(timezone.utc).isoformat(),
+        "platform": platform.platform(),
+        "tools": versions,
+        "binary_sha256": {tool: sha256(Path(binary)) for tool, binary in tools.items()},
+        "manifest_sha256": sha256(MANIFEST),
+        "books": len(books),
+        "repeats": args.repeats,
+        "timeout_seconds": args.timeout,
+    }
+    (run_dir / "run.json").write_text(json.dumps(metadata, indent=2) + "\n", encoding="utf-8")
+    print(f"Running {len(books)} books × {args.repeats} repeat(s) → {run_dir}", flush=True)
+    rows = []
+    with (run_dir / "results.csv").open("w", encoding="utf-8", newline="") as stream:
+        writer = csv.DictWriter(stream, fieldnames=FIELDS, lineterminator="\n")
+        writer.writeheader()
+        for repeat in range(1, args.repeats + 1):
+            for position, book in enumerate(books, 1):
+                order = tuple(tools)
+                if (position + repeat) % 2:
+                    order = order[::-1]
+                for tool in order:
+                    with tempfile.TemporaryDirectory(dir=run_dir) as scratch:
+                        row = convert(tool, tools[tool], book, books_dir / book["filename"],
+                                      Path(scratch), run_dir, repeat, position, args.timeout)
+                    writer.writerow(row)
+                    stream.flush()
+                    rows.append(row)
+                if position % 25 == 0 or position == len(books):
+                    print(f"Repeat {repeat}: {position}/{len(books)} books", flush=True)
+    summary = summarize(rows, tools)
+    (run_dir / "summary.json").write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
+    print(json.dumps(summary, indent=2))
+    return int(any(result["failures"] for result in summary.values()))
+
+
+if __name__ == "__main__":
+    sys.exit(main())
