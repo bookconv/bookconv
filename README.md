@@ -43,21 +43,22 @@ The local browser interface is in development. The preview shows a Markdown expo
 
 ## Verified benchmarks against Calibre
 
-bookconv completed all 900 conversion attempts across three benchmark routes. On the inputs both tools converted, bookconv was **40.2× as fast for EPUB to Markdown, 51.0× for MOBI to EPUB, and 56.1× for AZW3 to EPUB** in the recorded runs.
+Bookconv completed all **1,200** conversion attempts across four benchmark routes. It used less total wall time and lower median peak memory than Calibre on every recorded route.
 
 | Conversion | Successful, bookconv / Calibre | Matched total time, bookconv / Calibre | Calibre time ÷ bookconv time | Median peak RSS, bookconv / Calibre |
 | --- | ---: | ---: | ---: | ---: |
 | EPUB → Markdown | 300/300 · 300/300 | 8.01 s · 322.01 s | 40.2× | 6.9 MiB · 103.4 MiB |
 | MOBI → EPUB | 300/300 · 299/300 | 14.24 s · 725.43 s | 51.0× | 9.8 MiB · 149.5 MiB |
 | AZW3 → EPUB | 300/300 · 300/300 | 12.32 s · 691.02 s | 56.1× | 8.9 MiB · 132.4 MiB |
+| Markdown → EPUB | 300/300 · 300/300 | 12.06 s · 1,219.44 s | 101.1× | 6.3 MiB · 175.3 MiB |
 
-The harness ran release builds of bookconv 0.1.0 and Calibre 9.20.0 on an Apple M4 with macOS 27.0. It ran one conversion at a time in a fresh process, alternated tool order, and included startup and output writing in wall time. Background load varied during the Kindle run. Success means a zero exit code and nonempty output. The timings compare these conversion routes on this corpus. [Method and reproduction](bench/README.md)
+The harness ran release builds of bookconv 0.1.0 and Calibre 9.20.0 on an Apple M4 with macOS 27.0. It ran one conversion at a time in a fresh process, alternated tool order, and included startup and output writing in wall time. Background load varied during the Kindle and Markdown runs. The Markdown ratio reflects that loaded run. Success means a zero exit code and nonempty output. The timings compare these conversion routes on this corpus. [Method and reproduction](bench/README.md)
 
 Calibre's default EPUB conversion hit a reproducible splitting error on Gutenberg title 22167 in legacy MOBI. bookconv converted that input successfully. The MOBI time ratio uses the 299 inputs both tools converted. [Calibre failure log](bench/kindle-performance/failures/1-pg22167-images-calibre.log)
 
 The timed paths use bookconv's own readers and exporters. EPUB chapters are read in spine order and rendered to Markdown with local image exports. The Kindle reader decodes MOBI or KF8 records into a publication, which the EPUB writer packages directly. Calibre runs only as the comparison tool. [EPUB reader](src/epub.rs) · [Kindle reader](src/mobi/mod.rs) · [EPUB writer](src/epubwrite.rs)
 
-[EPUB per-book results](bench/baseline/results.csv) · [Kindle per-book results](bench/kindle-performance/results.csv) · [Kindle summary](bench/kindle-performance/summary.json)
+[EPUB per-book results](bench/baseline/results.csv) · [Kindle per-book results](bench/kindle-performance/results.csv) · [Kindle summary](bench/kindle-performance/summary.json) · [Markdown per-book results](bench/markdown-performance/results.csv) · [Markdown run conditions](bench/markdown-performance/run.json)
 
 ## Content fidelity
 
