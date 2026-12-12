@@ -140,9 +140,9 @@ test.describe("hostile file name", () => {
 
   test("is rendered as text in the not-added note and in a failed row", async ({ page, tmp, problems }) => {
     await openApp(page);
-    await addFiles(page, tmp.hostileTxt);
+    await addFiles(page, tmp.hostileUnsupported);
     const note = page.locator("#notes li");
-    await expect(note).toContainText(`${HOSTILE_STEM}.txt was not added.`);
+    await expect(note).toContainText(`${HOSTILE_STEM}.log was not added.`);
     await assertNothingInjected(page);
 
     // The same name with junk content: the server's error message is shown as text too.

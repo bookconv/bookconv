@@ -106,7 +106,7 @@ test.describe("keyboard", () => {
       `Convert to Markdown: ${EPUBS[1].name}`,
       "Set title, author and language",
       "Remove corrupt.epub",
-      "Dismiss the note about readme.txt",
+      "Dismiss the note about readme.log",
       "Copy the info command",
     ]) {
       expect(visited, `tab order includes "${label}"`).toContain(label);

@@ -5,7 +5,7 @@ use crate::util::resolve;
 use anyhow::{anyhow, bail, Context, Result};
 use std::collections::{HashMap, HashSet};
 use std::fs::File;
-use std::io::Read;
+use std::io::{Read, Write};
 use std::path::Path;
 use std::sync::Arc;
 use zip::ZipArchive;
@@ -210,6 +210,56 @@ impl Book {
         f.read_to_end(&mut buf)
             .with_context(|| format!("file {path} is corrupt"))?;
         Ok(buf)
+    }
+
+    /// Write UTF-8 text in spine order. Read each chapter once.
+    pub fn write_plain_text(&mut self, mut output: impl Write) -> Result<usize> {
+        let chapters: Vec<_> = self
+            .spine
+            .iter()
+            .map(|&i| &self.manifest[i])
+            .filter(|item| {
+                item.media_type.contains("html")
+                    || item.media_type.is_empty()
+                    || item.media_type == "image/svg+xml"
+            })
+            .map(|item| item.path.clone())
+            .collect();
+        let prep = Prep::new();
+        let mut sheets = HashMap::new();
+        let mut written = 0;
+        for path in &chapters {
+            let bytes = self.read_bytes(path)?;
+            let html = crate::plain::decode(&bytes)
+                .with_context(|| format!("cannot decode EPUB chapter {path}"))?;
+            let mut styles = Styles::default();
+            for href in prep.linked_css(&html) {
+                let css = sheets
+                    .entry(resolve(path, &href))
+                    .or_insert_with_key(|key| {
+                        self.read_bytes(key)
+                            .ok()
+                            .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
+                    });
+                if let Some(css) = css {
+                    styles.add_css(css);
+                }
+            }
+            for css in prep.embedded_css(&html) {
+                styles.add_css(css);
+            }
+            let text = crate::plain::render_html(&html, &styles);
+            if !text.trim().is_empty() {
+                if written > 0 {
+                    output.write_all(b"\n")?;
+                }
+                output.write_all(text.trim_end().as_bytes())?;
+                output.write_all(b"\n")?;
+                written += 1;
+            }
+        }
+        anyhow::ensure!(written > 0, "EPUB has no readable text");
+        Ok(written)
     }
 
     /// Convert the whole book to one Markdown document. Images are exported

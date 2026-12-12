@@ -86,15 +86,15 @@ export const test = base.extend({
         dir,
         markdown: path.join(dir, "notes-book.md"),
         corrupt: path.join(dir, "corrupt.epub"),
-        txt: path.join(dir, "readme.txt"),
+        unsupported: path.join(dir, "readme.log"),
         hostileEpub: path.join(dir, `${HOSTILE_STEM}.epub`),
-        hostileTxt: path.join(dir, `${HOSTILE_STEM}.txt`),
+        hostileUnsupported: path.join(dir, `${HOSTILE_STEM}.log`),
       };
       await fs.writeFile(files.markdown, MARKDOWN);
       await fs.writeFile(files.corrupt, Buffer.from([0x00, 0x01, 0x02, 0x6a, 0x75, 0x6e, 0x6b, 0xff]));
-      await fs.writeFile(files.txt, "plain text, not a book\n");
+      await fs.writeFile(files.unsupported, "plain text, not a book\n");
       await fs.copyFile(EPUBS[0].file, files.hostileEpub);
-      await fs.writeFile(files.hostileTxt, "x\n");
+      await fs.writeFile(files.hostileUnsupported, "x\n");
       await use(files);
       await fs.rm(dir, { recursive: true, force: true });
     },
@@ -213,7 +213,7 @@ export async function zipEntries(file) {
  * a Kindle row (when the samples exist), a failed row and a "not added" note.
  */
 export async function populate(page, tmp) {
-  const files = [EPUBS[0].file, EPUBS[1].file, tmp.markdown, tmp.corrupt, tmp.txt];
+  const files = [EPUBS[0].file, EPUBS[1].file, tmp.markdown, tmp.corrupt, tmp.unsupported];
   if (!NO_KINDLE) files.splice(3, 0, KINDLE.sample);
   await addFiles(page, files);
   await waitForDetails(page);

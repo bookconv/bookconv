@@ -22,17 +22,18 @@ Run these commands from the extracted folder. In Windows PowerShell, replace `./
 
 | Input | Output |
 | --- | --- |
-| EPUB | Markdown |
+| EPUB | Markdown or plain text |
 | Markdown (`.md`, `.markdown`) | EPUB |
+| Plain text (`.txt`) | EPUB |
 | Word (`.docx`) | EPUB |
 | FictionBook 2 (`.fb2`, `.fb2.zip`) | EPUB |
 | HTML (`.html`, `.htm`, `.xhtml`, `.htmlz`) | EPUB |
 | Comic Book ZIP (`.cbz`) | Fixed-layout EPUB |
 | Compatible DRM-free Kindle MOBI, AZW, AZW3, and PRC | EPUB or Markdown |
 
-DOCX, FictionBook, HTML, and CBZ import are available when [building the current source](DEVELOPMENT.md#build-from-source). Run `bookconv convert manuscript.docx manuscript.epub` or `bookconv convert novel.fb2.zip novel.epub`. For HTML, run `bookconv convert index.html book.epub`. For comics, run `bookconv convert comic.cbz comic.epub`. The v0.1.0 archives predate these routes.
+Plain-text conversion and DOCX, FictionBook, HTML, and CBZ import are available when [building the current source](DEVELOPMENT.md#build-from-source). Run `bookconv convert manuscript.docx manuscript.epub` or `bookconv convert novel.fb2.zip novel.epub`. For HTML, run `bookconv convert index.html book.epub`. For comics, run `bookconv convert comic.cbz comic.epub`. Use `bookconv convert book.epub book.txt` or `bookconv convert book.txt book.epub` for plain text. The v0.1.0 archives predate these routes.
 
-`info` reads EPUB, DOCX, FictionBook, HTML, CBZ, and Kindle metadata. Markdown exports with illustrations use a companion image folder.
+`info` reads EPUB, TXT, DOCX, FictionBook, HTML, CBZ, and Kindle metadata. Markdown exports with illustrations use a companion image folder.
 
 ## Browser interface
 
@@ -55,6 +56,7 @@ Open the address printed in your terminal, usually `http://127.0.0.1:4173/`. Kee
 - FictionBook 2 import preserves nested chapter navigation, linked notes, verse, tables, contributor metadata, and embedded raster images. Each ZIP must contain a single FB2 book. This route uses its own stylesheet and skips unsupported binary assets.
 - HTML import follows local HTML links within the input directory or HTMLZ archive. It preserves ordinary linked stylesheets and supported embedded or local raster images and fonts. HTMLZ is a ZIP containing a root `index.html` or a single HTML file, plus its resources. Use HTMLZ in the browser for books with multiple files. Scripts, remote resources, CSS imports, and SVG are outside this conversion route.
 - CBZ import preserves JPEG, PNG, GIF, and WebP pages in natural filename order, keeping wide spreads on one canvas. A root `ComicInfo.xml` can supply credits, the cover, bookmarks, and right-to-left reading direction. The output includes page labels and preserves any bookmark text. Artwork descriptions require separate authoring. Other comic archive formats are outside this route.
+- TXT import accepts UTF-8, BOM-marked UTF-16, and Windows-1252. It keeps hard line breaks and indentation inside paragraphs, uses form feeds as section boundaries, and recognizes standalone numbered chapter headings. EPUB-to-TXT writes UTF-8 in spine order with image descriptions where available. It omits linked destinations, artwork, and ebook styling.
 - Markdown-to-EPUB generates chapters from headings and applies its own stylesheet. Scripted and interactive manuscripts are outside the supported conversion profile. Use the CLI to include supported local images referenced by a Markdown manuscript.
 
 ## Verified benchmarks against Calibre
@@ -83,6 +85,8 @@ On ten FB2 inputs, Bookconv and Calibre each completed **30/30** conversions. Bo
 On nine HTMLZ inputs, both tools completed **27/27** conversions. Bookconv took **1.093 s** total and used **10.8 MiB** median peak RSS. Calibre took **86.615 s** and used **131.2 MiB**. The **79.2×** ratio covers eight Gutenberg books and one authored book with linked chapters. All nine Bookconv outputs passed EPUBCheck with zero errors and warnings. [HTMLZ benchmark](bench/README.md#htmlz-to-epub) · [Fidelity and EPUBCheck results](bench/html/CONFORMANCE.md)
 
 On nine CBZ inputs, both tools completed **27/27** conversions. Bookconv took **0.355 s** total and used **4.3 MiB** median peak RSS. Calibre took **17.927 s** and used **105.1 MiB** with image processing disabled. Bookconv was **50.5× faster** on this run. Both preserved all **861** page images byte for byte in order. Bookconv produced fixed-layout EPUBs, and EPUBCheck reported zero errors and warnings across all nine outputs. [CBZ benchmark and reproduction](bench/README.md#cbz-to-epub) · [Per-file fidelity](bench/cbz/artwork.csv) · [EPUBCheck results for both tools](bench/cbz/epubcheck.csv)
+
+Both tools completed **36/36** conversions on each plain-text route across 12 Project Gutenberg titles. Bookconv took **1.107 s** for TXT → EPUB and **0.647 s** for EPUB → TXT, including process startup. Calibre took **104.660 s** and **55.950 s** on the same inputs, giving **94.5×** and **86.5×** wall-time ratios. Bookconv preserved every nonblank source line on import, and all 12 EPUBs passed EPUBCheck. [Plain-text benchmark and fidelity results](bench/README.md#plain-text-and-epub)
 
 ## Content fidelity
 

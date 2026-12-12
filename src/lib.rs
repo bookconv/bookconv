@@ -7,6 +7,7 @@ pub mod htmlbook;
 pub mod md2epub;
 pub mod mdexport;
 pub mod mobi;
+pub mod plain;
 pub mod publication;
 pub mod util;
 
@@ -17,6 +18,7 @@ use std::path::Path;
 pub enum Format {
     Epub,
     Markdown,
+    Text,
     Docx,
     Fb2,
     Html,
@@ -39,6 +41,7 @@ impl Format {
             "fb2" => Some(Format::Fb2),
             "htm" | "html" | "xhtml" | "htmlz" => Some(Format::Html),
             "cbz" => Some(Format::Cbz),
+            "txt" => Some(Format::Text),
             "docx" => Some(Format::Docx),
             "epub" => Some(Format::Epub),
             "md" | "markdown" => Some(Format::Markdown),
@@ -54,6 +57,7 @@ impl Format {
             Format::Cbz => "cbz",
             Format::Epub => "epub",
             Format::Markdown => "md",
+            Format::Text => "txt",
             Format::Kindle => "azw3",
         }
     }
@@ -63,13 +67,13 @@ impl Format {
 pub fn convert_file(input: &Path, output: &Path, opts: &md2epub::Options) -> Result<String> {
     let from = Format::from_path(input).with_context(|| {
         format!(
-            "unsupported input type: {} (supported: .epub, .md, .docx, .fb2, .fb2.zip, .html, .htmlz, .cbz, .mobi, .azw, .azw3, .prc)",
+            "unsupported input type: {} (supported: .epub, .md, .txt, .docx, .fb2, .fb2.zip, .html, .htmlz, .cbz, .mobi, .azw, .azw3, .prc)",
             input.display()
         )
     })?;
     let to = Format::from_path(output).with_context(|| {
         format!(
-            "unsupported output type: {} (supported: .epub, .md)",
+            "unsupported output type: {} (supported: .epub, .md, .txt)",
             output.display()
         )
     })?;
@@ -80,6 +84,19 @@ pub fn convert_file(input: &Path, output: &Path, opts: &md2epub::Options) -> Res
         .to_string();
 
     match (from, to) {
+        (Format::Epub, Format::Text) => {
+            let mut book = epub::Book::open(input)?;
+            let parent = output
+                .parent()
+                .filter(|path| !path.as_os_str().is_empty())
+                .unwrap_or_else(|| Path::new("."));
+            let mut temp = tempfile::NamedTempFile::new_in(parent)
+                .with_context(|| format!("cannot create output beside {}", output.display()))?;
+            let parts = book.write_plain_text(temp.as_file_mut())?;
+            temp.persist(output)
+                .with_context(|| format!("cannot write {}", output.display()))?;
+            Ok(format!("{parts} text sections"))
+        }
         (Format::Epub, Format::Markdown) => {
             let mut book = epub::Book::open(input)?;
             let images_dir = format!("{stem}_images");
@@ -124,11 +141,15 @@ pub fn convert_file(input: &Path, output: &Path, opts: &md2epub::Options) -> Res
             comic.write(output)?;
             Ok(format!("{} comic pages", comic.book.parts.len()))
         }
-        (Format::Kindle | Format::Docx | Format::Fb2 | Format::Html, Format::Epub) => {
+        (
+            Format::Kindle | Format::Docx | Format::Fb2 | Format::Html | Format::Text,
+            Format::Epub,
+        ) => {
             let book = match from {
                 Format::Docx => docx::read(input, opts)?,
                 Format::Fb2 => fb2::read(input, opts)?,
                 Format::Html => htmlbook::read(input, opts)?,
+                Format::Text => plain::read(input, opts)?,
                 _ => mobi::read(input)?,
             };
             epubwrite::write(&book, output)?;
@@ -157,6 +178,10 @@ pub fn convert_file(input: &Path, output: &Path, opts: &md2epub::Options) -> Res
             let result = convert_file(&tmp, output, opts);
             let _ = std::fs::remove_file(&tmp);
             result
+        }
+        (Format::Text, Format::Markdown) => bail!("TXT input currently supports EPUB output"),
+        (format, Format::Text) if format != Format::Text => {
+            bail!("TXT output currently supports EPUB input")
         }
         (_, Format::Cbz) => bail!("writing CBZ is not supported yet"),
         (Format::Cbz, Format::Markdown) => bail!("CBZ input currently supports EPUB output"),

@@ -90,7 +90,7 @@ impl Styles {
         }
     }
 
-    fn lookup(&self, tag: &str, class: Option<&str>, style: Option<&str>) -> Hint {
+    pub(crate) fn lookup(&self, tag: &str, class: Option<&str>, style: Option<&str>) -> Hint {
         let mut hint = style.map(hint_of).unwrap_or_default();
         if self.rules.is_empty() {
             return hint;

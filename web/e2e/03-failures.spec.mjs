@@ -117,17 +117,17 @@ test.describe("failure paths", () => {
     await expect(row.getByRole("button", { name: `Remove ${name}` })).toBeFocused();
   });
 
-  test("an unsupported .txt gives an inline notice and no row or request", async ({ page, tmp }) => {
+  test("an unsupported .log gives an inline notice and no row or request", async ({ page, tmp }) => {
     const api = [];
     page.on("request", (r) => {
       const p = new URL(r.url()).pathname;
       if (p === "/api/info" || p === "/api/convert") api.push(p);
     });
     await openApp(page);
-    await addFiles(page, tmp.txt);
+    await addFiles(page, tmp.unsupported);
     const note = page.locator("#notes li.note-row");
     await expect(note).toHaveCount(1);
-    await expect(note).toContainText("readme.txt was not added. Files ending in .txt cannot be converted. Supported: EPUB, Markdown, DOCX, FB2, FB2.ZIP, HTML, HTMLZ, CBZ, MOBI, AZW, AZW3, PRC.");
+    await expect(note).toContainText("readme.log was not added. Files ending in .log cannot be converted. Supported: EPUB, Markdown, TXT, DOCX, FB2, FB2.ZIP, HTML, HTMLZ, CBZ, MOBI, AZW, AZW3, PRC.");
     await expect(note).toBeFocused();
     await expect(page.locator("#queue")).toBeVisible();
     await expect(rows(page)).toHaveCount(0);
@@ -135,7 +135,7 @@ test.describe("failure paths", () => {
     await expect(page.locator("#convert-all")).toBeHidden();
     await expect(page.locator("#live")).toHaveText(/1\sfile was not added\./);
 
-    await note.getByRole("button", { name: "Dismiss the note about readme.txt" }).click();
+    await note.getByRole("button", { name: "Dismiss the note about readme.log" }).click();
     await expect(page.locator("#queue")).toBeHidden();
     expect(api).toEqual([]);
   });
@@ -356,7 +356,7 @@ test.describe("remove, clear, undo", () => {
 
   test("Clear all, then Undo restores every row; the toast goes away by itself", async ({ page, tmp }) => {
     await openApp(page);
-    await addFiles(page, [EPUBS[0].file, EPUBS[1].file, EPUBS[2].file, tmp.txt]);
+    await addFiles(page, [EPUBS[0].file, EPUBS[1].file, EPUBS[2].file, tmp.unsupported]);
     await waitForDetails(page);
     await convertRow(rowFor(page, EPUBS[1].name));
     await expect(page.locator("#notes li")).toHaveCount(1);
@@ -371,7 +371,7 @@ test.describe("remove, clear, undo", () => {
     await expect(rows(page)).toHaveCount(3);
     // The "not added" note was cleared with the rows and comes back with them.
     await expect(page.locator("#notes li")).toHaveCount(1);
-    await expect(page.locator("#notes li")).toContainText("readme.txt was not added.");
+    await expect(page.locator("#notes li")).toContainText("readme.log was not added.");
     await expect(rowFor(page, EPUBS[1].name)).toHaveAttribute("data-status", "done");
     await expect(rowFor(page, EPUBS[1].name).locator(".action a[download]")).toBeVisible();
     await expect(page.locator("#queue-count")).toHaveText(/^3 added, 1 converted in /);
@@ -387,7 +387,7 @@ test.describe("remove, clear, undo", () => {
 
   test("Clear all with only a note is undoable too", async ({ page, tmp }) => {
     await openApp(page);
-    await addFiles(page, tmp.txt);
+    await addFiles(page, tmp.unsupported);
     await expect(page.locator("#notes li")).toHaveCount(1);
     await page.locator("#clear-all").click();
     await expect(page.locator("#queue")).toBeHidden();

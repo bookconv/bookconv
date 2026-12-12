@@ -188,3 +188,57 @@ java -cp "$EPUBCHECK_JAR" bench/EpubCheckBatch.java "$proof/calibre" "$proof/cal
 ```
 
 [Per-conversion timing](cbz/results.csv) · [Run metadata](cbz/run.json) · [Summary](cbz/summary.json) · [Artwork and layout audit](cbz/artwork.csv) · [Per-file EPUBCheck counts](cbz/epubcheck.csv)
+
+### Plain text and EPUB
+
+The two manifests pin TXT and EPUB editions of the same 12 Project Gutenberg titles in six languages. The harness checks each input's SHA-256 before measuring. Each tool runs three conversions per title in a fresh process. Wall time includes startup and output writing. Median peak RSS is per process. [Project Gutenberg](https://www.gutenberg.org/about/)
+
+```sh
+cargo build --release --locked
+python3 corpus/fetch.py
+python3 bench/plain/fetch.py
+python3 bench/run.py --txt-import --repeats 3 --out-dir bench/runs/txt-import
+python3 bench/run.py --txt-export --repeats 3 --out-dir bench/runs/txt-export
+```
+
+Bookconv 0.1.0 (commit `0e018b3`) and Calibre 9.20.0 ran on an Apple M4 with macOS 27.0. The two routes ran sequentially on a shared workstation. Both tools completed every attempt.
+
+| Conversion | Successful, Bookconv / Calibre | Total wall time, Bookconv / Calibre | Calibre time ÷ Bookconv time | Median peak RSS, Bookconv / Calibre |
+| --- | ---: | ---: | ---: | ---: |
+| TXT → EPUB | 36/36 · 36/36 | 1.107 s · 104.660 s | 94.5× | 6.6 MiB · 111.9 MiB |
+| EPUB → TXT | 36/36 · 36/36 | 0.647 s · 55.950 s | 86.5× | 6.6 MiB · 105.0 MiB |
+
+The fidelity audit reads EPUB content in spine order and compares normalized word tokens and sequences of five tokens. For TXT import it also checks the order and exact characters of every nonblank line, including indentation. Counts below combine all 12 titles.
+
+| Conversion | Tool | Word tokens retained | Five-token phrases retained | Exact nonblank lines |
+| --- | --- | ---: | ---: | ---: |
+| TXT → EPUB | Bookconv | 894,088 / 894,088 | 894,040 / 894,040 | 12/12 books |
+| TXT → EPUB | Calibre | 894,088 / 894,088 | 894,040 / 894,040 | 0/12 books |
+| EPUB → TXT | Bookconv | 893,555 / 893,572 | 893,367 / 893,524 | |
+| EPUB → TXT | Calibre | 893,554 / 893,572 | 893,424 / 893,524 | |
+
+EPUBCheck 5.4.0 reported zero errors and warnings for all 12 Bookconv EPUBs. Under the settings below, every Calibre EPUB had one `RSC-005` error from an empty table of contents list in `nav.xhtml`. Install the audit's Python dependencies and download the validator before running the proof. [Python setup](FIDELITY.md) · [EPUBCheck 5.4.0](https://github.com/w3c/epubcheck/releases/tag/v5.4.0)
+
+```sh
+proof=bench/runs/plain-proof
+mkdir -p "$proof"/{bookconv,calibre}/{import,export,epubcheck}
+tail -n +2 bench/plain/txt-inputs.csv | while IFS=, read -r name filename rest; do
+  input="corpus/plain/$filename"
+  epub="corpus/books/$name.epub"
+  target/release/bookconv convert "$input" "$proof/bookconv/import/$name.epub"
+  target/release/bookconv convert "$epub" "$proof/bookconv/export/$name.txt"
+  ebook-convert "$input" "$proof/calibre/import/$name.epub" \
+    --input-encoding utf-8 --formatting-type plain --paragraph-type block \
+    --preserve-spaces --epub-version 3 --no-default-epub-cover
+  ebook-convert "$epub" "$proof/calibre/export/$name.txt" \
+    --txt-output-formatting plain --newline unix --txt-output-encoding utf-8 --max-line-length 0
+done
+# Set EPUBCHECK_JAR to epubcheck.jar in the unpacked 5.4.0 distribution.
+for tool in bookconv calibre; do
+  java -cp "$EPUBCHECK_JAR" bench/EpubCheckBatch.java "$proof/$tool/import" "$proof/$tool/epubcheck" 0 1
+done
+python3 bench/plain/audit.py corpus/plain corpus/books "$proof" "$proof/fidelity.csv" \
+  --epubcheck-report "$proof/epubcheck.csv"
+```
+
+[TXT timings](plain/import/results.csv) · [EPUB timings](plain/export/results.csv) · [Per-title fidelity](plain/fidelity.csv) · [Per-title EPUBCheck results](plain/epubcheck.csv)

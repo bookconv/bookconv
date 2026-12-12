@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compare bookconv and Calibre on the pinned EPUB, Kindle, Markdown, DOCX, FictionBook, HTML, or CBZ inputs."""
+"""Compare bookconv and Calibre on the pinned EPUB, Kindle, Markdown, DOCX, FictionBook, HTML, CBZ, or plain text inputs."""
 
 import argparse
 import csv
@@ -27,6 +27,8 @@ DOCX_MANIFEST = BENCH / "docx" / "inputs.csv"
 FB2_MANIFEST = BENCH / "fb2" / "inputs.csv"
 HTML_MANIFEST = BENCH / "html" / "inputs.csv"
 CBZ_MANIFEST = BENCH / "cbz" / "inputs.csv"
+TXT_MANIFEST = BENCH / "plain" / "txt-inputs.csv"
+TXT_EXPORT_MANIFEST = BENCH / "plain" / "epub-inputs.csv"
 KINDLE_MANIFEST = BENCH / "kindle-baseline" / "inputs.csv"
 KINDLE_EDITIONS = {"legacy": "MOBI", "kf8": "AZW3"}
 FIELDS = (
@@ -134,12 +136,15 @@ def measure(command, log_path, timeout):
     return os.waitstatus_to_exitcode(status), elapsed, rss, timed_out
 
 
-def convert(tool, binary, book, input_path, scratch, run_dir, repeat, position, timeout):
+def convert(tool, binary, book, input_path, scratch, run_dir, repeat, position, timeout, plain_export=False):
     edition = book.get("edition")
     markdown_output = {"bookconv": "output.md", "calibre": "output.txt"}
     markdown_input = input_path.suffix == ".md"
-    book_input = input_path.name.endswith((".docx", ".fb2", ".fb2.zip", ".htmlz", ".cbz"))
-    output = scratch / ("output.epub" if edition or markdown_input or book_input else markdown_output[tool])
+    book_input = input_path.name.endswith((".docx", ".fb2", ".fb2.zip", ".htmlz", ".cbz", ".txt"))
+    if edition or markdown_input or book_input:
+        output = scratch / "output.epub"
+    else:
+        output = scratch / ("output.txt" if plain_export else markdown_output[tool])
     if tool == "bookconv":
         command = [binary, "convert", str(input_path), str(output)]
     else:
@@ -148,6 +153,13 @@ def convert(tool, binary, book, input_path, scratch, run_dir, repeat, position, 
             command.extend(["--formatting-type", "markdown", "--paragraph-type", "off",
                             "--markdown-extensions", "footnotes,tables,toc,fenced_code,attr_list",
                             "--epub-version", "3"])
+        elif input_path.suffix == ".txt":
+            command.extend(["--input-encoding", "utf-8", "--formatting-type", "plain",
+                            "--paragraph-type", "block", "--preserve-spaces",
+                            "--epub-version", "3", "--no-default-epub-cover"])
+        elif plain_export:
+            command.extend(["--txt-output-formatting", "plain", "--newline", "unix",
+                            "--txt-output-encoding", "utf-8", "--max-line-length", "0"])
         elif input_path.suffix == ".cbz":
             command.extend(["--no-process", "--epub-version", "3", "--no-default-epub-cover"])
         elif book_input:
@@ -258,6 +270,8 @@ def main():
     route.add_argument("--fb2", action="store_true", help="convert the pinned FictionBook inputs to EPUB")
     route.add_argument("--html", action="store_true", help="convert the pinned HTMLZ inputs to EPUB")
     route.add_argument("--cbz", action="store_true", help="convert the pinned CBZ inputs to EPUB")
+    route.add_argument("--txt-import", action="store_true", help="convert pinned plain text to EPUB")
+    route.add_argument("--txt-export", action="store_true", help="convert pinned EPUBs to plain text")
     parser.add_argument("--books-dir", type=Path, help="override the input directory for the selected corpus")
     parser.add_argument("--out-dir", type=Path, help="new directory for this run (default: unique dir in bench/runs)")
     parser.add_argument("--timeout", type=float, default=120, help="seconds allowed per invocation")
@@ -282,6 +296,10 @@ def main():
             manifest, default_directory = DOCX_MANIFEST, "docx"
         elif args.fb2:
             manifest, default_directory = FB2_MANIFEST, "fb2"
+        elif args.txt_import:
+            manifest, default_directory = TXT_MANIFEST, "plain"
+        elif args.txt_export:
+            manifest, default_directory = TXT_EXPORT_MANIFEST, "books"
         elif args.cbz:
             manifest, default_directory = CBZ_MANIFEST, "cbz"
         elif args.html:
@@ -294,6 +312,8 @@ def main():
             FB2_MANIFEST: ((".fb2", ".fb2.zip"), "FictionBook"),
             HTML_MANIFEST: ((".htmlz",), "HTMLZ"),
             CBZ_MANIFEST: ((".cbz",), "CBZ"),
+            TXT_MANIFEST: ((".txt",), "TXT"),
+            TXT_EXPORT_MANIFEST: ((".epub",), "EPUB"),
         }
         if manifest in named_inputs:
             suffixes, route_label = named_inputs[manifest]
@@ -341,7 +361,7 @@ def main():
     if args.markdown:
         metadata.update(input_format="Markdown", output_format="EPUB", derived_inputs_sha256=derived_hash)
     if manifest in named_inputs:
-        metadata.update(input_format=route_label, output_format="EPUB")
+        metadata.update(input_format=route_label, output_format="TXT" if args.txt_export else "EPUB")
     (run_dir / "run.json").write_text(json.dumps(metadata, indent=2) + "\n", encoding="utf-8")
     print(f"Running {len(books)} books × {args.repeats} repeat(s) → {run_dir}", flush=True)
     rows = []
@@ -362,7 +382,7 @@ def main():
                     check_binary(tool, binary, identities[tool], parser)
                     with tempfile.TemporaryDirectory(dir=run_dir) as scratch:
                         row = convert(tool, binary, book, books_dir / book["filename"],
-                                      Path(scratch), run_dir, repeat, position, args.timeout)
+                                      Path(scratch), run_dir, repeat, position, args.timeout, plain_export=args.txt_export)
                     writer.writerow(row)
                     stream.flush()
                     rows.append(row)
