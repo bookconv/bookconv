@@ -789,7 +789,7 @@ body.is-dragging .drop {
 @media (min-width: 900px) {
   .row {
     --lead: calc((var(--control-h) - var(--lh-title)) / 2);
-    grid-template-columns: minmax(0, 1fr) 424px var(--icon-btn);
+    grid-template-columns: minmax(0, 1fr) max-content var(--icon-btn);
     grid-template-areas:
       "id controls rm"
       "out out out"
@@ -799,7 +799,7 @@ body.is-dragging .drop {
   .row-id { padding-top: var(--lead); }
   .row-controls {
     display: grid;
-    grid-template-columns: 152px minmax(0, 1fr);
+    grid-template-columns: minmax(152px, max-content) minmax(176px, max-content);
     align-items: end;
     align-self: start;
     gap: var(--s4);

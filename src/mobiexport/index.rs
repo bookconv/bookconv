@@ -58,6 +58,14 @@ fn idxt(mut record: Vec<u8>, positions: &[usize]) -> Vec<u8> {
 }
 
 pub(super) fn records(headings: &[Heading], total: usize) -> Result<Vec<Vec<u8>>> {
+    navigation(headings, total, None)
+}
+
+pub(super) fn navigation(
+    headings: &[Heading],
+    total: usize,
+    fragments: Option<&[(usize, usize)]>,
+) -> Result<Vec<Vec<u8>>> {
     if headings.is_empty() {
         return Ok(Vec::new());
     }
@@ -95,34 +103,19 @@ pub(super) fn records(headings: &[Heading], total: usize) -> Result<Vec<Vec<u8>>
     extents.sort_unstable();
     extents.dedup();
 
-    let mut data = header();
-    let mut positions = Vec::new();
-    let mut blocks = Vec::new();
+    let mut rows = Vec::new();
     let mut labels = vec![Vec::new()];
-    let mut summaries = Vec::new();
-    let mut previous_key = String::new();
     for (i, &node) in order.iter().enumerate() {
         let heading = &headings[node];
-        let mut label = Vec::new();
-        variable(heading.label.len(), &mut label);
-        label.extend_from_slice(heading.label.as_bytes());
-        ensure!(
-            label.len() < RECORD_LIMIT,
-            "MOBI navigation label is too long"
-        );
-        if labels.last().unwrap().len() + label.len() >= RECORD_LIMIT {
-            labels.push(Vec::new());
-        }
-        let label_offset = (labels.len() - 1) * RECORD_LIMIT + labels.last().unwrap().len();
-        labels.last_mut().unwrap().extend_from_slice(&label);
-
+        let label_offset = label(&mut labels, &heading.label)?;
         let key = format!("{i:04x}");
         let mut row = vec![key.len() as u8];
         row.extend_from_slice(key.as_bytes());
         let has_children = !children[node].is_empty();
         row.push(
             0x0f | (if parents[node].is_some() { 0x10 } else { 0 })
-                | (if has_children { 0x60 } else { 0 }),
+                | (if has_children { 0x60 } else { 0 })
+                | if fragments.is_some() { 0x80 } else { 0 },
         );
         let end = extents[extents.partition_point(|&pos| pos <= heading.offset)];
         variable(heading.offset, &mut row);
@@ -137,6 +130,58 @@ pub(super) fn records(headings: &[Heading], total: usize) -> Result<Vec<Vec<u8>>
             variable(ids[*children[node].last().unwrap()], &mut row);
         }
 
+        if let Some(positions) = fragments {
+            let (fragment, offset) = positions[node];
+            variable(fragment, &mut row);
+            variable(offset, &mut row);
+        }
+        rows.push((key, row));
+    }
+    let mut tags = TAGS.to_vec();
+    if fragments.is_some() {
+        tags.splice(28..28, [6, 2, 128, 0]);
+    }
+    Ok(table(&tags, rows, labels))
+}
+
+pub(super) fn label(labels: &mut Vec<Vec<u8>>, text: &str) -> Result<usize> {
+    let mut item = Vec::new();
+    variable(text.len(), &mut item);
+    item.extend_from_slice(text.as_bytes());
+    ensure!(item.len() < RECORD_LIMIT, "Kindle index label is too long");
+    if labels
+        .last()
+        .is_none_or(|record| record.len() + item.len() >= RECORD_LIMIT)
+    {
+        labels.push(Vec::new());
+    }
+    let offset = (labels.len() - 1) * RECORD_LIMIT + labels.last().unwrap().len();
+    labels.last_mut().unwrap().extend_from_slice(&item);
+    Ok(offset)
+}
+
+pub(super) fn row(key: String, control: u8, values: &[usize]) -> (String, Vec<u8>) {
+    let mut data = vec![key.len() as u8];
+    data.extend_from_slice(key.as_bytes());
+    data.push(control);
+    for &value in values {
+        variable(value, &mut data);
+    }
+    (key, data)
+}
+
+pub(super) fn table(
+    tags: &[u8],
+    rows: Vec<(String, Vec<u8>)>,
+    labels: Vec<Vec<u8>>,
+) -> Vec<Vec<u8>> {
+    let count = rows.len();
+    let mut data = header();
+    let mut blocks = Vec::new();
+    let mut summaries = Vec::new();
+    let mut positions = Vec::new();
+    let mut previous_key = String::new();
+    for (key, row) in rows {
         if data.len() + row.len() + 8 + (positions.len() + 1) * 2 >= RECORD_LIMIT {
             summaries.push((std::mem::take(&mut previous_key), positions.len()));
             blocks.push(finish_data(data, &positions));
@@ -144,7 +189,7 @@ pub(super) fn records(headings: &[Heading], total: usize) -> Result<Vec<Vec<u8>>
             positions.clear();
         }
         positions.push(data.len());
-        data.extend_from_slice(&row);
+        data.extend(row);
         previous_key = key;
     }
     summaries.push((previous_key, positions.len()));
@@ -155,12 +200,12 @@ pub(super) fn records(headings: &[Heading], total: usize) -> Result<Vec<Vec<u8>>
     put32(&mut main, 24, blocks.len());
     put32(&mut main, 28, 65001);
     put32(&mut main, 32, u32::MAX as usize);
-    put32(&mut main, 36, headings.len());
+    put32(&mut main, 36, count);
     put32(&mut main, 52, labels.len());
     main.extend_from_slice(b"TAGX");
-    main.extend_from_slice(&(12 + TAGS.len() as u32).to_be_bytes());
+    main.extend_from_slice(&(12 + tags.len() as u32).to_be_bytes());
     main.extend_from_slice(&1u32.to_be_bytes());
-    main.extend_from_slice(&TAGS);
+    main.extend_from_slice(tags);
     let mut descriptors = Vec::new();
     for (last, count) in summaries {
         descriptors.push(main.len());
@@ -177,7 +222,7 @@ pub(super) fn records(headings: &[Heading], total: usize) -> Result<Vec<Vec<u8>>
         pad(&mut labels);
         labels
     }));
-    Ok(records)
+    records
 }
 
 fn finish_data(mut record: Vec<u8>, positions: &[usize]) -> Vec<u8> {

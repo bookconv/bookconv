@@ -7,8 +7,8 @@ use std::path::Path;
 
 const TEXT_RECORD: usize = 4096;
 const MOBI_HEADER: usize = 0xe8;
-const NONE: usize = u32::MAX as usize;
-const FLIS: [u8; 36] = [
+pub(super) const NONE: usize = u32::MAX as usize;
+pub(super) const FLIS: [u8; 36] = [
     b'F', b'L', b'I', b'S', 0, 0, 0, 8, 0, 65, 0, 0, 0, 0, 0, 0, 255, 255, 255, 255, 0, 1, 0, 3, 0,
     0, 0, 3, 0, 0, 0, 1, 255, 255, 255, 255,
 ];
@@ -27,7 +27,7 @@ pub(super) struct Metadata<'a> {
     pub entries: Vec<(usize, Vec<u8>)>,
 }
 
-fn locale(language: &str) -> usize {
+pub(super) fn locale(language: &str) -> usize {
     let primary = language.split('-').next().unwrap_or_default();
     let code = match primary {
         "ar" => 1,
@@ -80,7 +80,7 @@ fn locale(language: &str) -> usize {
     }
 }
 
-fn exth(entries: &[(usize, Vec<u8>)]) -> Vec<u8> {
+pub(super) fn exth(entries: &[(usize, Vec<u8>)]) -> Vec<u8> {
     let mut out = b"EXTH".to_vec();
     out.extend_from_slice(&[0; 8]);
     put32(&mut out, 8, entries.len());
@@ -102,18 +102,7 @@ pub(super) fn write(
     images: &[Vec<u8>],
     metadata: Metadata<'_>,
 ) -> Result<()> {
-    let mut content = Vec::new();
-    let mut start = 0;
-    while start < text.len() {
-        let mut end = (start + TEXT_RECORD).min(text.len());
-        while !text.is_char_boundary(end) {
-            end -= 1;
-        }
-        let mut record = palmdoc::compress(&text.as_bytes()[start..end]);
-        record.push(0); // zero UTF-8 overlap bytes (all records end on character boundaries)
-        content.push(record);
-        start = end;
-    }
+    let content = text_records(text);
     let nav = index::records(headings, text.len())?;
     let ncx = if nav.is_empty() {
         NONE
@@ -188,12 +177,37 @@ pub(super) fn write(
         .chain([FLIS.as_slice(), fcis_data.as_slice(), b"\xe9\x8e\x0d\x0a"])
         .collect();
     debug_assert_eq!(records.len(), record_count);
+    write_envelope(path, metadata.title, &records)
+}
+
+pub(super) fn text_records(text: &str) -> Vec<Vec<u8>> {
+    let mut content = Vec::new();
+    let mut start = 0;
+    while start < text.len() {
+        let mut end = (start + TEXT_RECORD).min(text.len());
+        while !text.is_char_boundary(end) {
+            end -= 1;
+        }
+        let mut record = palmdoc::compress(&text.as_bytes()[start..end]);
+        record.push(0); // zero UTF-8 overlap bytes (all records end on character boundaries)
+        content.push(record);
+        start = end;
+    }
+    content
+}
+
+pub(super) fn write_envelope(path: &Path, title: &str, records: &[&[u8]]) -> Result<()> {
+    let record_count = records.len();
+    ensure!(
+        record_count <= u16::MAX as usize,
+        "book exceeds the Kindle record limit"
+    );
     let mut header = vec![0; 78 + record_count * 8 + 2];
-    let mut name_len = metadata.title.len().min(31);
-    while !metadata.title.is_char_boundary(name_len) {
+    let mut name_len = title.len().min(31);
+    while !title.is_char_boundary(name_len) {
         name_len -= 1;
     }
-    header[..name_len].copy_from_slice(&metadata.title.as_bytes()[..name_len]);
+    header[..name_len].copy_from_slice(&title.as_bytes()[..name_len]);
     header[60..68].copy_from_slice(b"BOOKMOBI");
     put32(&mut header, 68, record_count * 2 + 1);
     put16(&mut header, 76, record_count);
@@ -215,7 +229,7 @@ pub(super) fn write(
     {
         let mut out = std::io::BufWriter::new(temporary.as_file_mut());
         out.write_all(&header)?;
-        for record in records {
+        for &record in records {
             out.write_all(record)?;
         }
         out.flush()?;

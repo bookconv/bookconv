@@ -1,0 +1,501 @@
+//! Preserve EPUB documents and local resource relationships in standalone KF8.
+
+mod css;
+
+use super::{container::Metadata, destination, index::Heading, kf8, metadata, Destination};
+use crate::epub::{parse_xml, Book};
+use crate::htmlz::{cover_id, navigation};
+use crate::util::{raster_type, xml_escape};
+use anyhow::{ensure, Context, Result};
+use flate2::{write::ZlibEncoder, Compression};
+use roxmltree::{Document, Node};
+use std::collections::HashMap;
+use std::io::Write;
+use std::ops::Range;
+use std::path::Path;
+
+const MEMBER_LIMIT: usize = 32 << 20;
+const TOTAL_LIMIT: usize = 128 << 20;
+const SVG: &str = "http://www.w3.org/2000/svg";
+
+struct Assets {
+    flows: Vec<(String, String, Vec<u8>)>,
+    resources: Vec<Vec<u8>>,
+    urls: HashMap<String, String>,
+    cover: Option<u32>,
+}
+
+fn font_record(bytes: &[u8]) -> Result<Vec<u8>> {
+    let mut font = b"FONT".to_vec();
+    for value in [bytes.len() as u32, 1, 24, 0, 0] {
+        font.extend_from_slice(&value.to_be_bytes());
+    }
+    let mut compressor = ZlibEncoder::new(font, Compression::fast());
+    compressor.write_all(bytes)?;
+    Ok(compressor.finish()?)
+}
+
+impl Assets {
+    fn read(book: &mut Book, cover: Option<&str>) -> Result<Self> {
+        let mut out = Self {
+            flows: Vec::new(),
+            resources: Vec::new(),
+            urls: HashMap::new(),
+            cover: None,
+        };
+        let mut total = 0;
+        for item in 0..book.manifest.len() {
+            let path = book.manifest[item].path.clone();
+            let media_type = book.manifest[item].media_type.clone();
+            let mime = media_type.as_str();
+            if path.contains(':') {
+                continue;
+            }
+            let flow = matches!(mime, "text/css" | "image/svg+xml");
+            let font = mime.starts_with("font/")
+                || matches!(
+                    mime,
+                    "application/vnd.ms-opentype"
+                        | "application/x-font-ttf"
+                        | "application/font-sfnt"
+                );
+            if !(flow || font || mime.starts_with("image/")) || out.urls.contains_key(&path) {
+                continue;
+            }
+            let bytes = book.read_bytes_limited(&path, MEMBER_LIMIT)?;
+            total += bytes.len();
+            ensure!(total <= TOTAL_LIMIT, "AZW3 resources exceed the size limit");
+            if flow {
+                let number = kf8::base32(out.flows.len() + 1, 4);
+                out.urls
+                    .insert(path.clone(), format!("kindle:flow:{number}?mime={mime}"));
+                out.flows.push((path, media_type, bytes));
+                continue;
+            }
+            let (record, media) = if font {
+                match bytes.get(..4) {
+                    Some(b"OTTO") => (font_record(&bytes)?, "application/x-font-otf"),
+                    Some(b"\0\x01\0\0" | b"true") => {
+                        (font_record(&bytes)?, "application/x-font-ttf")
+                    }
+                    _ => continue,
+                }
+            } else if let Some((ext, media)) = raster_type(&bytes).filter(|(ext, _)| *ext != "webp")
+            {
+                debug_assert!(matches!(ext, "jpg" | "png" | "gif"));
+                (bytes, media)
+            } else {
+                continue;
+            };
+            if cover == Some(path.as_str()) && !font {
+                out.cover = Some(out.resources.len() as u32);
+            }
+            let number = kf8::base32(out.resources.len() + 1, 4);
+            out.urls
+                .insert(path, format!("kindle:embed:{number}?mime={media}"));
+            out.resources.push(record);
+        }
+        Ok(out)
+    }
+
+    fn url(&self, base: &str, href: &str) -> Option<String> {
+        if href.starts_with('#') || href.is_empty() {
+            return None;
+        }
+        let target = destination(base, href)?;
+        self.urls.get(&target.path).cloned()
+    }
+}
+
+struct Patch {
+    range: Range<usize>,
+    value: String,
+    link: Option<Destination>,
+}
+
+impl Patch {
+    fn text(range: Range<usize>, value: String) -> Self {
+        Self {
+            range,
+            value,
+            link: None,
+        }
+    }
+}
+
+struct Rewritten {
+    text: String,
+    checkpoints: Vec<(usize, usize)>,
+    links: Vec<(usize, Destination)>,
+}
+
+impl Rewritten {
+    fn apply(source: &str, mut patches: Vec<Patch>) -> Self {
+        patches.sort_by_key(|patch| patch.range.start);
+        let mut out = Self {
+            text: String::with_capacity(source.len()),
+            checkpoints: vec![(0, 0)],
+            links: Vec::new(),
+        };
+        let mut from = 0;
+        for patch in patches {
+            debug_assert!(patch.range.start >= from);
+            out.text.push_str(&source[from..patch.range.start]);
+            if let Some(target) = patch.link {
+                out.links.push((out.text.len(), target));
+            }
+            out.text.push_str(&patch.value);
+            from = patch.range.end;
+            out.checkpoints.push((from, out.text.len()));
+        }
+        out.text.push_str(&source[from..]);
+        out
+    }
+
+    fn offset(&self, original: usize) -> usize {
+        let i = self.checkpoints.partition_point(|&(at, _)| at <= original) - 1;
+        let (before, after) = self.checkpoints[i];
+        after + original - before
+    }
+}
+
+fn inner(source: &str, node: Node<'_, '_>) -> Option<Range<usize>> {
+    let range = node.range();
+    let from = node
+        .attributes()
+        .last()
+        .map_or(range.start, |attr| attr.range().end);
+    let open = source[from..range.end].find('>')? + from + 1;
+    let close = source[open..range.end].rfind("</")? + open;
+    Some(open..close)
+}
+
+fn patches(
+    source: &str,
+    document: &Document<'_>,
+    path: &str,
+    assets: &Assets,
+    pages: &HashMap<String, usize>,
+) -> Vec<Patch> {
+    let mut patches = Vec::new();
+    let mut skip_until = 0;
+    for node in document.descendants().filter(Node::is_element) {
+        if node.range().start < skip_until {
+            continue;
+        }
+        let tag = node.tag_name().name();
+        if matches!(tag, "script" | "base") {
+            skip_until = node.range().end;
+            patches.push(Patch::text(node.range(), String::new()));
+            continue;
+        }
+        if tag == "style" {
+            if let Some(range) = inner(source, node) {
+                let value = node
+                    .children()
+                    .filter(Node::is_text)
+                    .filter_map(|node| node.text())
+                    .collect::<String>();
+                let rewritten = css::rewrite(&value, &|href| assets.url(path, href));
+                if rewritten != value {
+                    patches.push(Patch::text(range, xml_escape(&rewritten)));
+                }
+            }
+        }
+        for attribute in node.attributes() {
+            let value = attribute.value();
+            let key = attribute.name();
+            let range = attribute.range_value();
+            if key.starts_with("on") && key != "once" {
+                patches.push(Patch::text(attribute.range(), String::new()));
+                continue;
+            }
+            if key == "href" && tag == "a" {
+                if let Some(target) =
+                    destination(path, value).filter(|target| pages.contains_key(&target.path))
+                {
+                    patches.push(Patch {
+                        range,
+                        value: kf8::position(0, 0),
+                        link: Some(target),
+                    });
+                    continue;
+                }
+            }
+            let rewritten = match key {
+                "href" | "src" | "poster" | "data" => assets.url(path, value),
+                "style" | "fill" | "stroke" | "filter" | "clip-path" | "mask" | "marker-start"
+                | "marker-mid" | "marker-end"
+                    if value.contains('(') =>
+                {
+                    Some(css::rewrite(value, &|href| assets.url(path, href)))
+                }
+                _ => None,
+            };
+            if let Some(rewritten) = rewritten.filter(|new| new != value) {
+                patches.push(Patch::text(
+                    range,
+                    xml_escape(&rewritten).replace('\'', "&apos;"),
+                ));
+            }
+        }
+    }
+    patches
+}
+
+struct Packed {
+    text: String,
+    chapters: Vec<kf8::Chapter>,
+    targets: HashMap<Destination, (usize, usize)>,
+    links: Vec<(usize, Destination)>,
+}
+
+impl Packed {
+    fn new() -> Self {
+        Self {
+            text: String::new(),
+            chapters: Vec::new(),
+            targets: HashMap::new(),
+            links: Vec::new(),
+        }
+    }
+
+    fn add(
+        &mut self,
+        source: &str,
+        path: &str,
+        assets: &Assets,
+        pages: &HashMap<String, usize>,
+    ) -> Result<()> {
+        let document =
+            parse_xml(source).context("reading-order document is not well-formed XML")?;
+        let svg = document.root_element().has_tag_name((SVG, "svg"));
+        let body = document
+            .descendants()
+            .find(|node| node.is_element() && node.tag_name().name() == "body");
+        let bounds = if svg {
+            document.root_element().range()
+        } else {
+            body.and_then(|body| inner(source, body))
+                .context("EPUB chapter has no body")?
+        };
+        let number = self.chapters.len();
+        let aid = kf8::base32(number, 4);
+        let mut edits = patches(source, &document, path, assets, pages);
+        if let Some(body) = body {
+            if body.attribute("aid").is_none() {
+                edits.push(Patch::text(
+                    bounds.start - 1..bounds.start - 1,
+                    format!(" aid=\"{aid}\""),
+                ));
+            }
+        }
+        let rewritten = Rewritten::apply(source, edits);
+        let start = rewritten.offset(bounds.start);
+        let end = rewritten.offset(bounds.end);
+        self.targets
+            .entry(Destination {
+                path: path.to_owned(),
+                fragment: String::new(),
+            })
+            .or_insert((number, 0));
+        for node in document.descendants().filter(Node::is_element) {
+            let original = node.range().start;
+            if bounds.contains(&original) {
+                if let Some(id) = node.attribute("id").or_else(|| node.attribute("name")) {
+                    let offset = rewritten.offset(original).saturating_sub(start);
+                    self.targets
+                        .entry(Destination {
+                            path: path.to_owned(),
+                            fragment: id.to_owned(),
+                        })
+                        .or_insert((number, offset));
+                }
+            }
+        }
+        let chapter_start = self.text.len();
+        if svg {
+            self.text.push_str(&format!("<html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title>Illustration</title></head><body aid=\"{aid}\">"));
+        } else {
+            self.text.push_str(&rewritten.text[..start]);
+        }
+        let insert = self.text.len();
+        if svg {
+            self.text.push_str("</body></html>");
+        } else {
+            self.text.push_str(&rewritten.text[end..]);
+        }
+        let fragment_start = self.text.len();
+        self.text.push_str(&rewritten.text[start..end]);
+        for (at, target) in rewritten.links {
+            if (start..end).contains(&at) {
+                self.links.push((fragment_start + at - start, target));
+            } else if !svg {
+                let at = if at < start { at } else { at - (end - start) };
+                self.links.push((chapter_start + at, target));
+            }
+        }
+        self.chapters.push(kf8::Chapter {
+            start: chapter_start,
+            skeleton: fragment_start - chapter_start,
+            insert,
+            fragment: end - start,
+        });
+        ensure!(
+            self.text.len() <= TOTAL_LIMIT,
+            "AZW3 chapter content exceeds the size limit"
+        );
+        Ok(())
+    }
+
+    fn target(&self, target: &Destination) -> Option<(usize, usize)> {
+        self.targets.get(target).copied().or_else(|| {
+            self.targets
+                .get(&Destination {
+                    path: target.path.clone(),
+                    fragment: String::new(),
+                })
+                .copied()
+        })
+    }
+
+    fn finish_links(&mut self) {
+        for (position, target) in &self.links {
+            if let Some((fragment, offset)) = self.target(target) {
+                let uri = kf8::position(fragment, offset);
+                self.text
+                    .replace_range(*position..*position + uri.len(), &uri);
+            }
+        }
+    }
+}
+
+pub(super) fn export(input: &Path, output: &Path) -> Result<String> {
+    let mut book = Book::open(input)?;
+    let package_path = book.package_path.clone();
+    let raw_package = book.read_bytes_limited(&package_path, MEMBER_LIMIT)?;
+    let package = crate::plain::decode(&raw_package)?;
+    let package = parse_xml(&package).context("cannot read EPUB package for AZW3 export")?;
+    let paths: Vec<_> = book
+        .spine
+        .iter()
+        .map(|&i| &book.manifest[i])
+        .filter(|item| {
+            matches!(
+                item.media_type.as_str(),
+                "application/xhtml+xml" | "text/html" | "image/svg+xml" | ""
+            )
+        })
+        .map(|item| item.path.clone())
+        .collect();
+    ensure!(
+        !paths.is_empty(),
+        "EPUB has no readable documents for AZW3 export"
+    );
+    ensure!(paths.len() <= u16::MAX as usize, "too many AZW3 chapters");
+    let pages = paths
+        .iter()
+        .rev()
+        .enumerate()
+        .map(|(i, path)| (path.clone(), paths.len() - 1 - i))
+        .collect();
+    let cover = cover_id(&package)
+        .and_then(|id| book.manifest.iter().find(|item| item.id == id))
+        .map(|item| item.path.clone());
+    let assets = Assets::read(&mut book, cover.as_deref())?;
+    let toc = navigation(&mut book, &package, destination);
+    let title = book
+        .title
+        .as_deref()
+        .filter(|title| !title.is_empty())
+        .or_else(|| input.file_stem().and_then(|stem| stem.to_str()))
+        .unwrap_or("Untitled")
+        .to_owned();
+    let language = book.language.clone().unwrap_or_else(|| "und".into());
+    let mut metadata = metadata(&book, &package, &title, &language);
+    if let Some(number) = assets.cover {
+        metadata.push((201, number.to_be_bytes().to_vec()));
+        metadata.push((203, 0u32.to_be_bytes().to_vec()));
+    }
+    let mut packed = Packed::new();
+    for path in &paths {
+        let bytes = book.read_bytes_limited(path, MEMBER_LIMIT)?;
+        packed
+            .add(&crate::plain::decode(&bytes)?, path, &assets, &pages)
+            .with_context(|| format!("cannot convert EPUB chapter {path}"))?;
+    }
+    packed.finish_links();
+
+    let mut headings = Vec::new();
+    let mut destinations = Vec::new();
+    let mut maximum_depth = 0;
+    for (label, target, depth) in toc {
+        if let Some((fragment, offset)) = packed.target(&target) {
+            let depth = depth.min(maximum_depth);
+            maximum_depth = depth + 1;
+            headings.push(Heading {
+                label,
+                offset: packed.chapters[fragment].insert + offset,
+                depth,
+            });
+            destinations.push((fragment, offset));
+        }
+    }
+    if headings.is_empty() {
+        for (n, chapter) in packed.chapters.iter().enumerate() {
+            let label = if paths.len() == 1 {
+                title.clone()
+            } else {
+                format!("Part {}", n + 1)
+            };
+            headings.push(Heading {
+                label,
+                offset: chapter.insert,
+                depth: 0,
+            });
+            destinations.push((n, 0));
+        }
+    }
+
+    let mut starts = vec![0];
+    for (path, media, bytes) in &assets.flows {
+        starts.push(packed.text.len());
+        let source = crate::plain::decode(bytes)?;
+        if media == "text/css" {
+            packed
+                .text
+                .push_str(&css::rewrite(&source, &|href| assets.url(path, href)));
+        } else {
+            let document =
+                parse_xml(&source).with_context(|| format!("invalid EPUB SVG {path}"))?;
+            let edits = patches(&source, &document, path, &assets, &HashMap::new());
+            packed.text.push_str(&Rewritten::apply(&source, edits).text);
+        }
+        ensure!(
+            packed.text.len() <= TOTAL_LIMIT,
+            "AZW3 content exceeds the size limit"
+        );
+    }
+    kf8::write(
+        output,
+        kf8::Content {
+            text: &packed.text,
+            chapters: &packed.chapters,
+            flow_starts: &starts,
+            headings: &headings,
+            destinations: &destinations,
+            resources: &assets.resources,
+        },
+        Metadata {
+            title: &title,
+            language: &language,
+            entries: metadata,
+        },
+    )?;
+    Ok(format!(
+        "{} chapters, {} resources, {} styles or SVG flows",
+        paths.len(),
+        assets.resources.len(),
+        assets.flows.len()
+    ))
+}

@@ -78,7 +78,7 @@ pub fn convert_file(input: &Path, output: &Path, opts: &md2epub::Options) -> Res
     })?;
     let to = Format::from_path(output).with_context(|| {
         format!(
-            "unsupported output type: {} (supported: .epub, .md, .txt, .htmlz, .mobi)",
+            "unsupported output type: {} (supported: .epub, .md, .txt, .htmlz, .mobi, .azw3)",
             output.display()
         )
     })?;
@@ -93,6 +93,11 @@ pub fn convert_file(input: &Path, output: &Path, opts: &md2epub::Options) -> Res
             if output.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("mobi")) =>
         {
             mobiexport::export(input, output)
+        }
+        (Format::Epub, Format::Kindle)
+            if output.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("azw3")) =>
+        {
+            mobiexport::export_azw3(input, output)
         }
         (Format::Epub, Format::Htmlz) => htmlz::export(input, output),
         (Format::Epub, Format::Text) => plain::export(input, output, plain::ImageDescriptions::Include),

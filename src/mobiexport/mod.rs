@@ -2,6 +2,8 @@
 
 mod container;
 mod index;
+mod kf8;
+mod modern;
 mod palmdoc;
 
 use crate::epub::{parse_xml, Book};
@@ -435,6 +437,45 @@ impl Renderer<'_> {
     }
 }
 
+fn metadata(
+    book: &Book,
+    package: &roxmltree::Document<'_>,
+    title: &str,
+    language: &str,
+) -> Vec<(usize, Vec<u8>)> {
+    let mut metadata = vec![
+        (503, title.as_bytes().to_vec()),
+        (524, language.as_bytes().to_vec()),
+        (501, b"EBOK".to_vec()),
+    ];
+    metadata.extend(book.authors.iter().map(|a| (100, a.as_bytes().to_vec())));
+    if let Some(id) = &book.identifier {
+        metadata.push((113, id.as_bytes().to_vec()));
+    }
+    for (kind, local) in [
+        (101, "publisher"),
+        (103, "description"),
+        (105, "subject"),
+        (106, "date"),
+        (109, "rights"),
+    ] {
+        for node in package
+            .descendants()
+            .filter(|node| node.has_tag_name(("http://purl.org/dc/elements/1.1/", local)))
+        {
+            if let Some(value) = node.text() {
+                metadata.push((kind, value.as_bytes().to_vec()));
+            }
+        }
+    }
+
+    metadata
+}
+
+pub(crate) fn export_azw3(input: &Path, output: &Path) -> Result<String> {
+    modern::export(input, output)
+}
+
 pub(crate) fn export(input: &Path, output: &Path) -> Result<String> {
     let mut book = Book::open(input)?;
     let package_path = book.package_path.clone();
@@ -485,31 +526,7 @@ pub(crate) fn export(input: &Path, output: &Path) -> Result<String> {
         .filter(|item| item.media_type == "text/css")
         .map(|item| item.path.clone())
         .collect();
-    let mut metadata = vec![
-        (503, title.as_bytes().to_vec()),
-        (524, language.as_bytes().to_vec()),
-        (501, b"EBOK".to_vec()),
-    ];
-    metadata.extend(book.authors.iter().map(|a| (100, a.as_bytes().to_vec())));
-    if let Some(id) = &book.identifier {
-        metadata.push((113, id.as_bytes().to_vec()));
-    }
-    for (kind, local) in [
-        (101, "publisher"),
-        (103, "description"),
-        (105, "subject"),
-        (106, "date"),
-        (109, "rights"),
-    ] {
-        for node in package
-            .descendants()
-            .filter(|node| node.has_tag_name(("http://purl.org/dc/elements/1.1/", local)))
-        {
-            if let Some(value) = node.text() {
-                metadata.push((kind, value.as_bytes().to_vec()));
-            }
-        }
-    }
+    let mut metadata = metadata(&book, &package, &title, &language);
 
     let mut renderer = Renderer {
         book: &mut book,
