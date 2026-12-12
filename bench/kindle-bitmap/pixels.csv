@@ -1,0 +1,4 @@
+output,width,height,rgba_sha256,format,exact_pixels,epubcheck_version,fatals,errors,warnings,codes
+before,239,239,9c2952ef9d0cc947f56b34c024d21d635f615438c07d6514b6faf611d3a82bf4,BMP,True,5.4.0,0,1,0,RSC-032
+after,239,239,9c2952ef9d0cc947f56b34c024d21d635f615438c07d6514b6faf611d3a82bf4,PNG,True,5.4.0,0,0,0,
+calibre,239,239,9c2952ef9d0cc947f56b34c024d21d635f615438c07d6514b6faf611d3a82bf4,BMP,True,5.4.0,0,1,1,NAV-011 RSC-032

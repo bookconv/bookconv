@@ -104,3 +104,32 @@ python3 bench/kindle_links.py bench/kindle-baseline/inputs.csv \
 ```
 
 [Per-file EPUBCheck results](kindle-reader-integration/results.csv) · [Run metadata](kindle-reader-integration/run.json) · [Summary](kindle-reader-integration/summary.json) · [Per-book preservation and link audit](kindle-reader-integration/links.csv)
+
+## Embedded bitmap artwork
+
+The pinned libmobi fixture `sample-textread.mobi` contains a 239 × 239 paletted BMP. The decoder preserves every pixel in PNG, and Bookconv updates the manifest and XHTML reference. PNG is a [core EPUB media type](https://www.w3.org/TR/epub-33/#sec-core-media-types). EPUBCheck 5.4.0 flagged the original Bookconv and Calibre 9.20.0 outputs because both referenced BMP directly without a fallback. Bookconv from `68927a2` passes with zero errors and warnings.
+
+| Output | Artwork format | Decoded pixels match | EPUBCheck errors | Warnings |
+| --- | --- | ---: | ---: | ---: |
+| Bookconv before, `2b4493a` | BMP | Yes | 1 | 0 |
+| Bookconv after, `68927a2` | PNG | Yes | 0 | 0 |
+| Calibre 9.20.0 | BMP | Yes | 1 | 1 |
+
+To reproduce, install Pillow for the independent pixel comparison, obtain the pinned [libmobi fixture](../tests/KINDLE.md), and set `BOOKCONV_BEFORE` and `EPUBCHECK_JAR` to the previous executable and the validator JAR.
+
+```sh
+audit=target/bitmap-audit
+fixture=target/libmobi-reference/tests/samples/sample-textread.mobi
+mkdir -p "$audit/before" "$audit/after" "$audit/calibre"
+"$BOOKCONV_BEFORE" convert "$fixture" "$audit/before/sample-textread.epub"
+target/release/bookconv convert "$fixture" "$audit/after/sample-textread.epub"
+ebook-convert "$fixture" "$audit/calibre/sample-textread.epub" --epub-version 3 --no-default-epub-cover
+for tool in before after calibre; do
+  java -cp "$EPUBCHECK_JAR" bench/EpubCheckBatch.java "$audit/$tool" "$audit/$tool" 0 1
+done
+python3 bench/kindle_bitmap.py "$fixture" "$audit" "$audit/pixels.csv"
+```
+
+[Pixel hashes and validator results](kindle-bitmap/pixels.csv)
+
+The updated reader also reuses the file data it already loaded when reading Kindle headers. All 600 Gutenberg corpus outputs had identical EPUB members compared with `2b4493a` after excluding the generated OPF modification timestamp. All 600 corpus outputs and all nine convertible libmobi fixtures had zero EPUBCheck errors and warnings. [600-file results](kindle-bitmap/corpus/results.csv) · [Corpus run metadata](kindle-bitmap/corpus/run.json) · [libmobi fixture results](kindle-bitmap/libmobi-epubcheck.csv)

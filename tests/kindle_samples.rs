@@ -94,6 +94,10 @@ fn old_palmdoc_converts_and_drm_samples_are_refused() {
     let page = String::from_utf8(entry(&epub, "OEBPS/part0001.xhtml")).unwrap();
     assert!(page.contains("This is a sample for testing libmobi project."), "{page}");
     assert!(!page.contains("dc-metadata"), "OPF debris leaked into the page");
+    assert!(page.contains("images/img0001.png"), "{page}");
+    let png = entry(&epub, "OEBPS/images/img0001.png");
+    assert!(png.starts_with(b"\x89PNG\r\n\x1a\n"));
+    assert_eq!(imagesize::blob_size(&png).unwrap(), imagesize::ImageSize { width: 239, height: 239 });
 
     for name in ["sample-drm-v1.mobi", "sample-drm_pidLTKULBB^5V-v2.mobi"] {
         let path = dir.join(name);
