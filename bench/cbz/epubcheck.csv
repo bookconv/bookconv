@@ -1,0 +1,19 @@
+id,tool,version,fatals,errors,warnings,message_ids
+night-signals,bookconv,5.4.0,0,0,0,
+pg14836,bookconv,5.4.0,0,0,0,
+pg19163,bookconv,5.4.0,0,0,0,
+pg19868,bookconv,5.4.0,0,0,0,
+pg27927,bookconv,5.4.0,0,0,0,
+pg31479,bookconv,5.4.0,0,0,0,
+pg33275,bookconv,5.4.0,0,0,0,
+pg34508,bookconv,5.4.0,0,0,0,
+pg39472,bookconv,5.4.0,0,0,0,
+night-signals,calibre,5.4.0,0,4,3,PKG-010=3 RSC-005=1 RSC-020=3
+pg14836,calibre,5.4.0,0,210,209,PKG-010=209 RSC-005=1 RSC-020=209
+pg19163,calibre,5.4.0,0,132,131,PKG-010=131 RSC-005=1 RSC-020=131
+pg19868,calibre,5.4.0,0,28,27,PKG-010=27 RSC-005=1 RSC-020=27
+pg27927,calibre,5.4.0,0,21,20,PKG-010=20 RSC-005=1 RSC-020=20
+pg31479,calibre,5.4.0,0,42,41,PKG-010=41 RSC-005=1 RSC-020=41
+pg33275,calibre,5.4.0,0,27,26,PKG-010=26 RSC-005=1 RSC-020=26
+pg34508,calibre,5.4.0,0,350,349,PKG-010=349 RSC-005=1 RSC-020=349
+pg39472,calibre,5.4.0,0,56,55,PKG-010=55 RSC-005=1 RSC-020=55

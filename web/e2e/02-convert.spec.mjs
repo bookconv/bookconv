@@ -96,6 +96,27 @@ test("HTMLZ upload preserves a linked book and its illustration", async ({ page,
   expect(entries).toContain("OEBPS/image-1.png");
 });
 
+test("CBZ upload shows reading direction and downloads a fixed-layout EPUB", async ({ page, tmp }) => {
+  const name = "night-signals.CBZ";
+  const root = path.join(REPO, "tests", "fixtures", "cbz");
+  const members = ["page10.png", "ComicInfo.xml", "page2.png", "page1.png"];
+  const buffer = buildZip(await Promise.all(members.map(async (name) => ({
+    name, data: await readFile(path.join(root, name)),
+  }))));
+  await openApp(page);
+  await page.locator("#file-input").setInputFiles({ name, mimeType: "application/zip", buffer });
+  const row = rowFor(page, name);
+  await expect(row).toHaveAttribute("data-status", "ready");
+  await expect(row.locator("h3.row-title")).toHaveText("Night Signals");
+  await expect(row.locator("dl.meta")).toContainText("DirectionRight to left");
+  await convertRow(row);
+  const link = row.getByRole("link", { name: "Download night-signals.epub" });
+  const got = await saveDownload(page, tmp, () => link.click());
+  const entries = await zipEntries(got.file);
+  expect(entries).toContain("OEBPS/page-0003.xhtml");
+  expect(entries).toContain("OEBPS/image-0002.png");
+});
+
 test("Markdown -> EPUB with details, then the EPUB read back shows the title", async ({ page, tmp }) => {
   const title = "The Röund Trip: “Quotes” & <Angles>";
   const author = "Ada Tester";

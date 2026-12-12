@@ -1,3 +1,4 @@
+pub mod cbz;
 pub mod docx;
 pub mod epub;
 pub mod epubwrite;
@@ -19,6 +20,7 @@ pub enum Format {
     Docx,
     Fb2,
     Html,
+    Cbz,
     /// Kindle: MOBI, AZW, AZW3 (read only)
     Kindle,
 }
@@ -36,6 +38,7 @@ impl Format {
             }
             "fb2" => Some(Format::Fb2),
             "htm" | "html" | "xhtml" | "htmlz" => Some(Format::Html),
+            "cbz" => Some(Format::Cbz),
             "docx" => Some(Format::Docx),
             "epub" => Some(Format::Epub),
             "md" | "markdown" => Some(Format::Markdown),
@@ -48,6 +51,7 @@ impl Format {
             Format::Docx => "docx",
             Format::Fb2 => "fb2",
             Format::Html => "html",
+            Format::Cbz => "cbz",
             Format::Epub => "epub",
             Format::Markdown => "md",
             Format::Kindle => "azw3",
@@ -59,7 +63,7 @@ impl Format {
 pub fn convert_file(input: &Path, output: &Path, opts: &md2epub::Options) -> Result<String> {
     let from = Format::from_path(input).with_context(|| {
         format!(
-            "unsupported input type: {} (supported: .epub, .md, .docx, .fb2, .fb2.zip, .html, .htmlz, .mobi, .azw, .azw3, .prc)",
+            "unsupported input type: {} (supported: .epub, .md, .docx, .fb2, .fb2.zip, .html, .htmlz, .cbz, .mobi, .azw, .azw3, .prc)",
             input.display()
         )
     })?;
@@ -115,6 +119,11 @@ pub fn convert_file(input: &Path, output: &Path, opts: &md2epub::Options) -> Res
             }
             Ok(s)
         }
+        (Format::Cbz, Format::Epub) => {
+            let mut comic = cbz::Comic::open(input, opts)?;
+            comic.write(output)?;
+            Ok(format!("{} comic pages", comic.book.parts.len()))
+        }
         (Format::Kindle | Format::Docx | Format::Fb2 | Format::Html, Format::Epub) => {
             let book = match from {
                 Format::Docx => docx::read(input, opts)?,
@@ -149,6 +158,8 @@ pub fn convert_file(input: &Path, output: &Path, opts: &md2epub::Options) -> Res
             let _ = std::fs::remove_file(&tmp);
             result
         }
+        (_, Format::Cbz) => bail!("writing CBZ is not supported yet"),
+        (Format::Cbz, Format::Markdown) => bail!("CBZ input currently supports EPUB output"),
         (_, Format::Html) => bail!("writing HTML is not supported yet"),
         (Format::Html, Format::Markdown) => bail!("HTML input currently supports EPUB output"),
         (_, Format::Fb2) => bail!("writing FictionBook is not supported yet"),

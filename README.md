@@ -1,6 +1,6 @@
 # Bookconv
 
-Convert EPUB, Markdown, Word documents, and DRM-free Kindle ebooks on your computer. The CLI supports single books and parallel folder conversion.
+Convert EPUB, Markdown, Word documents, comics, and DRM-free Kindle ebooks on your computer. The CLI supports single books and parallel folder conversion.
 
 ## Download and install
 
@@ -27,11 +27,12 @@ Run these commands from the extracted folder. In Windows PowerShell, replace `./
 | Word (`.docx`) | EPUB |
 | FictionBook 2 (`.fb2`, `.fb2.zip`) | EPUB |
 | HTML (`.html`, `.htm`, `.xhtml`, `.htmlz`) | EPUB |
+| Comic Book ZIP (`.cbz`) | Fixed-layout EPUB |
 | Compatible DRM-free Kindle MOBI, AZW, AZW3, and PRC | EPUB or Markdown |
 
-DOCX, FictionBook, and HTML import are available when [building the current source](DEVELOPMENT.md#build-from-source). Run `bookconv convert manuscript.docx manuscript.epub` or `bookconv convert novel.fb2.zip novel.epub`. For HTML, run `bookconv convert index.html book.epub`. The v0.1.0 archives predate these routes.
+DOCX, FictionBook, HTML, and CBZ import are available when [building the current source](DEVELOPMENT.md#build-from-source). Run `bookconv convert manuscript.docx manuscript.epub` or `bookconv convert novel.fb2.zip novel.epub`. For HTML, run `bookconv convert index.html book.epub`. For comics, run `bookconv convert comic.cbz comic.epub`. The v0.1.0 archives predate these routes.
 
-`info` reads EPUB, DOCX, FictionBook, HTML, and Kindle metadata. Markdown exports with illustrations use a companion image folder.
+`info` reads EPUB, DOCX, FictionBook, HTML, CBZ, and Kindle metadata. Markdown exports with illustrations use a companion image folder.
 
 ## Browser interface
 
@@ -47,12 +48,13 @@ Open the address printed in your terminal, usually `http://127.0.0.1:4173/`. Kee
 
 ## Limitations
 
-- KFX, AZW4, and PDF are unsupported. Bookconv cannot convert DRM-protected books or write Kindle, DOCX, FictionBook, or HTML files.
+- KFX, AZW4, and PDF are unsupported. Bookconv cannot convert DRM-protected books or write Kindle, DOCX, FictionBook, HTML, or CBZ files.
 - Markdown exports drop ebook styles, embedded fonts, scripting, and complex layouts. CSS background images, standalone SVG artwork, media overlays, and interactive elements can be lost. Chapter navigation becomes document links and anchors, with missing destinations sometimes falling back to the start of a chapter.
 - Kindle-to-EPUB conversion rebuilds the EPUB. Legacy MOBI styling and pagination can change, and only recognized resource types are carried over. Some old PalmDoc inputs with legacy attributes or BMP images can still produce EPUBCheck errors.
 - DOCX import preserves the main story, heading navigation, common inline styles, links, numbered and bulleted lists, accessible image descriptions, tables with merged cells, and linked notes. It produces reflowable EPUB. Page layout, page headers and footers, embedded fonts, equations, and decorative picture bullets are outside this route’s current coverage.
 - FictionBook 2 import preserves nested chapter navigation, linked notes, verse, tables, contributor metadata, and embedded raster images. Each ZIP must contain a single FB2 book. This route uses its own stylesheet and skips unsupported binary assets.
 - HTML import follows local HTML links within the input directory or HTMLZ archive. It preserves ordinary linked stylesheets and supported embedded or local raster images and fonts. HTMLZ is a ZIP containing a root `index.html` or a single HTML file, plus its resources. Use HTMLZ in the browser for books with multiple files. Scripts, remote resources, CSS imports, and SVG are outside this conversion route.
+- CBZ import preserves JPEG, PNG, GIF, and WebP pages in natural filename order, keeping wide spreads on one canvas. A root `ComicInfo.xml` can supply credits, the cover, bookmarks, and right-to-left reading direction. The output includes page labels and preserves any bookmark text. Artwork descriptions require separate authoring. Other comic archive formats are outside this route.
 - Markdown-to-EPUB generates chapters from headings and applies its own stylesheet. Scripted and interactive manuscripts are outside the supported conversion profile. Use the CLI to include supported local images referenced by a Markdown manuscript.
 
 ## Verified benchmarks against Calibre
@@ -79,6 +81,8 @@ A separate DOCX-to-EPUB benchmark ran five conversions per tool on each of two d
 On ten FB2 inputs, Bookconv and Calibre each completed **30/30** conversions. Bookconv took **0.949 s** total and used **7.2 MiB** median peak RSS. Calibre took **95.250 s** and used **171.4 MiB**. The **100.3×** wall-time ratio covers eight Gutenberg books derived from the pinned EPUB corpus and two encodings of the authored fixture. All ten Bookconv EPUBs passed EPUBCheck with zero errors and warnings. [FictionBook benchmark](bench/README.md#fictionbook-to-epub) · [Fidelity and EPUBCheck results](bench/fb2/CONFORMANCE.md)
 
 On nine HTMLZ inputs, both tools completed **27/27** conversions. Bookconv took **1.093 s** total and used **10.8 MiB** median peak RSS. Calibre took **86.615 s** and used **131.2 MiB**. The **79.2×** ratio covers eight Gutenberg books and one authored book with linked chapters. All nine Bookconv outputs passed EPUBCheck with zero errors and warnings. [HTMLZ benchmark](bench/README.md#htmlz-to-epub) · [Fidelity and EPUBCheck results](bench/html/CONFORMANCE.md)
+
+On nine CBZ inputs, both tools completed **27/27** conversions. Bookconv took **0.355 s** total and used **4.3 MiB** median peak RSS. Calibre took **17.927 s** and used **105.1 MiB** with image processing disabled. Bookconv was **50.5× faster** on this run. Both preserved all **861** page images byte for byte in order. Bookconv produced fixed-layout EPUBs, and EPUBCheck reported zero errors and warnings across all nine outputs. [CBZ benchmark and reproduction](bench/README.md#cbz-to-epub) · [Per-file fidelity](bench/cbz/artwork.csv) · [EPUBCheck results for both tools](bench/cbz/epubcheck.csv)
 
 ## Content fidelity
 

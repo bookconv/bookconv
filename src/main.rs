@@ -1,5 +1,7 @@
 use anyhow::{bail, Context, Result};
-use bookconv::{convert_file, docx, epub::Book, fb2, htmlbook, md2epub::Options, mobi, Format};
+use bookconv::{
+    cbz, convert_file, docx, epub::Book, fb2, htmlbook, md2epub::Options, mobi, Format,
+};
 use clap::{Parser, Subcommand, ValueEnum};
 use rayon::prelude::*;
 use std::path::{Path, PathBuf};
@@ -14,17 +16,17 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Cmd {
-    /// Convert one file (EPUB, Markdown, DOCX, FB2, HTML, or Kindle MOBI/AZW/AZW3 as input)
+    /// Convert one file (EPUB, Markdown, DOCX, FB2, HTML, CBZ, or Kindle MOBI/AZW/AZW3 as input)
     Convert {
         input: PathBuf,
         output: PathBuf,
-        /// Book title (Markdown, DOCX, FB2, or HTML to EPUB)
+        /// Book title (Markdown, DOCX, FB2, HTML, or CBZ to EPUB)
         #[arg(long)]
         title: Option<String>,
-        /// Author name (Markdown, DOCX, FB2, or HTML to EPUB)
+        /// Author name (Markdown, DOCX, FB2, HTML, or CBZ to EPUB)
         #[arg(long)]
         author: Option<String>,
-        /// Language code such as en or hi (Markdown, DOCX, FB2, or HTML to EPUB)
+        /// Language code such as en or hi (Markdown, DOCX, FB2, HTML, or CBZ to EPUB)
         #[arg(long)]
         lang: Option<String>,
     },
@@ -41,7 +43,7 @@ enum Cmd {
         #[arg(long)]
         force: bool,
     },
-    /// Show metadata for an EPUB, DOCX, FB2, HTML, or Kindle book
+    /// Show metadata for an EPUB, DOCX, FB2, HTML, CBZ, or Kindle book
     Info { file: PathBuf },
 }
 
@@ -95,6 +97,22 @@ fn run(cli: Cli) -> Result<()> {
 }
 
 fn info(file: &Path) -> Result<()> {
+    if Format::from_path(file) == Some(Format::Cbz) {
+        let comic = cbz::Comic::open(file, &Options::default())?;
+        println!("File:       {}", file.display());
+        println!("Format:     CBZ");
+        println!("Title:      {}", comic.book.title);
+        println!("Author:     {}", comic.book.authors.join(", "));
+        println!("Language:   {}", comic.book.language);
+        println!("Pages:      {}", comic.book.parts.len());
+        let direction = if comic.right_to_left() {
+            "Right to left"
+        } else {
+            "Left to right"
+        };
+        println!("Direction:  {direction}");
+        return Ok(());
+    }
     if let Some(format @ (Format::Docx | Format::Fb2 | Format::Html)) = Format::from_path(file) {
         let opts = Options::default();
         let (name, book) = match format {
@@ -200,6 +218,7 @@ fn batch(dir: &Path, to: Target, out: Option<&Path>, force: bool) -> Result<()> 
                 Format::Docx,
                 Format::Fb2,
                 Format::Html,
+                Format::Cbz,
             ],
             Format::Epub,
         ),

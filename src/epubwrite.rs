@@ -17,7 +17,10 @@ pub(crate) fn content_properties(xhtml: &str) -> Vec<&'static str> {
     }
     let Ok(document) = roxmltree::Document::parse_with_options(
         xhtml,
-        roxmltree::ParsingOptions { allow_dtd: true, ..Default::default() },
+        roxmltree::ParsingOptions {
+            allow_dtd: true,
+            ..Default::default()
+        },
     ) else {
         return Vec::new();
     };
@@ -40,10 +43,29 @@ pub(crate) fn content_properties(xhtml: &str) -> Vec<&'static str> {
     properties
 }
 
+pub(crate) struct FixedLayout {
+    pub rtl: bool,
+    pub cover_page: usize,
+    pub identifier_seed: String,
+    pub credits: Vec<(&'static str, String)>,
+}
+
 pub fn write(book: &Publication, out: &Path) -> Result<()> {
     anyhow::ensure!(!book.parts.is_empty(), "the book has no readable content");
-    let file =
-        File::create(out).with_context(|| format!("cannot create {}", out.display()))?;
+    let file = File::create(out).with_context(|| format!("cannot create {}", out.display()))?;
+    write_package(book, file, None, |i, zip| {
+        zip.write_all(&book.resources[i].data)?;
+        Ok(())
+    })
+}
+
+pub(crate) fn write_package(
+    book: &Publication,
+    file: impl std::io::Seek + Write,
+    layout: Option<&FixedLayout>,
+    mut write_resource: impl FnMut(usize, &mut dyn Write) -> Result<()>,
+) -> Result<()> {
+    anyhow::ensure!(!book.parts.is_empty(), "the book has no readable content");
     let mut zip = ZipWriter::new(file);
     let stored = SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
     let deflated = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
@@ -63,7 +85,10 @@ pub fn write(book: &Publication, out: &Path) -> Result<()> {
 
     let uid = format!(
         "urn:uuid:{}",
-        content_uuid(&[&book.title, &book.parts[0].xhtml])
+        content_uuid(&[
+            &book.title,
+            layout.map_or(&book.parts[0].xhtml, |fixed| &fixed.identifier_seed)
+        ])
     );
     let etitle = xml_escape(&book.title);
     let elang = xml_escape(&book.language);
@@ -80,7 +105,10 @@ pub fn write(book: &Publication, out: &Path) -> Result<()> {
         opf.push_str(&format!("<dc:creator>{}</dc:creator>\n", xml_escape(a)));
     }
     if let Some(id) = &book.identifier {
-        opf.push_str(&format!("<dc:identifier>{}</dc:identifier>\n", xml_escape(id)));
+        opf.push_str(&format!(
+            "<dc:identifier>{}</dc:identifier>\n",
+            xml_escape(id)
+        ));
     }
     for (i, name) in book.metadata.translators.iter().enumerate() {
         let name = xml_escape(name);
@@ -88,6 +116,15 @@ pub fn write(book: &Publication, out: &Path) -> Result<()> {
         opf.push_str(&format!(
             "<dc:contributor id=\"{id}\">{name}</dc:contributor>\n<meta refines=\"#{id}\" property=\"role\" scheme=\"marc:relators\">trl</meta>\n"
         ));
+    }
+    if let Some(fixed) = layout {
+        opf.push_str("<meta property=\"rendition:layout\">pre-paginated</meta>\n<meta property=\"rendition:spread\">none</meta>\n");
+        for (i, (role, name)) in fixed.credits.iter().enumerate() {
+            let name = xml_escape(name);
+            opf.push_str(&format!(
+                "<dc:contributor id=\"credit-{i}\">{name}</dc:contributor>\n<meta refines=\"#credit-{i}\" property=\"role\" scheme=\"marc:relators\">{role}</meta>\n"
+            ));
+        }
     }
     for (tag, value) in [
         ("publisher", book.metadata.publisher.as_deref()),
@@ -98,7 +135,10 @@ pub fn write(book: &Publication, out: &Path) -> Result<()> {
         }
     }
     for subject in &book.metadata.subjects {
-        opf.push_str(&format!("<dc:subject>{}</dc:subject>\n", xml_escape(subject)));
+        opf.push_str(&format!(
+            "<dc:subject>{}</dc:subject>\n",
+            xml_escape(subject)
+        ));
     }
     opf.push_str(&format!(
         "<meta property=\"dcterms:modified\">{}</meta>\n</metadata>\n<manifest>\n\
@@ -133,10 +173,19 @@ pub fn write(book: &Publication, out: &Path) -> Result<()> {
             i + 1,
             xml_escape(&r.name),
             r.media_type,
-            if r.cover { " properties=\"cover-image\"" } else { "" }
+            if r.cover {
+                " properties=\"cover-image\""
+            } else {
+                ""
+            }
         ));
     }
-    opf.push_str("</manifest>\n<spine toc=\"ncx\">\n");
+    let direction = match layout {
+        Some(fixed) if fixed.rtl => " page-progression-direction=\"rtl\"",
+        Some(_) => " page-progression-direction=\"ltr\"",
+        None => "",
+    };
+    opf.push_str(&format!("</manifest>\n<spine toc=\"ncx\"{direction}>\n"));
     for i in 0..book.parts.len() {
         opf.push_str(&format!("<itemref idref=\"p{}\"/>\n", i + 1));
     }
@@ -149,7 +198,11 @@ pub fn write(book: &Publication, out: &Path) -> Result<()> {
         href: book.parts[0].name.clone(),
         depth: 0,
     }];
-    let toc: &[TocEntry] = if book.toc.is_empty() { &fallback } else { &book.toc };
+    let toc: &[TocEntry] = if book.toc.is_empty() {
+        &fallback
+    } else {
+        &book.toc
+    };
     let mut nav = format!(
         "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<!DOCTYPE html>\n\
 <html xmlns=\"http://www.w3.org/1999/xhtml\" xmlns:epub=\"http://www.idpf.org/2007/ops\" lang=\"{elang}\">\n\
@@ -195,7 +248,19 @@ pub fn write(book: &Publication, out: &Path) -> Result<()> {
     }
     nav.push_str("</li>\n");
     ncx.push_str("</navPoint>\n");
-    nav.push_str("</ol></nav>\n</body>\n</html>\n");
+    nav.push_str("</ol></nav>\n");
+    if let Some(fixed) = layout {
+        nav.push_str("<nav epub:type=\"page-list\"><h2>Pages</h2><ol>\n");
+        for (i, page) in book.parts.iter().enumerate() {
+            let href = xml_escape(&page.name);
+            nav.push_str(&format!("<li><a href=\"{href}\">{}</a></li>\n", i + 1));
+        }
+        let cover = xml_escape(&book.parts[fixed.cover_page].name);
+        nav.push_str(&format!(
+            "</ol></nav>\n<nav epub:type=\"landmarks\"><h2>Landmarks</h2><ol><li><a epub:type=\"cover\" href=\"{cover}\">Cover</a></li></ol></nav>\n"
+        ));
+    }
+    nav.push_str("</body>\n</html>\n");
     ncx.push_str("</navMap>\n</ncx>\n");
     zip.start_file("OEBPS/nav.xhtml", deflated)?;
     zip.write_all(nav.as_bytes())?;
@@ -210,9 +275,9 @@ pub fn write(book: &Publication, out: &Path) -> Result<()> {
         zip.start_file(format!("OEBPS/{}", s.name), deflated)?;
         zip.write_all(s.content.as_bytes())?;
     }
-    for r in &book.resources {
+    for (i, r) in book.resources.iter().enumerate() {
         zip.start_file(format!("OEBPS/{}", r.name), stored)?;
-        zip.write_all(&r.data)?;
+        write_resource(i, &mut zip)?;
     }
     zip.finish()?;
     Ok(())

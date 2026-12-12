@@ -136,3 +136,43 @@ Both tools receive identical HTMLZ bytes. Calibre uses EPUB 3 and has its defaul
 The Bookconv release build from `7cd6287` and Calibre 9.20.0 each finished 27 of 27 conversions on the Apple M4 host. Bookconv took 1.093 s total and 10.8 MiB median peak RSS. Calibre took 86.615 s and 131.2 MiB. The ratio was 79.2× across this set. [Raw timings](html/results.csv) · [Summary](html/summary.json) · [Run metadata](html/run.json)
 
 [EPUBCheck and content fidelity results](html/CONFORMANCE.md)
+
+## CBZ to EPUB
+
+The inputs are eight artwork albums derived from the checksum-pinned Project Gutenberg EPUBs and the authored Night Signals fixture. The generator copies raster files in sorted EPUB archive path order, giving each a numeric CBZ filename. Gutenberg covers included as raster files in the source also become pages. Night Signals exercises a landscape spread, numeric filenames in shuffled ZIP order, a marked cover, right-to-left progression, two writers, other credits, and page bookmarks. The Gutenberg albums contain 20 to 349 pages each. See the [source corpus and rights information](../corpus/README.md) and [derived input checksums](cbz/inputs.csv).
+
+```sh
+cargo build --release --locked
+python3 corpus/fetch.py
+mkdir -p bench/runs
+python3 bench/cbz/prepare.py --manifest bench/runs/cbz-inputs.csv
+cmp bench/cbz/inputs.csv bench/runs/cbz-inputs.csv
+python3 bench/run.py --cbz --repeats 3 --out-dir bench/runs/cbz
+```
+
+Bookconv 0.1.0 from commit `9a8a6d3` and Calibre 9.20.0 ran on an Apple M4 with macOS 27.0. Calibre received `--no-process --epub-version 3 --no-default-epub-cover` so the comparison uses its original artwork bytes. Each invocation writes a fresh EPUB. Total time includes process startup and output writing. Median peak RSS is per process. The 50.5× wall-time ratio describes these inputs under these settings.
+
+| Tool | Converted | Total wall time | Median peak RSS |
+| --- | ---: | ---: | ---: |
+| Bookconv | 27/27 | 0.355 s | 4.3 MiB |
+| Calibre | 27/27 | 17.927 s | 105.1 MiB |
+
+The artwork audit walks the EPUB spine, resolves the image path on every page, and compares ordered SHA-256 digests to the source. Both outputs preserve all 861 images in order. Bookconv provides a fixed viewport for every page, fixed-layout rendition metadata in every book, and right-to-left page progression on the authored fixture. Calibre used reflowable EPUB with these flags.
+
+Official EPUBCheck 5.4.0 found zero errors and warnings in all nine Bookconv outputs. In the Calibre outputs from this run, it flagged an empty navigation list in each book and literal spaces in image paths. Artwork byte retention and EPUBCheck conformance are measured separately from conversion success.
+
+```sh
+proof=bench/runs/cbz-proof
+mkdir -p "$proof/bookconv" "$proof/calibre" "$proof/bookconv-check" "$proof/calibre-check"
+for input in corpus/cbz/*.cbz; do
+  name=$(basename "$input" .cbz)
+  target/release/bookconv convert "$input" "$proof/bookconv/$name.epub"
+  ebook-convert "$input" "$proof/calibre/$name.epub" --no-process --epub-version 3 --no-default-epub-cover
+done
+python3 bench/cbz/audit.py corpus/cbz "$proof/bookconv" "$proof/calibre" "$proof/artwork.csv"
+# Set EPUBCHECK_JAR to the path to epubcheck.jar in the unpacked 5.4.0 distribution.
+java -cp "$EPUBCHECK_JAR" bench/EpubCheckBatch.java "$proof/bookconv" "$proof/bookconv-check" 0 1
+java -cp "$EPUBCHECK_JAR" bench/EpubCheckBatch.java "$proof/calibre" "$proof/calibre-check" 0 1
+```
+
+[Per-conversion timing](cbz/results.csv) · [Run metadata](cbz/run.json) · [Summary](cbz/summary.json) · [Artwork and layout audit](cbz/artwork.csv) · [Per-file EPUBCheck counts](cbz/epubcheck.csv)
