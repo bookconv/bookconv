@@ -1,8 +1,9 @@
-//! Unwrap WOFF 1 into the sfnt format used by KF8 FONT records.
+//! Unwrap web fonts into the sfnt format used by KF8 FONT records.
 
 use flate2::{Decompress, FlushDecompress, Status};
 
 const HEADER: usize = 44;
+const WOFF2_HEADER: usize = 48;
 const ENTRY: usize = 20;
 const SFNT_HEADER: usize = 12;
 const SFNT_ENTRY: usize = 16;
@@ -29,8 +30,7 @@ fn checksum(bytes: &[u8]) -> u32 {
 
 pub(super) fn unpack(bytes: &[u8], limit: usize) -> Option<Vec<u8>> {
     let flavor = bytes.get(4..8)?;
-    if !bytes.starts_with(b"wOFF")
-        || !matches!(flavor, b"OTTO" | b"\0\x01\0\0" | b"true")
+    if !matches!(flavor, b"OTTO" | b"\0\x01\0\0" | b"true")
         || read_u32(bytes, 8)? as usize != bytes.len()
         || read_u16(bytes, 14)? != 0
     {
@@ -41,6 +41,17 @@ pub(super) fn unpack(bytes: &[u8], limit: usize) -> Option<Vec<u8>> {
     let directory_end = SFNT_HEADER + count * SFNT_ENTRY;
     if count == 0 || count > 4095 || size < directory_end || size > limit {
         return None;
+    }
+    match bytes.get(..4)? {
+        b"wOF2" if bytes.len() >= WOFF2_HEADER => {
+            // The header size is advisory for transformed glyph tables. Check the
+            // reconstructed size as well before charging it to the resource budget.
+            let sfnt = wuff::decompress_woff2(bytes).ok()?;
+            return (sfnt.starts_with(flavor) && (directory_end..=limit).contains(&sfnt.len()))
+                .then_some(sfnt);
+        }
+        b"wOFF" => {}
+        _ => return None,
     }
     let tables_end = HEADER + count * ENTRY;
     let directory = bytes.get(HEADER..tables_end)?;
