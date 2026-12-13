@@ -133,6 +133,20 @@ Chrome rendered the authored fixture at a 1,200 × 800 viewport and confirmed th
 
 All 347 available Bookconv round trips passed EPUBCheck 5.4.0. All 39,791 exported chapter fragment links resolved. The complex set went from 14,470 to 13,606 fragment links after filtering hidden markup. The Gutenberg count stayed at 26,185. The two illustrated Gutenberg books `pg26497` and `pg38352` produced byte-identical Markdown to the baseline, including the restored drop-cap words. Two pinned Wikisource inputs were unavailable. [Corpus EPUBCheck results](results/markdown-visibility/epubcheck.csv) · [Fragment counts](results/markdown-visibility/fragment-links.csv) · [Drop-cap comparison](results/markdown-visibility/drop-caps.csv) · [Inputs and conversion exits](results/markdown-visibility/inputs.csv) · [Versions and fingerprints](results/markdown-visibility/run.json)
 
+### Inline SVG artwork through Markdown
+
+Bookconv exports script-free inline vector artwork as SVG image assets. It preserves the text inside the artwork, embeds local raster images and fonts, and keeps incoming links at the illustration. An SVG title or its visible text supplies the Markdown image description when available.
+
+| Converter | SVG figures retained | SVG text elements retained |
+| --- | ---: | ---: |
+| Previous Bookconv | 0/12 | 0/17 |
+| Current Bookconv | 12/12 | 17/17 |
+| Calibre 9.20.0 | 0/12 | 0/17 |
+
+The comparison used the 12 inline SVG figures in `sous-le-vent.epub`. Both raster dependencies matched the source bytes. Chrome compared each source SVG with the rebuilt EPUB's SVG rendered at the same 492 × 775 CSS pixels. Three pages matched every pixel. Seven other pages without raster art differed by at most 168 pixels each, with every channel difference at most eight levels. The two raster-backed pages had a mean maximum channel difference of 0.28 and 2.20 levels on a 0–255 scale. This comparison covers the illustrations within the page. It leaves complete fixed-layout page rendering and interactive SVG outside scope. [Per-page visual and structural comparison](results/markdown-inline-svg/pixels.json) · [Audit script](audit_inline_svg.py)
+
+All 347 available Bookconv round trips passed EPUBCheck 5.4.0 without warnings or errors, and all 39,791 chapter fragment links resolved. Two pinned Wikisource inputs were unavailable. The rebuilt sample was 4.3 MiB, compared with a 1.1 MiB source. Each SVG embeds its resources so it can render as a standalone image. [EPUBCheck results](results/markdown-inline-svg/epubcheck.csv) · [Fragment links](results/markdown-inline-svg/fragment-links.csv) · [Input hashes](results/markdown-inline-svg/inputs.csv) · [Versions and package sizes](results/markdown-inline-svg/run.json)
+
 ## What is in it
 
 | Set | Files | Where it comes from |
@@ -284,8 +298,7 @@ The [known-answer fixture](fixtures/known-answer.md) records what bookconv produ
 
 - Unlabelled layout tables can be flattened into reading-order blocks. The table audit measures the work on data tables, captions, cell spans and table images.
 - Leading spaces in verse lines are lost.
-- Text inside an inline SVG is placed after its image as loose text.
 
-The SVG comparison covers three pages. The corpus has no rendered comparison for full fixed-layout books, embedded fonts outside those tested SVG pages, page direction, media overlays, or scripted interactivity.
+The standalone SVG comparison covers three pages. The inline illustration comparison covers twelve figures in one book. The corpus has no rendered comparison for full fixed-layout books, embedded fonts outside those tested SVG pages, page direction, media overlays, or scripted interactivity.
 
 The retention figures count letters and words without regard to order, so they detect lost text, not misplaced text.

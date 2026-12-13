@@ -421,8 +421,34 @@ impl Book {
             visibility::strip(html, &visibility_sheets, |href| resolve(path, href),
                 |id| links.slug(path, id).is_some())
         }).collect();
-        let bodies = if visible.iter().any(|chapter| matches!(chapter, std::borrow::Cow::Owned(_))) {
-            let bodies: Vec<_> = visible.iter().map(|html| strip_non_content(body_of(html))).collect();
+        let embedded_resources: HashSet<_> = self.manifest.iter().map(|item| item.path.clone()).collect();
+        let mut reserved_names: HashSet<_> = image_paths.iter()
+            .filter_map(|path| path.rsplit('/').next().map(str::to_owned))
+            .collect();
+        let mut inline_images = Vec::new();
+        let mut next_svg = 0;
+        let illustrated: Vec<_> = chapters.iter().zip(&visible).map(|(path, html)| {
+            crate::svg_bundle::extract_inline(html, path, |asset, limit| {
+                if !embedded_resources.contains(asset) {
+                    return None;
+                }
+                self.read_bytes_limited(asset, limit).ok()
+            }, |bytes| {
+                let name = loop {
+                    next_svg += 1;
+                    let name = format!("inline-figure-{next_svg:04}.svg");
+                    if reserved_names.insert(name.clone()) {
+                        break name;
+                    }
+                };
+                let src = format!("{images_dir}/{name}");
+                inline_images.push((name, bytes));
+                src
+            })
+        }).collect();
+        let changed = |chapter: &std::borrow::Cow<'_, str>| matches!(chapter, std::borrow::Cow::Owned(_));
+        let bodies = if visible.iter().any(changed) || illustrated.iter().any(changed) {
+            let bodies: Vec<_> = illustrated.iter().map(|html| strip_non_content(body_of(html))).collect();
             links = prep.links(chapters.iter().zip(&bodies).map(|(path, body)| (path.as_str(), body.as_ref())));
             bodies
         } else {
@@ -516,11 +542,6 @@ impl Book {
             .filter(|item| item.media_type == "image/svg+xml")
             .map(|item| item.path.clone())
             .collect();
-        let embedded_resources: HashSet<_> = if svg_pages.is_empty() {
-            HashSet::new()
-        } else {
-            self.manifest.iter().map(|item| item.path.clone()).collect()
-        };
         for path in order {
             let bytes = self.read_bytes(&path)?;
             let bytes = if svg_pages.contains(&path) {
@@ -535,6 +556,7 @@ impl Book {
             };
             images.push((names[&path].clone(), bytes));
         }
+        images.extend(inline_images);
         Ok(MarkdownExport {
             markdown: out,
             images,

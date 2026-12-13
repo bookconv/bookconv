@@ -495,9 +495,10 @@ pub fn convert(
         zip.start_file(format!("OEBPS/ch{:04}.xhtml", i + 1), deflated)?;
         zip.write_all(page.as_bytes())?;
     }
-    for (name, _, bytes) in &images {
-        // Images are already compressed; storing them is faster.
-        zip.start_file(format!("OEBPS/{name}"), stored)?;
+    for (name, media, bytes) in &images {
+        // SVG is text and often contains long, compressible data URIs.
+        let compression = if *media == "image/svg+xml" { deflated } else { stored };
+        zip.start_file(format!("OEBPS/{name}"), compression)?;
         zip.write_all(bytes)?;
     }
     zip.finish()?;

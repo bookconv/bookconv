@@ -435,3 +435,53 @@ fn markdown_filters_hidden_content_without_losing_linked_notes_or_drop_caps() {
     assert!(text.contains("Most readers.") && text.contains("I read."), "{text}");
     assert!(text.contains("[Read the note](#footnote)") && text.contains("Linked note stays readable."), "{text}");
 }
+
+#[test]
+fn inline_svg_keeps_its_artwork_namespaces_assets_and_link_targets() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("art.epub");
+    let intro = page(r##"<h1>Start</h1><p><a href="plate.xhtml#label">Go to the label</a>.</p>"##);
+    let art = page(r##"<link rel="stylesheet" href="img/plate.css"/>
+<h1>Plate</h1><figure><s:svg viewBox="0 0 10 10" xmlns:s="http://www.w3.org/2000/svg">
+<s:title>Sample illustration</s:title><s:defs><s:clipPath id="clip"><s:rect width="9" height="9"/></s:clipPath></s:defs>
+<s:g clip-path="url(#clip)"><s:image xlink:href="img/dot.png" width="10" height="10"/>
+<s:text x="1" y="8" id="label">Illustration label</s:text></s:g>
+</s:svg><figcaption>Printed caption.</figcaption></figure>"##)
+        .replace("xmlns:epub=", "xmlns:xlink=\"http://www.w3.org/1999/xlink\" xmlns:epub=");
+    let font = include_bytes!("fixtures/bookconv-fixture.ttf");
+    write_epub(&source, &[
+        ("start.xhtml", "application/xhtml+xml", intro.as_bytes()),
+        ("plate.xhtml", "application/xhtml+xml", art.as_bytes()),
+        ("img/plate.css", "text/css", b"@font-face{font-family:Plate;src:url(plate.ttf)}text{font-family:Plate}"),
+        ("img/plate.ttf", "font/ttf", font),
+        ("img/dot.png", "image/png", PNG),
+    ]);
+    let md = dir.path().join("art.md");
+    convert_file(&source, &md, &Options::default()).unwrap();
+    let markdown = std::fs::read_to_string(&md).unwrap();
+    assert!(markdown.contains("[Go to the label](#label)"), "{markdown}");
+    assert!(markdown.contains("![Sample illustration](art_images/inline-figure-0001.svg)"), "{markdown}");
+    assert!(markdown.contains("Printed caption.") && !markdown.contains("Illustration label"), "{markdown}");
+
+    let output = dir.path().join("art-roundtrip.epub");
+    convert_file(&md, &output, &Options::default()).unwrap();
+    let (pages, opf) = read_epub(&output);
+    assert_sound(&pages);
+    assert!(opf.contains("href=\"images/img0001.svg\" media-type=\"image/svg+xml\""));
+    let mut archive = zip::ZipArchive::new(std::fs::File::open(output).unwrap()).unwrap();
+    let mut svg = String::new();
+    archive.by_name("OEBPS/images/img0001.svg").unwrap().read_to_string(&mut svg).unwrap();
+    let doc = roxmltree::Document::parse(&svg).unwrap();
+    let ns = "http://www.w3.org/2000/svg";
+    assert!(doc.root_element().has_tag_name((ns, "svg")));
+    assert_eq!(doc.root_element().attribute("viewBox"), Some("0 0 10 10"));
+    let image = doc.descendants().find(|node| node.has_tag_name((ns, "image"))).unwrap();
+    let raster = image.attribute(("http://www.w3.org/1999/xlink", "href")).unwrap();
+    use base64::Engine;
+    let encoder = base64::engine::general_purpose::STANDARD;
+    assert_eq!(raster, format!("data:image/png;base64,{}", encoder.encode(PNG)));
+    let embedded_font = format!("data:font/ttf;base64,{}", encoder.encode(font));
+    assert!(doc.descendants().filter(|node| node.has_tag_name((ns, "style")))
+        .any(|node| node.text().is_some_and(|css| css.contains(&embedded_font))));
+    assert!(svg.contains("clip-path=\"url(#clip)\"") && svg.contains(">Illustration label</s:text>"));
+}
