@@ -11,6 +11,7 @@ on:
       - 'Cargo.toml'
       - 'Cargo.lock'
       - 'src/**'
+      - 'vendor/wuff/**'
       - 'web/**'
       - 'README.md'
       - 'LICENSE'

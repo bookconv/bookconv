@@ -38,7 +38,9 @@ fn decompress_brotli(bytes: &[u8], size: usize, limit: usize) -> io::Result<Vec<
             "WOFF2 tables exceed the size limit",
         ));
     }
-    let mut output = vec![0; size];
+    let mut output = Vec::new();
+    output.try_reserve_exact(size).map_err(io::Error::other)?;
+    output.resize(size, 0);
     let mut available_in = bytes.len();
     let mut input_offset = 0;
     let mut available_out = output.len();
@@ -86,7 +88,7 @@ pub(super) fn unpack(bytes: &[u8], limit: usize) -> Option<Vec<u8>> {
         b"wOF2" if bytes.len() >= WOFF2_HEADER => {
             // The header size is advisory for transformed glyph tables. Check the
             // reconstructed size as well before charging it to the resource budget.
-            let sfnt = wuff::decompress_woff2_with_custom_brotli(bytes, &mut |data, size| {
+            let sfnt = wuff::decompress_woff2_with_limit(bytes, limit, &mut |data, size| {
                 Ok(decompress_brotli(data, size, limit)?)
             })
             .ok()?;
@@ -183,6 +185,29 @@ mod tests {
         assert_eq!(decompress_brotli(&data, 10, 10).unwrap(), b"font table");
         assert!(decompress_brotli(&data, 10, 9).is_err());
         assert!(decompress_brotli(&data, 9, 10).is_err());
+    }
+
+    #[test]
+    fn woff2_reconstruction_obeys_the_callers_size_limit() {
+        // The WOFF2 equivalent of the project's authored TrueType test font.
+        let font = include_bytes!("../../../tests/fixtures/bookconv-fixture.woff2");
+        let reference = unpack(font, 4096).unwrap();
+        let reconstructed =
+            wuff::decompress_woff2_with_limit(font, reference.len(), &mut |data, size| {
+                Ok(decompress_brotli(data, size, reference.len())?)
+            })
+            .unwrap();
+        assert_eq!(reconstructed, reference);
+
+        let limit = reference.len() - 1;
+        let mut decoded = false;
+        let rejected = wuff::decompress_woff2_with_limit(font, limit, &mut |data, size| {
+            let tables = decompress_brotli(data, size, limit)?;
+            decoded = true;
+            Ok(tables)
+        });
+        assert!(decoded);
+        assert!(rejected.is_err());
     }
 
     #[test]

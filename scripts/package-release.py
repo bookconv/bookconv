@@ -24,6 +24,8 @@ def smoke_test(archive, version, binary, scratch, has_web):
     shutil.unpack_archive(archive, unpacked)
     bundle = next(unpacked.iterdir())
     executable = bundle / binary
+    if not (bundle / "LICENSE-wuff").is_file():
+        raise ValueError("the release archive is missing the wuff license")
     actual = subprocess.check_output([executable, "--version"], text=True).strip()
     if actual != f"bookconv {version}":
         raise ValueError(f"unexpected version: {actual}")
@@ -118,6 +120,7 @@ def main():
         bundle.mkdir()
         shutil.copy2(args.binary_dir / binary, bundle)
         shutil.copy2(ROOT / "LICENSE", bundle)
+        shutil.copy2(ROOT / "vendor" / "wuff" / "LICENSE", bundle / "LICENSE-wuff")
         shutil.copy2(ROOT / "README.md", bundle)
         if has_web:
             web = bundle / "web"

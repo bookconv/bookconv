@@ -52,8 +52,13 @@ pub struct GlyfAndLocaData {
 /// Decode a WOFF2 transformed glyf table
 ///
 /// <https://www.w3.org/TR/WOFF2/#glyf_table_format>
-pub(crate) fn tranform_glyf_table(data: &[u8]) -> Result<GlyfAndLocaData, WuffErr> {
-    GlyfDecoder::new(data)?.transform()
+pub(crate) fn tranform_glyf_table(
+    data: &[u8],
+    glyph_limit: usize,
+    loca_size: usize,
+    scratch_limit: usize,
+) -> Result<GlyfAndLocaData, WuffErr> {
+    GlyfDecoder::new(data, glyph_limit, scratch_limit)?.transform(loca_size)
 }
 
 pub struct GlyfDecoder<'a> {
@@ -68,6 +73,8 @@ pub struct GlyfDecoder<'a> {
     instruction_stream: &'a [u8],
     overlap_bitmap: Option<&'a [u8]>,
     glyph_buf: Vec<u8>,
+    glyph_limit: usize,
+    scratch_limit: usize,
 
     // Output data
     num_glyphs: u16,
@@ -75,7 +82,11 @@ pub struct GlyfDecoder<'a> {
 }
 
 impl GlyfDecoder<'_> {
-    pub fn new<'a>(data: &'a [u8]) -> Result<GlyfDecoder<'a>, WuffErr> {
+    pub fn new<'a>(
+        data: &'a [u8],
+        glyph_limit: usize,
+        scratch_limit: usize,
+    ) -> Result<GlyfDecoder<'a>, WuffErr> {
         let mut input = data;
         let _: u16 = input.try_get_u16()?; // first 2 bytes are reserved
         let flags: u16 = input.try_get_u16()?;
@@ -117,7 +128,7 @@ impl GlyfDecoder<'_> {
         }
 
         // Scratch buffer to decode glyphs int.
-        let glyph_buf: Vec<u8> = Vec::with_capacity(DEFAULT_GLYPH_BUF_SIZE);
+        let glyph_buf = Vec::with_capacity(DEFAULT_GLYPH_BUF_SIZE.min(glyph_limit));
 
         Ok(GlyfDecoder {
             n_contour_stream,
@@ -130,15 +141,26 @@ impl GlyfDecoder<'_> {
             instruction_stream,
             overlap_bitmap,
             glyph_buf,
+            glyph_limit,
+            scratch_limit,
             num_glyphs,
             index_format,
         })
     }
 
-    pub fn transform(mut self) -> Result<GlyfAndLocaData, WuffErr> {
+    pub fn transform(mut self, loca_size: usize) -> Result<GlyfAndLocaData, WuffErr> {
+        let count = usize::from(self.num_glyphs);
+        let loca_entry_size = match self.index_format {
+            0 => 2,
+            1 => 4,
+            _ => return Err(WuffErr::GenericError),
+        };
+        bail_if!((count + 1) * loca_entry_size != loca_size);
+        bail_if!((count + 1) * size_of::<u32>() > self.scratch_limit);
+
         // Setup state
         let mut glyf_checksum: u32 = 0;
-        let mut glyf_table: Vec<u8> = Vec::with_capacity(self.num_glyphs as usize * 12);
+        let mut glyf_table: Vec<u8> = Vec::with_capacity((count * 12).min(self.glyph_limit));
         let mut loca_values: Vec<u32> = Vec::with_capacity(self.num_glyphs as usize + 1);
         let mut x_mins: Vec<i16> = vec![0; self.num_glyphs as usize];
 
@@ -150,16 +172,17 @@ impl GlyfDecoder<'_> {
             let glyph_has_bbox = (self.bbox_bitmap[i >> 3] & (0x80 >> (i & 7))) != 0;
 
             self.glyph_buf.clear();
+            let remaining = self.glyph_limit - glyf_table.len();
             if n_contours == 0xFFFF {
                 // composite glyphs must have an explicit bbox
                 bail_if!(!glyph_has_bbox);
-                self.parse_composite_glyph()?;
+                self.parse_composite_glyph(remaining)?;
             } else if n_contours > 0 {
                 // Note: while this look similar to the glyph_has_bbox code above, it's indexing into a different bitmap
                 let has_overlap_bit: bool = self
                     .overlap_bitmap
                     .is_some_and(|bitmap| (bitmap[i >> 3] & (0x80 >> (i & 7))) != 0);
-                self.parse_simple_glyph(n_contours, glyph_has_bbox, has_overlap_bit)?;
+                self.parse_simple_glyph(n_contours, glyph_has_bbox, has_overlap_bit, remaining)?;
             } else {
                 // n_contours == 0; empty glyph. Must NOT have a bbox.
                 bail_with_msg_if!(glyph_has_bbox, "Empty glyph has a bbox")
@@ -171,6 +194,19 @@ impl GlyfDecoder<'_> {
             //
             // TODO(user) Old code aligned glyphs ... but do we actually need to?
             // (definitely useful for loca)
+            let padded = Round4!(self.glyph_buf.len());
+            bail_if!(padded > remaining);
+            let needed = glyf_table.len() + padded;
+            if needed > glyf_table.capacity() {
+                let capacity = glyf_table
+                    .capacity()
+                    .saturating_mul(2)
+                    .min(self.glyph_limit)
+                    .max(needed);
+                glyf_table
+                    .try_reserve_exact(capacity - glyf_table.len())
+                    .map_err(|_| WuffErr::GenericError)?;
+            }
             glyf_table.extend_from_slice(&self.glyph_buf);
             glyf_table.resize(Round4!(glyf_table.len()), 0);
 
@@ -200,7 +236,7 @@ impl GlyfDecoder<'_> {
     }
 
     /// Parse glyph data into `self.glyph_buf`
-    fn parse_composite_glyph(&mut self) -> Result<(), WuffErr> {
+    fn parse_composite_glyph(&mut self, remaining: usize) -> Result<(), WuffErr> {
         // Create a new iterator over the composite stream when computing the size so that we
         // we can "rewind" and copy the bytes counted here below.
         let mut ro_composite_stream = self.composite_stream;
@@ -214,10 +250,7 @@ impl GlyfDecoder<'_> {
         };
 
         let size_needed: usize = 12 + composite_size + (instruction_size as usize);
-        if size_needed > self.glyph_buf.capacity() {
-            self.glyph_buf
-                .reserve(size_needed - self.glyph_buf.capacity());
-        }
+        self.reserve_glyph(size_needed, remaining)?;
 
         let n_contours: i16 = -1; // All composite glyphs has n_contours = -1
         self.glyph_buf.put_i16(n_contours);
@@ -241,8 +274,10 @@ impl GlyfDecoder<'_> {
         n_contours: u16,
         glyph_has_bbox: bool,
         has_overlap_bit: bool,
+        remaining: usize,
     ) -> Result<(), WuffErr> {
         let n_contours = n_contours as usize;
+        bail_if!(n_contours * size_of::<u16>() > self.scratch_limit);
 
         // simple glyph
         let mut n_points_vec: Vec<u16> = Vec::with_capacity(n_contours);
@@ -255,6 +290,7 @@ impl GlyfDecoder<'_> {
         }
         let flag_size: usize = total_n_points as usize;
         bail_if!(flag_size > self.flag_stream.len());
+        bail_if!(flag_size > self.scratch_limit / size_of::<Point>());
 
         let flags_buf = self.flag_stream;
         let triplet_buf = self.glyph_stream;
@@ -274,10 +310,7 @@ impl GlyfDecoder<'_> {
         // Reserve needed size to reduce allocations
         let size_needed: usize =
             12 + 2 * n_contours + 5 * (total_n_points as usize) + (instruction_size as usize);
-        if self.glyph_buf.capacity() < size_needed {
-            self.glyph_buf
-                .reserve(size_needed - self.glyph_buf.capacity());
-        }
+        self.reserve_glyph(size_needed, remaining)?;
 
         self.glyph_buf.put_i16(n_contours as i16);
 
@@ -305,6 +338,13 @@ impl GlyfDecoder<'_> {
         write_glyph_points(points.as_slice(), has_overlap_bit, &mut self.glyph_buf)?;
 
         Ok(())
+    }
+
+    fn reserve_glyph(&mut self, capacity: usize, remaining: usize) -> Result<(), WuffErr> {
+        bail_if!(capacity > remaining);
+        self.glyph_buf
+            .try_reserve_exact(capacity)
+            .map_err(|_| WuffErr::GenericError)
     }
 }
 

@@ -2,10 +2,10 @@ name: Browser interface checks
 
 on:
   pull_request:
-    paths: ['web/**', 'src/**', 'Cargo.*', 'corpus/**', '.github/workflows/web-checks.yml']
+    paths: ['web/**', 'src/**', 'vendor/wuff/**', 'Cargo.*', 'corpus/**', '.github/workflows/web-checks.yml']
   push:
     branches: [main]
-    paths: ['web/**', 'src/**', 'Cargo.*', 'corpus/**', '.github/workflows/web-checks.yml']
+    paths: ['web/**', 'src/**', 'vendor/wuff/**', 'Cargo.*', 'corpus/**', '.github/workflows/web-checks.yml']
   workflow_dispatch:
 
 permissions:

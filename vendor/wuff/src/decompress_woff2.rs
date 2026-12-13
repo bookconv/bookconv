@@ -32,6 +32,17 @@ pub fn decompress_woff2_with_custom_brotli(
     raw_woff_data: &[u8],
     decompress_brotli: &mut dyn FnMut(&[u8], usize) -> Result<Vec<u8>, Box<dyn Error>>,
 ) -> Result<Vec<u8>, WuffErr> {
+    decompress_woff2_with_limit(raw_woff_data, MAX_OUTPUT_SIZE, decompress_brotli)
+}
+
+#[allow(clippy::type_complexity)]
+/// Apply the caller's size limit during decompression and sfnt reconstruction.
+pub fn decompress_woff2_with_limit(
+    raw_woff_data: &[u8],
+    limit: usize,
+    decompress_brotli: &mut dyn FnMut(&[u8], usize) -> Result<Vec<u8>, Box<dyn Error>>,
+) -> Result<Vec<u8>, WuffErr> {
+    let limit = limit.min(MAX_OUTPUT_SIZE);
     // Here we create a new view over the `raw_woff_data`. Because we pass `&mut input` to parsing functons,
     // they will actually mutate the slice (not the data it points to) such that it only includes unparsed data.
     //
@@ -89,7 +100,7 @@ pub fn decompress_woff2_with_custom_brotli(
         "Implausible compression ratio {:.1}",
         compression_ratio
     );
-    bail_if!(table_directory.uncompressed_size > MAX_OUTPUT_SIZE);
+    bail_if!(table_directory.uncompressed_size > limit);
 
     // Decompress data with brotli decoder. We pass the trusted `uncompressed_size` as the hard
     // upper bound on the size of the decompressed data.
@@ -107,8 +118,9 @@ pub fn decompress_woff2_with_custom_brotli(
     // a slight over-estimate for conformant fonts), falling back to that size otherwise. Both are
     // clamped to the compression-ratio limit and `MAX_OUTPUT_SIZE` since `origLength` is also
     // attacker-controlled.
-    let expected_sfnt_size: u64 = compute_header_size(&collection_directory, header.is_collection())
-        as u64
+    let header_size = compute_header_size(&collection_directory, header.is_collection());
+    bail_if!(header_size > limit);
+    let expected_sfnt_size: u64 = header_size as u64
         + table_directory
             .iter()
             .map(|table| Round4!(table.orig_length as u64))
@@ -124,8 +136,8 @@ pub fn decompress_woff2_with_custom_brotli(
         expected_sfnt_size
     }
     .min(max_plausible_size)
-    .min(MAX_OUTPUT_SIZE as u64) as usize;
-    let mut out: Vec<u8> = Vec::with_capacity(capacity_hint);
+    .min(limit as u64) as usize;
+    let mut out: Vec<u8> = Vec::with_capacity(capacity_hint.max(header_size));
 
     let mut out_header = generate_header(&header, &table_directory, &collection_directory);
     out.extend_from_slice(&out_header.data);
@@ -141,11 +153,12 @@ pub fn decompress_woff2_with_custom_brotli(
             &mut out_header,
             &mut table_metadata,
             &mut out,
+            limit,
             i,
         )?;
     }
 
-    bail_if!(out.len() > MAX_OUTPUT_SIZE);
+    bail_if!(out.len() > limit);
 
     // Update header
     out[0..out_header.data.len()].copy_from_slice(&out_header.data);
@@ -160,6 +173,39 @@ pub fn decompress_woff2_with_custom_brotli(
     }
 
     Ok(out)
+}
+
+fn append_table(out: &mut Vec<u8>, data: &[u8], limit: usize) -> Result<(), WuffErr> {
+    let new_len = out
+        .len()
+        .checked_add(data.len())
+        .ok_or(WuffErr::GenericError)?;
+    bail_if!(new_len > limit);
+    let padded = Round4!(new_len);
+    bail_if!(padded > limit);
+    if padded > out.capacity() {
+        let capacity = out.capacity().saturating_mul(2).min(limit).max(padded);
+        out.try_reserve_exact(capacity - out.len())
+            .map_err(|_| WuffErr::GenericError)?;
+    }
+    out.extend_from_slice(data);
+    out.resize(padded, 0);
+    Ok(())
+}
+
+#[cfg(test)]
+mod allocation_tests {
+    use super::append_table;
+    use alloc::vec;
+
+    #[test]
+    fn appended_table_and_padding_must_fit_the_remaining_budget() {
+        let mut font = vec![0; 4];
+        assert!(append_table(&mut font, b"one", 7).is_err());
+        assert_eq!(font.len(), 4);
+        append_table(&mut font, b"one", 8).unwrap();
+        assert_eq!(&font[4..], b"one\0");
+    }
 }
 
 fn iter_tables_for_font<'a>(
@@ -183,6 +229,7 @@ fn reconstruct_font(
     out_header: &mut HeaderData,
     table_metadata: &mut [Option<TableMetadata>],
     out: &mut Vec<u8>,
+    limit: usize,
     font_idx: usize,
 ) -> Result<(), WuffErr> {
     let glyf_idx = font_entry.glyf_idx.map(|idx| idx as usize);
@@ -266,8 +313,7 @@ fn reconstruct_font(
             };
             table_metadata[table_idx] = Some(metadata);
 
-            out.extend_from_slice(table_data);
-            out.resize(Round4!(out.len()), 0);
+            append_table(out, table_data, limit)?;
 
             metadata
         }
@@ -278,7 +324,13 @@ fn reconstruct_font(
 
             // Generate transformed glyf and loca tables
             let raw_glyf_table_data = table.data_as_slice(woff_data)?;
-            let glyf_and_loca_data = tranform_glyf_table(raw_glyf_table_data)?;
+            let loca_size = tables[loca_idx].orig_length as usize;
+            bail_if!(loca_size > limit);
+            let glyph_limit = (limit - out.len())
+                .checked_sub(Round4!(loca_size))
+                .ok_or(WuffErr::GenericError)?;
+            let glyf_and_loca_data =
+                tranform_glyf_table(raw_glyf_table_data, glyph_limit, loca_size, limit)?;
 
             // The origLength of the loca table declared in the table directory must exactly
             // match the size of the reconstructed loca table.
@@ -294,8 +346,7 @@ fn reconstruct_font(
 
             // Write glyf table
             let glyf_dest_offset = out.len();
-            out.extend_from_slice(&glyf_and_loca_data.glyf_table);
-            out.resize(Round4!(out.len()), 0);
+            append_table(out, &glyf_and_loca_data.glyf_table, limit)?;
             let glyf_metadata = TableMetadata {
                 checksum: glyf_and_loca_data.glyf_checksum,
                 dst_offset: glyf_dest_offset as u32,
@@ -305,8 +356,7 @@ fn reconstruct_font(
 
             // Write loca table
             let loca_dest_offset = out.len();
-            out.extend_from_slice(&glyf_and_loca_data.loca_table);
-            out.resize(Round4!(out.len()), 0);
+            append_table(out, &glyf_and_loca_data.loca_table, limit)?;
             let loca_metdata = TableMetadata {
                 checksum: glyf_and_loca_data.loca_checksum,
                 dst_offset: loca_dest_offset as u32,
@@ -331,6 +381,8 @@ fn reconstruct_font(
             let num_glyphs = num_glyphs.ok_or(WuffErr::GenericError)?;
             let num_hmetrics = num_hmetrics.ok_or(WuffErr::GenericError)?;
             let x_mins = x_mins.as_ref().ok_or(WuffErr::GenericError)?;
+            let metrics_size = 2 * (usize::from(num_glyphs) + usize::from(num_hmetrics));
+            bail_if!(Round4!(metrics_size) > limit - out.len());
 
             // Generate reconstructed hmtx table
             let mut raw_hmtx_table_data = table.data_as_slice(woff_data)?;
@@ -341,8 +393,7 @@ fn reconstruct_font(
 
             // Write table to output buffer
             let dest_offset = out.len();
-            out.extend_from_slice(&hmtx_table);
-            out.resize(Round4!(out.len()), 0);
+            append_table(out, &hmtx_table, limit)?;
             // Note: like the reference implementation, we record the origLength declared in
             // the WOFF2 table directory (rather than the size of the reconstructed table)
             // in the output table directory entry. The two may legitimately differ.
