@@ -131,8 +131,58 @@ fn restore_switch(
     Some(())
 }
 
+fn heading_rank(node: roxmltree::Node<'_, '_>) -> Option<u8> {
+    let tag = node.tag_name();
+    let [b'h', rank @ b'1'..=b'6'] = tag.name().as_bytes() else {
+        return None;
+    };
+    (tag.namespace() == Some(XHTML)).then_some(*rank)
+}
+
+fn repair_heading_group(
+    group: roxmltree::Node<'_, '_>,
+    source: &str,
+    edits: &mut Vec<(Range<usize>, String)>,
+) {
+    let heading = group.children().filter_map(|child| heading_rank(child).map(|rank| (child, rank)))
+        .min_by_key(|(_, rank)| *rank);
+    let Some((main, _)) = heading else { return };
+    for child in group.children().filter(|child| *child != main && heading_rank(*child).is_some()) {
+        let range = child.range();
+        let name = child.tag_name().name();
+        let opening = &source[range.clone()];
+        let qualified = opening[1..].split([' ', '\r', '\n', '\t', '/', '>']).next().unwrap_or("");
+        let Some(local) = qualified.strip_suffix(name) else { continue };
+        let start = range.start + 1 + local.len();
+        edits.push((start..start + name.len(), "p".into()));
+        let close = format!("</{qualified}");
+        if let Some(offset) = opening.rfind(&close) {
+            let start = range.start + offset + 2 + local.len();
+            edits.push((start..start + name.len(), "p".into()));
+        }
+    }
+}
+
+fn presentation_self_link(node: roxmltree::Node<'_, '_>, filename: &str) -> bool {
+    if !node.has_tag_name((XHTML, "a"))
+        || !node.attribute("role").is_some_and(|role| {
+            matches!(role.trim(), "none" | "presentation")
+        })
+        || node.children().any(|child| child.is_element() || child.text().is_some_and(|text| !text.trim().is_empty()))
+    {
+        return false;
+    }
+    let Some((file, fragment)) = node.attribute("href").and_then(|href| href.split_once('#')) else {
+        return false;
+    };
+    let target = percent_decode_str(fragment).decode_utf8_lossy();
+    (file.is_empty() || local_target(file).as_deref() == Some(filename))
+        && !target.is_empty()
+        && node.attribute("id") == Some(target.as_ref())
+}
+
 /// Repair one XHTML document. `exists` reports whether a file name is part of the book.
-pub(super) fn repair_document(document: &mut String, exists: &dyn Fn(&str) -> bool) {
+pub(super) fn repair_document(document: &mut String, filename: &str, exists: &dyn Fn(&str) -> bool) {
     let options = roxmltree::ParsingOptions { allow_dtd: true, ..Default::default() };
     let Ok(tree) = roxmltree::Document::parse_with_options(document, options) else {
         return;
@@ -211,12 +261,33 @@ pub(super) fn repair_document(document: &mut String, exists: &dyn Fn(&str) -> bo
             edits.push((at..at, format!(" xmlns=\"{MATHML}\"")));
             continue;
         }
+        if name == "hgroup" {
+            repair_heading_group(node, source, &mut edits);
+        }
+        let self_link = presentation_self_link(node, filename);
         for attribute in node.attributes().filter(|attribute| attribute.namespace().is_none()) {
             let value = attribute.value().trim();
             match attribute.name() {
                 "src" | "poster" if matches!(name, "audio" | "video") => {
                     if local_target(value).is_some_and(|target| !exists(&target)) {
                         edits.push((with_leading_space(source, attribute.range()), String::new()));
+                    }
+                }
+                "href" | "role" if self_link => {
+                    edits.push((with_leading_space(source, attribute.range()), String::new()));
+                }
+                "tabindex" if self_link && value == "-1" => {
+                    edits.push((with_leading_space(source, attribute.range()), String::new()));
+                }
+                "role" if name == "a" && node.has_attribute("href") => {
+                    let roles: Vec<_> = value.split_ascii_whitespace().collect();
+                    let kept: Vec<_> = roles.iter().copied()
+                        .filter(|role| !matches!(*role, "none" | "presentation"))
+                        .collect();
+                    if kept.is_empty() && !roles.is_empty() {
+                        edits.push((with_leading_space(source, attribute.range()), String::new()));
+                    } else if kept.len() != roles.len() {
+                        edits.push((attribute.range_value(), crate::util::xml_escape(&kept.join(" ")).replace('\'', "&apos;")));
                     }
                 }
                 "href" if name == "a" => {
@@ -329,13 +400,26 @@ mod tests {
 <base href=\"https://example.org/x\"/><link rel=\"stylesheet\" href=\"flow0001.css\"/>\
 <link rel=\"alternate stylesheet\" href=\"night.css\"/><script src=\"missing.js\"></script></head><body>{body}</body></html>"
         );
-        repair_document(&mut document, &|name| name == "flow0001.css" || name == "part0002.xhtml");
+        repair_document(&mut document, "part0001.xhtml", &|name| name == "flow0001.css" || name == "part0002.xhtml");
         assert!(roxmltree::Document::parse_with_options(
             &document,
             roxmltree::ParsingOptions { allow_dtd: true, ..Default::default() }
         )
         .is_ok());
         document
+    }
+
+    #[test]
+    fn repairs_subtitles_and_presentation_links() {
+        let xhtml = repaired(
+            r##"<hgroup><h2 class="subtitle" id="sub">Subtitle</h2><h1>Title</h1></hgroup>
+<p><a id="p-one" href="part0001.xhtml#p-one" role="presentation" tabindex="-1"></a>Paragraph</p>
+<p><a id="p-two" href="part0002.xhtml#p-two" role="none doc-noteref">Two</a></p>"##,
+            "",
+        );
+        assert!(xhtml.contains(r#"<p class="subtitle" id="sub">Subtitle</p><h1>Title</h1>"#));
+        assert!(xhtml.contains(r#"<a id="p-one"></a>Paragraph"#));
+        assert!(xhtml.contains(r##"<a id="p-two" href="part0002.xhtml#p-two" role="doc-noteref">Two</a>"##));
     }
 
     #[test]
@@ -379,7 +463,7 @@ mod tests {
         // A link that is not a style sheet, or that carries an ID, is left alone.
         let mut document = r#"<html xmlns="http://www.w3.org/1999/xhtml"><head><title>T</title><link rel="icon" href="cover.png" id="target"/><link rel="stylesheet" href="gone.css" id="css"/></head><body><p>x</p></body></html>"#.to_string();
         let original = document.clone();
-        repair_document(&mut document, &|_| false);
+        repair_document(&mut document, "part0001.xhtml", &|_| false);
         assert_eq!(document, original);
         assert!(xhtml.contains(r#"<video poster="part0002.xhtml" controls="controls">fallback</video>"#));
         assert!(xhtml.contains("remote.js") && !xhtml.contains("<trigger"));
