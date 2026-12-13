@@ -1,0 +1,106 @@
+tool,media,viewport,text,property,source,result,matched
+bookconv-htmlz,screen,480,Colour from the imported sheet,color,"rgb(31, 62, 93)","rgb(31, 62, 93)",1
+bookconv-htmlz,screen,480,Colour from the imported sheet,background SHA-256,80765231fc9eb64310e7c7ff1f897739cbd9301eb1420c635f1f9b006893642d,80765231fc9eb64310e7c7ff1f897739cbd9301eb1420c635f1f9b006893642d,1
+bookconv-htmlz,screen,480,Colour from the top-level sheet,color,"rgb(20, 40, 60)","rgb(20, 40, 60)",1
+bookconv-htmlz,screen,480,Large-screen landscape notes,color,"rgb(0, 0, 0)","rgb(0, 0, 0)",1
+bookconv-htmlz,screen,480,Print notes,color,"rgb(0, 0, 0)","rgb(0, 0, 0)",1
+bookconv-htmlz,screen,480,Layered notes,color,"rgb(55, 66, 77)","rgb(55, 66, 77)",1
+bookconv-htmlz,screen,480,Screen-only notes,color,"rgb(16, 32, 64)","rgb(16, 32, 64)",1
+bookconv-htmlz,screen,800,Colour from the imported sheet,color,"rgb(31, 62, 93)","rgb(31, 62, 93)",1
+bookconv-htmlz,screen,800,Colour from the imported sheet,background SHA-256,80765231fc9eb64310e7c7ff1f897739cbd9301eb1420c635f1f9b006893642d,80765231fc9eb64310e7c7ff1f897739cbd9301eb1420c635f1f9b006893642d,1
+bookconv-htmlz,screen,800,Colour from the top-level sheet,color,"rgb(20, 40, 60)","rgb(20, 40, 60)",1
+bookconv-htmlz,screen,800,Large-screen landscape notes,color,"rgb(100, 110, 120)","rgb(100, 110, 120)",1
+bookconv-htmlz,screen,800,Print notes,color,"rgb(0, 0, 0)","rgb(0, 0, 0)",1
+bookconv-htmlz,screen,800,Layered notes,color,"rgb(55, 66, 77)","rgb(55, 66, 77)",1
+bookconv-htmlz,screen,800,Screen-only notes,color,"rgb(16, 32, 64)","rgb(16, 32, 64)",1
+bookconv-htmlz,print,800,Colour from the imported sheet,color,"rgb(31, 62, 93)","rgb(31, 62, 93)",1
+bookconv-htmlz,print,800,Colour from the imported sheet,background SHA-256,80765231fc9eb64310e7c7ff1f897739cbd9301eb1420c635f1f9b006893642d,80765231fc9eb64310e7c7ff1f897739cbd9301eb1420c635f1f9b006893642d,1
+bookconv-htmlz,print,800,Colour from the top-level sheet,color,"rgb(20, 40, 60)","rgb(20, 40, 60)",1
+bookconv-htmlz,print,800,Large-screen landscape notes,color,"rgb(0, 0, 0)","rgb(0, 0, 0)",1
+bookconv-htmlz,print,800,Print notes,color,"rgb(70, 80, 90)","rgb(70, 80, 90)",1
+bookconv-htmlz,print,800,Layered notes,color,"rgb(55, 66, 77)","rgb(55, 66, 77)",1
+bookconv-htmlz,print,800,Screen-only notes,color,"rgb(16, 32, 64)","rgb(16, 32, 64)",1
+bookconv-html,screen,480,Colour from the imported sheet,color,"rgb(31, 62, 93)","rgb(31, 62, 93)",1
+bookconv-html,screen,480,Colour from the imported sheet,background SHA-256,80765231fc9eb64310e7c7ff1f897739cbd9301eb1420c635f1f9b006893642d,80765231fc9eb64310e7c7ff1f897739cbd9301eb1420c635f1f9b006893642d,1
+bookconv-html,screen,480,Colour from the top-level sheet,color,"rgb(20, 40, 60)","rgb(20, 40, 60)",1
+bookconv-html,screen,480,Large-screen landscape notes,color,"rgb(0, 0, 0)","rgb(0, 0, 0)",1
+bookconv-html,screen,480,Print notes,color,"rgb(0, 0, 0)","rgb(0, 0, 0)",1
+bookconv-html,screen,480,Layered notes,color,"rgb(55, 66, 77)","rgb(55, 66, 77)",1
+bookconv-html,screen,480,Screen-only notes,color,"rgb(16, 32, 64)","rgb(16, 32, 64)",1
+bookconv-html,screen,800,Colour from the imported sheet,color,"rgb(31, 62, 93)","rgb(31, 62, 93)",1
+bookconv-html,screen,800,Colour from the imported sheet,background SHA-256,80765231fc9eb64310e7c7ff1f897739cbd9301eb1420c635f1f9b006893642d,80765231fc9eb64310e7c7ff1f897739cbd9301eb1420c635f1f9b006893642d,1
+bookconv-html,screen,800,Colour from the top-level sheet,color,"rgb(20, 40, 60)","rgb(20, 40, 60)",1
+bookconv-html,screen,800,Large-screen landscape notes,color,"rgb(100, 110, 120)","rgb(100, 110, 120)",1
+bookconv-html,screen,800,Print notes,color,"rgb(0, 0, 0)","rgb(0, 0, 0)",1
+bookconv-html,screen,800,Layered notes,color,"rgb(55, 66, 77)","rgb(55, 66, 77)",1
+bookconv-html,screen,800,Screen-only notes,color,"rgb(16, 32, 64)","rgb(16, 32, 64)",1
+bookconv-html,print,800,Colour from the imported sheet,color,"rgb(31, 62, 93)","rgb(31, 62, 93)",1
+bookconv-html,print,800,Colour from the imported sheet,background SHA-256,80765231fc9eb64310e7c7ff1f897739cbd9301eb1420c635f1f9b006893642d,80765231fc9eb64310e7c7ff1f897739cbd9301eb1420c635f1f9b006893642d,1
+bookconv-html,print,800,Colour from the top-level sheet,color,"rgb(20, 40, 60)","rgb(20, 40, 60)",1
+bookconv-html,print,800,Large-screen landscape notes,color,"rgb(0, 0, 0)","rgb(0, 0, 0)",1
+bookconv-html,print,800,Print notes,color,"rgb(70, 80, 90)","rgb(70, 80, 90)",1
+bookconv-html,print,800,Layered notes,color,"rgb(55, 66, 77)","rgb(55, 66, 77)",1
+bookconv-html,print,800,Screen-only notes,color,"rgb(16, 32, 64)","rgb(16, 32, 64)",1
+previous-bookconv-htmlz,screen,480,Colour from the imported sheet,color,"rgb(31, 62, 93)","rgb(0, 0, 0)",0
+previous-bookconv-htmlz,screen,480,Colour from the imported sheet,background SHA-256,80765231fc9eb64310e7c7ff1f897739cbd9301eb1420c635f1f9b006893642d,,0
+previous-bookconv-htmlz,screen,480,Colour from the top-level sheet,color,"rgb(20, 40, 60)","rgb(20, 40, 60)",1
+previous-bookconv-htmlz,screen,480,Large-screen landscape notes,color,"rgb(0, 0, 0)","rgb(0, 0, 0)",1
+previous-bookconv-htmlz,screen,480,Print notes,color,"rgb(0, 0, 0)","rgb(0, 0, 0)",1
+previous-bookconv-htmlz,screen,480,Layered notes,color,"rgb(55, 66, 77)","rgb(0, 0, 0)",0
+previous-bookconv-htmlz,screen,480,Screen-only notes,color,"rgb(16, 32, 64)","rgb(0, 0, 0)",0
+previous-bookconv-htmlz,screen,800,Colour from the imported sheet,color,"rgb(31, 62, 93)","rgb(0, 0, 0)",0
+previous-bookconv-htmlz,screen,800,Colour from the imported sheet,background SHA-256,80765231fc9eb64310e7c7ff1f897739cbd9301eb1420c635f1f9b006893642d,,0
+previous-bookconv-htmlz,screen,800,Colour from the top-level sheet,color,"rgb(20, 40, 60)","rgb(20, 40, 60)",1
+previous-bookconv-htmlz,screen,800,Large-screen landscape notes,color,"rgb(100, 110, 120)","rgb(0, 0, 0)",0
+previous-bookconv-htmlz,screen,800,Print notes,color,"rgb(0, 0, 0)","rgb(0, 0, 0)",1
+previous-bookconv-htmlz,screen,800,Layered notes,color,"rgb(55, 66, 77)","rgb(0, 0, 0)",0
+previous-bookconv-htmlz,screen,800,Screen-only notes,color,"rgb(16, 32, 64)","rgb(0, 0, 0)",0
+previous-bookconv-htmlz,print,800,Colour from the imported sheet,color,"rgb(31, 62, 93)","rgb(0, 0, 0)",0
+previous-bookconv-htmlz,print,800,Colour from the imported sheet,background SHA-256,80765231fc9eb64310e7c7ff1f897739cbd9301eb1420c635f1f9b006893642d,,0
+previous-bookconv-htmlz,print,800,Colour from the top-level sheet,color,"rgb(20, 40, 60)","rgb(20, 40, 60)",1
+previous-bookconv-htmlz,print,800,Large-screen landscape notes,color,"rgb(0, 0, 0)","rgb(0, 0, 0)",1
+previous-bookconv-htmlz,print,800,Print notes,color,"rgb(70, 80, 90)","rgb(0, 0, 0)",0
+previous-bookconv-htmlz,print,800,Layered notes,color,"rgb(55, 66, 77)","rgb(0, 0, 0)",0
+previous-bookconv-htmlz,print,800,Screen-only notes,color,"rgb(16, 32, 64)","rgb(0, 0, 0)",0
+calibre-htmlz,screen,480,Colour from the imported sheet,color,"rgb(31, 62, 93)","rgb(0, 0, 0)",0
+calibre-htmlz,screen,480,Colour from the imported sheet,background SHA-256,80765231fc9eb64310e7c7ff1f897739cbd9301eb1420c635f1f9b006893642d,,0
+calibre-htmlz,screen,480,Colour from the top-level sheet,color,"rgb(20, 40, 60)","rgb(20, 40, 60)",1
+calibre-htmlz,screen,480,Large-screen landscape notes,color,"rgb(0, 0, 0)","rgb(0, 0, 0)",1
+calibre-htmlz,screen,480,Print notes,color,"rgb(0, 0, 0)","rgb(0, 0, 0)",1
+calibre-htmlz,screen,480,Layered notes,color,"rgb(55, 66, 77)","rgb(0, 0, 0)",0
+calibre-htmlz,screen,480,Screen-only notes,color,"rgb(16, 32, 64)","rgb(0, 0, 0)",0
+calibre-htmlz,screen,800,Colour from the imported sheet,color,"rgb(31, 62, 93)","rgb(0, 0, 0)",0
+calibre-htmlz,screen,800,Colour from the imported sheet,background SHA-256,80765231fc9eb64310e7c7ff1f897739cbd9301eb1420c635f1f9b006893642d,,0
+calibre-htmlz,screen,800,Colour from the top-level sheet,color,"rgb(20, 40, 60)","rgb(20, 40, 60)",1
+calibre-htmlz,screen,800,Large-screen landscape notes,color,"rgb(100, 110, 120)","rgb(0, 0, 0)",0
+calibre-htmlz,screen,800,Print notes,color,"rgb(0, 0, 0)","rgb(0, 0, 0)",1
+calibre-htmlz,screen,800,Layered notes,color,"rgb(55, 66, 77)","rgb(0, 0, 0)",0
+calibre-htmlz,screen,800,Screen-only notes,color,"rgb(16, 32, 64)","rgb(0, 0, 0)",0
+calibre-htmlz,print,800,Colour from the imported sheet,color,"rgb(31, 62, 93)","rgb(0, 0, 0)",0
+calibre-htmlz,print,800,Colour from the imported sheet,background SHA-256,80765231fc9eb64310e7c7ff1f897739cbd9301eb1420c635f1f9b006893642d,,0
+calibre-htmlz,print,800,Colour from the top-level sheet,color,"rgb(20, 40, 60)","rgb(20, 40, 60)",1
+calibre-htmlz,print,800,Large-screen landscape notes,color,"rgb(0, 0, 0)","rgb(0, 0, 0)",1
+calibre-htmlz,print,800,Print notes,color,"rgb(70, 80, 90)","rgb(0, 0, 0)",0
+calibre-htmlz,print,800,Layered notes,color,"rgb(55, 66, 77)","rgb(0, 0, 0)",0
+calibre-htmlz,print,800,Screen-only notes,color,"rgb(16, 32, 64)","rgb(0, 0, 0)",0
+calibre-html,screen,480,Colour from the imported sheet,color,"rgb(31, 62, 93)","rgb(0, 0, 0)",0
+calibre-html,screen,480,Colour from the imported sheet,background SHA-256,80765231fc9eb64310e7c7ff1f897739cbd9301eb1420c635f1f9b006893642d,,0
+calibre-html,screen,480,Colour from the top-level sheet,color,"rgb(20, 40, 60)","rgb(20, 40, 60)",1
+calibre-html,screen,480,Large-screen landscape notes,color,"rgb(0, 0, 0)","rgb(0, 0, 0)",1
+calibre-html,screen,480,Print notes,color,"rgb(0, 0, 0)","rgb(0, 0, 0)",1
+calibre-html,screen,480,Layered notes,color,"rgb(55, 66, 77)","rgb(0, 0, 0)",0
+calibre-html,screen,480,Screen-only notes,color,"rgb(16, 32, 64)","rgb(0, 0, 0)",0
+calibre-html,screen,800,Colour from the imported sheet,color,"rgb(31, 62, 93)","rgb(0, 0, 0)",0
+calibre-html,screen,800,Colour from the imported sheet,background SHA-256,80765231fc9eb64310e7c7ff1f897739cbd9301eb1420c635f1f9b006893642d,,0
+calibre-html,screen,800,Colour from the top-level sheet,color,"rgb(20, 40, 60)","rgb(20, 40, 60)",1
+calibre-html,screen,800,Large-screen landscape notes,color,"rgb(100, 110, 120)","rgb(0, 0, 0)",0
+calibre-html,screen,800,Print notes,color,"rgb(0, 0, 0)","rgb(0, 0, 0)",1
+calibre-html,screen,800,Layered notes,color,"rgb(55, 66, 77)","rgb(0, 0, 0)",0
+calibre-html,screen,800,Screen-only notes,color,"rgb(16, 32, 64)","rgb(0, 0, 0)",0
+calibre-html,print,800,Colour from the imported sheet,color,"rgb(31, 62, 93)","rgb(0, 0, 0)",0
+calibre-html,print,800,Colour from the imported sheet,background SHA-256,80765231fc9eb64310e7c7ff1f897739cbd9301eb1420c635f1f9b006893642d,,0
+calibre-html,print,800,Colour from the top-level sheet,color,"rgb(20, 40, 60)","rgb(20, 40, 60)",1
+calibre-html,print,800,Large-screen landscape notes,color,"rgb(0, 0, 0)","rgb(0, 0, 0)",1
+calibre-html,print,800,Print notes,color,"rgb(70, 80, 90)","rgb(0, 0, 0)",0
+calibre-html,print,800,Layered notes,color,"rgb(55, 66, 77)","rgb(0, 0, 0)",0
+calibre-html,print,800,Screen-only notes,color,"rgb(16, 32, 64)","rgb(0, 0, 0)",0

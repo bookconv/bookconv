@@ -177,3 +177,51 @@ fn embedded_svg_keeps_local_geometry_without_active_or_external_content() {
     assert!(svg.contains("style=\"fill: none; stroke: #000\""));
     assert!(book.parts[0].xhtml.contains("alt=\"Dot\""));
 }
+
+#[test]
+fn html_imports_rebase_nested_styles_and_preserve_cascade_conditions() {
+    let root = Path::new("tests/fixtures/html-imports");
+    let files = [
+        "index.html",
+        "styles/main.css",
+        "styles/inline.css",
+        "styles/theme/base.css",
+        "styles/theme/shared.css",
+        "styles/theme/wide.css",
+        "styles/theme/layers.css",
+        "styles/river.png",
+    ];
+    let dir = tempfile::tempdir().unwrap();
+    let archive = dir.path().join("imports.htmlz");
+    let mut zip = ZipWriter::new(std::fs::File::create(&archive).unwrap());
+    for file in files {
+        zip.start_file(file, SimpleFileOptions::default()).unwrap();
+        zip.write_all(&std::fs::read(root.join(file)).unwrap())
+            .unwrap();
+    }
+    zip.finish().unwrap();
+
+    for input in [root.join("index.html"), archive] {
+        let book = htmlbook::read(&input, &Options::default()).unwrap();
+        assert_eq!(book.styles.len(), 7);
+        assert_eq!(book.resources.len(), 1);
+        assert_eq!(
+            book.resources[0].data,
+            std::fs::read(root.join(files[7])).unwrap()
+        );
+        let sheet = |index: usize| book.styles[index - 1].content.trim();
+        assert_eq!(sheet(1), "#no-print { color: rgb(16, 32, 64); }");
+        assert!(sheet(2).contains("@import url(\"style-1.css\");"));
+        assert!(sheet(2).contains("url(\"image-1.png\")"));
+        assert_eq!(sheet(2).matches("@import").count(), 1);
+        assert!(sheet(3).contains("@import url(\"style-1.css\");"));
+        assert!(sheet(5).contains(
+            "@import url(\"style-3.css\") supports(display: grid) screen and (min-width: 600px);"
+        ));
+        assert!(sheet(5).contains("@import url(\"style-4.css\") layer(notes);"));
+        assert_eq!(sheet(5).matches("@import").count(), 3);
+        assert_eq!(sheet(7), "@import url(\"style-6.css\") print;");
+        assert!(book.parts[0].xhtml.contains("href=\"style-5.css\""));
+        assert!(book.parts[0].xhtml.contains("href=\"style-7.css\""));
+    }
+}

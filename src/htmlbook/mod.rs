@@ -419,13 +419,20 @@ impl Bundle {
         Ok(returned)
     }
 
-    fn stylesheet(&mut self, base: &str, css_text: &str) -> Result<String> {
+    fn stylesheet(&mut self, base: &str, css_text: &str, depth: Option<usize>) -> Result<String> {
         let mut error = None;
-        let result = css::rewrite(css_text, &mut |url| match self.asset(base, url, false) {
-            Ok(name) => name,
-            Err(failure) => {
-                error.get_or_insert(failure);
-                None
+        let result = css::rewrite_css(css_text, depth.is_some(), &mut |url, import| {
+            let found = if import {
+                self.link_style(base, url, depth.unwrap_or_default() + 1)
+            } else {
+                self.asset(base, url, false)
+            };
+            match found {
+                Ok(name) => name,
+                Err(failure) => {
+                    error.get_or_insert(failure);
+                    None
+                }
             }
         });
         match error {
@@ -447,7 +454,7 @@ impl Bundle {
         Some(name)
     }
 
-    fn link_style(&mut self, base: &str, href: &str) -> Result<Option<String>> {
+    fn link_style(&mut self, base: &str, href: &str, depth: usize) -> Result<Option<String>> {
         let Some(path) = resolve(base, location(href).0).filter(|path| extension(path) == "css")
         else {
             return Ok(None);
@@ -455,9 +462,15 @@ impl Bundle {
         if let Some(cached) = self.stylesheets.get(&path) {
             return Ok(cached.clone());
         }
+        const MAX_IMPORT_DEPTH: usize = 64;
+        if depth == MAX_IMPORT_DEPTH {
+            return Ok(None);
+        }
+        // Mark the sheet before traversing its imports to sever cycles.
+        self.stylesheets.insert(path.clone(), None);
         let mut name = None;
         if let Some(raw) = self.source.read(&path, STYLE_BYTES)? {
-            let css = self.stylesheet(&path, &decode_html(&raw))?;
+            let css = self.stylesheet(&path, &decode_html(&raw), Some(depth))?;
             name = self.add_style(css);
         }
         self.stylesheets.insert(path, name.clone());
@@ -505,7 +518,7 @@ fn render_page(
                         _ => None,
                     })
                     .collect::<String>();
-                let css = bundle.stylesheet(&page.path, &raw)?;
+                let css = bundle.stylesheet(&page.path, &raw, Some(0))?;
                 bundle.add_style(css)
             }
             "link"
@@ -515,7 +528,7 @@ fn render_page(
                 }) =>
             {
                 if let Some(href) = attribute(&node, "href") {
-                    bundle.link_style(&page.path, &href)?
+                    bundle.link_style(&page.path, &href, 0)?
                 } else {
                     None
                 }
@@ -545,7 +558,7 @@ fn render_page(
             let value = match key {
                 "href" => page_link(page, &attr.value, pages, names),
                 "src" => bundle.asset(&page.path, &attr.value, true)?,
-                "style" => Some(bundle.stylesheet(&page.path, &attr.value)?),
+                "style" => Some(bundle.stylesheet(&page.path, &attr.value, None)?),
                 _ => Some(attr.value.to_string()),
             };
             if let Some(value) = value {
@@ -570,7 +583,7 @@ fn render_page(
         }
     }
     if let Some(value) = attribute(&page.body, "style") {
-        let css = bundle.stylesheet(&page.path, &value)?;
+        let css = bundle.stylesheet(&page.path, &value, None)?;
         let _ = write!(body_attributes, " style=\"{}\"", xml_escape(&css));
     }
     let title = xml_escape(&page.title().unwrap_or_else(|| book_title.to_owned()));
