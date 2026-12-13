@@ -5,16 +5,15 @@
 //! cannot carry (scripts, alternate style sheets, media). Each repair edits the
 //! original markup in place so text, IDs and links are retained.
 
+use crate::epubwrite::{repair_publisher_markup, MATHML, XHTML};
 use percent_encoding::percent_decode_str;
 use regex::Regex;
 use std::ops::Range;
 use std::sync::LazyLock;
 use url::Url;
 
-const XHTML: &str = "http://www.w3.org/1999/xhtml";
 const OPS: &str = "http://www.idpf.org/2007/ops";
 const SSML: &str = "http://www.w3.org/2001/10/synthesis";
-const MATHML: &str = "http://www.w3.org/1998/Math/MathML";
 
 /// Elements whose `type` attribute is a media type.
 const MEDIA_TYPED: &[&str] = &["a", "area", "link", "object", "embed", "source"];
@@ -205,6 +204,9 @@ pub(super) fn repair_document(
 
     for node in tree.descendants().filter(|node| node.is_element()) {
         let tag = node.tag_name();
+        if tag.namespace() == Some(MATHML) {
+            repair_publisher_markup(node, 0, &mut edits);
+        }
         if tag.namespace() != Some(XHTML) {
             continue;
         }
@@ -257,6 +259,7 @@ pub(super) fn repair_document(
         if node.ancestors().skip(1).any(|parent| parent.has_tag_name((XHTML, "math"))) {
             continue;
         }
+        repair_publisher_markup(node, 0, &mut edits);
         if name == "math" {
             let at = node.range().start + 1 + name.len();
             edits.push((at..at, format!(" xmlns=\"{MATHML}\"")));
@@ -471,6 +474,28 @@ mod tests {
         assert!(xhtml.contains("remote.js") && !xhtml.contains("<trigger"));
         // The test document has a remote base, so the dead relative link resolves against it.
         assert!(xhtml.contains(r#"<a href="https://example.org/gone.xhtml">kept link</a>"#));
+    }
+
+    #[test]
+    fn preserves_unlabelled_descriptions_and_math_rdfa() {
+        let document = repaired(
+            r##"<dl><dd>Original description</dd></dl><p><math about="#formula" typeof="mw:Extension/math"><mi>π</mi></math></p>"##,
+            "",
+        );
+        let tree = crate::epub::parse_xml(&document).unwrap();
+        let list = tree.descendants().find(|node| node.has_tag_name((super::XHTML, "dl"))).unwrap();
+        let term = list.first_element_child().unwrap();
+        assert!(term.has_tag_name((super::XHTML, "dt")));
+        assert_eq!(term.attribute("hidden"), Some("hidden"));
+        assert_eq!(term.next_sibling_element().unwrap().text(), Some("Original description"));
+        let math = tree.descendants().find(|node| node.has_tag_name((super::MATHML, "math"))).unwrap();
+        assert_eq!(math.attribute("about"), None);
+        assert_eq!(math.attribute("typeof"), None);
+        assert_eq!(math.first_element_child().unwrap().text(), Some("π"));
+        let wrapper = math.parent_element().unwrap();
+        assert!(wrapper.has_tag_name((super::XHTML, "span")));
+        assert_eq!(wrapper.attribute("about"), Some("#formula"));
+        assert_eq!(wrapper.attribute("typeof"), Some("mw:Extension/math"));
     }
 
     #[test]

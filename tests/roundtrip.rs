@@ -352,3 +352,59 @@ fn markdown_fragment_prefers_the_matching_anchor_in_its_own_chapter() {
     assert!(text.contains(r##"href="#entry""##), "{text}");
     assert!(!text.contains("ch0001.xhtml#entry"), "{text}");
 }
+
+#[test]
+fn markdown_preserves_unlabelled_definition_descriptions() {
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("book.md");
+    let output = dir.path().join("book.epub");
+    std::fs::write(
+        &input,
+        "# Notes\n\n<dl><dd>First description.</dd><dd>Second description.</dd></dl>\n\n<dl><dt>Term</dt><dd>Defined.</dd></dl>\n",
+    )
+    .unwrap();
+    convert_file(&input, &output, &Options::default()).unwrap();
+    let mut archive = zip::ZipArchive::new(std::fs::File::open(output).unwrap()).unwrap();
+    let text = std::io::read_to_string(archive.by_name("OEBPS/ch0001.xhtml").unwrap()).unwrap();
+    assert!(text.contains(r#"<dl><dt hidden="hidden"></dt><dd>First description.</dd><dd>Second description.</dd></dl>"#), "{text}");
+    assert!(text.contains("<dl><dt>Term</dt><dd>Defined.</dd></dl>"), "{text}");
+}
+
+#[test]
+fn markdown_keeps_mathml_and_moves_rdfa_to_xhtml() {
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("book.md");
+    let output = dir.path().join("book.epub");
+    std::fs::write(
+        &input,
+        r##"# Formulas
+
+<p>The variables are <math xmlns="http://www.w3.org/1998/Math/MathML" about="#first" typeof="mw:Extension/math"><mi>x</mi></math><math xmlns="http://www.w3.org/1998/Math/MathML" about="#second"><mi>y</mi></math>.</p>
+"##,
+    )
+    .unwrap();
+    convert_file(&input, &output, &Options::default()).unwrap();
+    let mut archive = zip::ZipArchive::new(std::fs::File::open(output).unwrap()).unwrap();
+    let text = std::io::read_to_string(archive.by_name("OEBPS/ch0001.xhtml").unwrap()).unwrap();
+    let doc = roxmltree::Document::parse_with_options(
+        &text,
+        roxmltree::ParsingOptions {
+            allow_dtd: true,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let math: Vec<_> = doc.descendants().filter(|node| {
+        node.has_tag_name(("http://www.w3.org/1998/Math/MathML", "math"))
+    }).collect();
+    assert_eq!(math.len(), 2);
+    for (node, variable, subject) in [(math[0], "x", "#first"), (math[1], "y", "#second")] {
+        assert_eq!(node.first_element_child().unwrap().text(), Some(variable));
+        assert_eq!(node.attribute("about"), None);
+        assert_eq!(node.attribute("typeof"), None);
+        let wrapper = node.parent_element().unwrap();
+        assert!(wrapper.has_tag_name(("http://www.w3.org/1999/xhtml", "span")));
+        assert_eq!(wrapper.attribute("about"), Some(subject));
+    }
+    assert_eq!(math[0].parent_element().unwrap().attribute("typeof"), Some("mw:Extension/math"));
+}

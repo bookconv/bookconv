@@ -238,6 +238,7 @@ fn rewrite_chapters(
         };
         let mut local_ids = HashSet::new();
         for node in doc.descendants().filter(roxmltree::Node::is_element) {
+            crate::epubwrite::repair_publisher_markup(node, prefix.len(), &mut edits[chapter]);
             if let Some(attr) = node.attribute_node("id") {
                 let id = attr.value();
                 if local_ids.insert(id) {
