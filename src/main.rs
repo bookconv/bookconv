@@ -230,8 +230,11 @@ fn collect(dir: &Path, want: &[Format], found: &mut Vec<PathBuf>) -> Result<()> 
     for entry in
         std::fs::read_dir(dir).with_context(|| format!("cannot read folder {}", dir.display()))?
     {
-        let path = entry?.path();
-        if path.is_dir() {
+        let entry = entry?;
+        let path = entry.path();
+        // A linked folder is not followed: a link back up the tree would
+        // otherwise convert the same books again and again.
+        if entry.file_type().map_or(false, |t| t.is_dir()) {
             collect(&path, want, found)?;
         } else if Format::from_path(&path).map_or(false, |f| want.contains(&f)) {
             found.push(path);
@@ -288,23 +291,51 @@ fn batch(
 
     let start = Instant::now();
     let opts = Options::default();
-    // 0 = converted, 1 = skipped, 2 = failed
-    let results: Vec<u8> = files
-        .par_iter()
+    // Two sources can map to one output name: the same title in two formats,
+    // or the same file name in two folders when --out flattens them. The
+    // first keeps the name and the rest are reported as failures, so one
+    // book never silently replaces another.
+    let mut claimed: std::collections::HashMap<String, &PathBuf> = std::collections::HashMap::new();
+    let jobs: Vec<(&PathBuf, PathBuf, Option<&PathBuf>)> = files
+        .iter()
         .map(|input| {
             let name = input.with_extension(target);
             let output = match out {
                 Some(o) => o.join(name.file_name().unwrap_or_default()),
                 None => name,
             };
+            // Compared without case: most Mac and Windows disks treat
+            // Book.epub and book.epub as one file.
+            let key = output.to_string_lossy().to_lowercase();
+            let clash = claimed.get(&key).copied();
+            if clash.is_none() {
+                claimed.insert(key, input);
+            }
+            (input, output, clash)
+        })
+        .collect();
+    // 0 = converted, 1 = skipped, 2 = failed
+    let results: Vec<u8> = jobs
+        .par_iter()
+        .map(|(input, output, clash)| {
+            let (input, output) = (*input, output);
+            if let Some(other) = clash {
+                eprintln!(
+                    "FAIL  {}: its output {} is already taken by {}; rename one of them or convert it on its own",
+                    input.display(),
+                    output.display(),
+                    other.display()
+                );
+                return 2;
+            }
             if output.exists() && !force {
                 println!("skip  {} (output exists; use --force)", input.display());
                 return 1;
             }
             let result = if omit_image_descriptions {
-                plain::export(input, &output, plain::ImageDescriptions::Omit)
+                plain::export(input, output, plain::ImageDescriptions::Omit)
             } else {
-                convert_file(input, &output, &opts)
+                convert_file(input, output, &opts)
             };
             match result {
                 Ok(summary) => {
@@ -313,6 +344,9 @@ fn batch(
                 }
                 Err(e) => {
                     eprintln!("FAIL  {}: {e:#}", input.display());
+                    // A half-written output would be skipped as "exists"
+                    // by the next run and so pass for a finished book.
+                    let _ = std::fs::remove_file(output);
                     2
                 }
             }
