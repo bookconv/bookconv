@@ -1035,6 +1035,13 @@ pub(crate) fn body_xhtml_in(html: &str, budget: &Budget) -> String {
     normalize_body(html, false, budget)
 }
 
+/// As `body_xhtml_in`, for markup whose links and images already name files
+/// in the book (a KF8 page). Outside loads are removed afterwards by the KF8
+/// repair pass.
+pub(crate) fn body_xhtml_keeping_paths_in(html: &str, budget: &Budget) -> String {
+    normalize_body(html, true, budget)
+}
+
 /// Markdown HTML already uses manuscript paths and packaged image paths.
 pub(crate) fn markdown_body_xhtml(html: &str) -> String {
     normalize_body(html, true, &Budget::new())

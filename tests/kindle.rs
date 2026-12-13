@@ -890,3 +890,24 @@ fn an_alt_text_that_looks_like_an_attribute_does_not_cost_the_image() {
     let (page, _) = timed("alt", "<html><body><p><img alt=\"x src=\" recindex=\"1\"></p></body></html>");
     assert!(page.contains("src=\"images/img0001.png\""), "{page}");
 }
+
+/// Crafted AZW3 files whose page carries `<script>alert1</script>`: plainly, behind
+/// the text `<!ENTITY` in a comment, and in markup that is not well-formed.
+/// Each must convert to an EPUB with no script and with the book's words kept.
+#[test]
+fn crafted_kf8_pages_lose_their_scripts_however_they_are_dressed() {
+    let fixtures = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/kf8-active");
+    for name in ["script", "entity-comment", "broken-markup"] {
+        let out = tmp(&format!("kf8-active-{name}")).join("out.epub");
+        convert_file(&fixtures.join(format!("{name}.azw3")), &out, &Options::default())
+            .unwrap_or_else(|e| panic!("{name}: {e:#}"));
+        let page = read_zip(&out, "OEBPS/part0001.xhtml");
+        assert!(!page.to_ascii_lowercase().contains("<script"), "{name}: {page}");
+        assert!(!page.contains("alert1"), "{name}: {page}");
+        assert!(page.contains("end"), "{name} lost its text: {page}");
+        roxmltree::Document::parse_with_options(&page, roxmltree::ParsingOptions { allow_dtd: true, ..Default::default() })
+            .unwrap_or_else(|e| panic!("{name} is not well-formed: {e}\n{page}"));
+        // No declared entities reach the EPUB (the comment case keeps its harmless comment).
+        assert!(!page.contains("[<!ENTITY") && !page.to_ascii_lowercase().contains("<!doctype html ["), "{name}: {page}");
+    }
+}

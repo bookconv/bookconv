@@ -65,6 +65,29 @@ enum Target {
     Kepub,
 }
 
+/// Run `work` the way `convert_file` runs a conversion: on a thread with a
+/// large stack, with a panic reported as an error for this file rather than
+/// ending the program (and, in a batch, every other file with it).
+fn on_worker<T: Send>(file: &Path, work: impl FnOnce() -> Result<T> + Send) -> Result<T> {
+    std::thread::scope(|scope| {
+        let worker = std::thread::Builder::new()
+            .name("bookconv-worker".to_string())
+            .stack_size(256 * 1024 * 1024)
+            .spawn_scoped(scope, work);
+        match worker {
+            Ok(handle) => handle.join().unwrap_or_else(|panic| {
+                let reason = panic
+                    .downcast_ref::<&str>()
+                    .map(|s| s.to_string())
+                    .or_else(|| panic.downcast_ref::<String>().cloned())
+                    .unwrap_or_else(|| "unknown panic".to_string());
+                bail!("cannot read {}: internal error: {reason}", file.display())
+            }),
+            Err(e) => bail!("cannot start a worker for {}: {e}", file.display()),
+        }
+    })
+}
+
 fn main() {
     let cli = Cli::parse();
     if let Err(e) = run(cli) {
@@ -96,7 +119,7 @@ fn run(cli: Cli) -> Result<()> {
                 ) {
                     bail!("--omit-image-descriptions requires EPUB or KEPUB input and TXT output");
                 }
-                plain::export(&input, &output, plain::ImageDescriptions::Omit)?
+                on_worker(&input, || plain::export(&input, &output, plain::ImageDescriptions::Omit))?
             } else {
                 convert_file(&input, &output, &opts)?
             };
@@ -109,7 +132,7 @@ fn run(cli: Cli) -> Result<()> {
             );
             Ok(())
         }
-        Cmd::Info { file } => info(&file),
+        Cmd::Info { file } => on_worker(&file, || info(&file)),
         Cmd::Batch {
             dir,
             to,
@@ -333,7 +356,7 @@ fn batch(
                 return 1;
             }
             let result = if omit_image_descriptions {
-                plain::export(input, output, plain::ImageDescriptions::Omit)
+                on_worker(input, || plain::export(input, output, plain::ImageDescriptions::Omit))
             } else {
                 convert_file(input, output, &opts)
             };

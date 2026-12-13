@@ -457,6 +457,11 @@ pub(crate) fn resources_in(c: &Container, ranges: &[(usize, usize)], cover: Opti
                 // Fonts are stored compressed, so their total size is capped.
                 let font = font::read(rec, number, MAX_FONT_BYTES - font_bytes);
                 font_bytes += font.as_ref().map_or(0, |f| f.data.len());
+                if font.is_none() && rec.starts_with(b"FONT") {
+                    eprintln!(
+                        "warning: embedded font {number} is damaged or beyond the 256 MiB font limit and was left out"
+                    );
+                }
                 font
             };
             names.push(resource.as_ref().map(|item| item.name.clone()));

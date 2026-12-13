@@ -235,6 +235,44 @@ mod head_tests {
     }
 }
 
+/// A fresh page holding what the bounded HTML cleaner keeps of `xhtml`: its
+/// text, links and images. Used for a page the XML repair pass cannot read.
+/// Local style sheets the page linked stay linked.
+fn rebuild_page(
+    xhtml: &str,
+    book_title: &str,
+    language: &str,
+    names: &std::collections::HashSet<String>,
+    budget: &super::xhtml::Budget,
+) -> String {
+    static BODY: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r#"(?is)<body\b(?:[^>"']|"[^"]*"|'[^']*')*>(.*)</body\s*>"#).unwrap());
+    static LINK: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"(?is)<link\b(?:[^>"']|"[^"]*"|'[^']*')*>"#).unwrap());
+    static HREF: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"(?is)\bhref\s*=\s*(?:"([^"]*)"|'([^']*)')"#).unwrap());
+    let body = BODY.captures(xhtml).and_then(|c| c.get(1)).map_or(xhtml, |m| m.as_str());
+    let head_end = BODY.find(xhtml).map_or(0, |m| m.start());
+    let mut head = String::new();
+    for link in LINK.find_iter(&xhtml[..head_end]) {
+        let href = HREF.captures(link.as_str()).and_then(|c| c.get(1).or(c.get(2))).map(|m| m.as_str());
+        if let Some(href) = href.filter(|href| names.contains(*href)) {
+            if link.as_str().to_ascii_lowercase().contains("stylesheet") {
+                head.push_str("<link rel=\"stylesheet\" type=\"text/css\" href=\"");
+                super::xhtml::push_escaped(&mut head, href, true);
+                head.push_str("\"/>");
+            }
+        }
+    }
+    let (mut title, mut lang) = (String::new(), String::new());
+    super::xhtml::push_escaped(&mut title, book_title, false);
+    super::xhtml::push_escaped(&mut lang, language, true);
+    format!(
+        "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<!DOCTYPE html>\n\
+<html xmlns=\"http://www.w3.org/1999/xhtml\" lang=\"{lang}\">\n\
+<head><meta charset=\"utf-8\"/><title>{title}</title>{head}</head>\n<body>\n{}\n</body>\n</html>\n",
+        super::xhtml::body_xhtml_keeping_paths_in(body, budget)
+    )
+}
+
 /// KF8 can carry HTML or pre-HTML5 XHTML chapter headers. Make their document
 /// metadata EPUB-compatible without reserializing the body or its anchors.
 fn normalize_document(xhtml: &str, title: &str) -> String {
@@ -994,6 +1032,7 @@ pub(super) fn build(c: &Container, main: &Header, h: &Header) -> Result<Publicat
         .chain(res.items.iter().map(|resource| resource.name.clone()))
         .collect();
     let (mut out_parts, mut styles) = (out_parts, styles);
+    let budget = super::xhtml::Budget::new();
     for part in &mut out_parts {
         if super::repair::nested_beyond(&part.xhtml, super::repair::MAX_NESTING) {
             anyhow::bail!(
@@ -1002,14 +1041,30 @@ pub(super) fn build(c: &Container, main: &Header, h: &Header) -> Result<Publicat
                 super::repair::MAX_NESTING
             );
         }
-        super::repair::repair_document(&mut part.xhtml, &part.name, &|name| names.contains(name));
+        let exists = |name: &str| names.contains(name);
+        if !super::repair::repair_document(&mut part.xhtml, &part.name, &exists) {
+            // The page could not be checked as it stands, so it is rebuilt by
+            // the bounded HTML cleaner, which keeps text, links and images and
+            // nothing that runs, and is then checked again.
+            part.xhtml = rebuild_page(&part.xhtml, &title, &language, &names, &budget);
+            if !super::repair::repair_document(&mut part.xhtml, &part.name, &exists) {
+                anyhow::bail!("{} could not be made safe to open; refusing to convert it", part.name);
+            }
+            eprintln!(
+                "warning: {} is not well-formed XHTML; it was rebuilt from its text, links and images",
+                part.name
+            );
+        }
     }
     // Standalone SVG flows get the same treatment as pages: no scripts, no outside loads.
     for style in styles.iter_mut().filter(|style| style.media_type == "image/svg+xml") {
         if super::repair::nested_beyond(&style.content, super::repair::MAX_NESTING) {
             anyhow::bail!("{} nests elements more than {} deep; refusing to convert it", style.name, super::repair::MAX_NESTING);
         }
-        super::repair::repair_document(&mut style.content, &style.name, &|name| names.contains(name));
+        if !super::repair::repair_document(&mut style.content, &style.name, &|name| names.contains(name)) {
+            eprintln!("warning: {} is not well-formed SVG and was left out", style.name);
+            style.content = "<svg xmlns=\"http://www.w3.org/2000/svg\"/>".to_string();
+        }
     }
     for style in styles.iter_mut().filter(|style| style.media_type == "text/css") {
         if style.content.contains("url()") {

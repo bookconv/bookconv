@@ -329,16 +329,30 @@ fn presentation_self_link(node: roxmltree::Node<'_, '_>, filename: &str) -> bool
         && node.attribute("id") == Some(target.as_ref())
 }
 
+/// True when the document declares its own entities or other markup in a
+/// DOCTYPE. Such entities can expand without bound, and the nodes they expand
+/// to have no place of their own in the markup to edit.
+fn declares_markup(document: &str) -> bool {
+    static SUBSET: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r#"(?is)<!doctype(?:[^>"'\[]|"[^"]*"|'[^']*')*\["#).unwrap()
+    });
+    SUBSET.is_match(document)
+}
+
 /// Repair one XHTML document. `exists` reports whether a file name is part of the book.
-pub(super) fn repair_document(document: &mut String, filename: &str, exists: &dyn Fn(&str) -> bool) {
-    // Entities declared by the document expand without bound, and the nodes
-    // they expand to have no place of their own in the markup to edit.
-    if document.contains("<!ENTITY") {
-        return;
+///
+/// Returns false when the document cannot be read safely: it is not
+/// well-formed, or it declares its own entities. The document is then left
+/// as it was, and the caller must not use it as it stands, because nothing in
+/// it has been checked for scripts or outside loads.
+#[must_use]
+pub(super) fn repair_document(document: &mut String, filename: &str, exists: &dyn Fn(&str) -> bool) -> bool {
+    if declares_markup(document) {
+        return false;
     }
     let options = roxmltree::ParsingOptions { allow_dtd: true, ..Default::default() };
     let Ok(tree) = roxmltree::Document::parse_with_options(document, options) else {
-        return;
+        return false;
     };
     let source = document.as_str();
     let root = tree.root_element();
@@ -656,7 +670,7 @@ pub(super) fn repair_document(document: &mut String, filename: &str, exists: &dy
         gone_until.is_none_or(|end| range.end > end)
     });
     if edits.is_empty() {
-        return;
+        return true;
     }
     // At one position an insertion goes before a replacement.
     edits.sort_by(|a, b| a.0.start.cmp(&b.0.start).then(a.0.end.cmp(&b.0.end)));
@@ -678,9 +692,10 @@ pub(super) fn repair_document(document: &mut String, filename: &str, exists: &dy
         repaired.push_str(replacement);
         at = range.end;
     }
-    let Some(rest) = document.get(at..) else { return };
+    let Some(rest) = document.get(at..) else { return false };
     repaired.push_str(rest);
     *document = repaired;
+    true
 }
 
 /// Remove the empty `url()` sources left behind when a font is dropped, and
@@ -720,7 +735,7 @@ mod tests {
 <base href=\"https://example.org/x\"/><link rel=\"stylesheet\" href=\"flow0001.css\"/>\
 <link rel=\"alternate stylesheet\" href=\"night.css\"/><script src=\"missing.js\"></script></head><body>{body}</body></html>"
         );
-        repair_document(&mut document, "part0001.xhtml", &|name| name == "flow0001.css" || name == "part0002.xhtml");
+        assert!(repair_document(&mut document, "part0001.xhtml", &|name| name == "flow0001.css" || name == "part0002.xhtml"));
         assert!(roxmltree::Document::parse_with_options(
             &document,
             roxmltree::ParsingOptions { allow_dtd: true, ..Default::default() }
@@ -783,7 +798,7 @@ mod tests {
         // A link that is not a style sheet, or that carries an ID, is left alone.
         let mut document = r#"<html xmlns="http://www.w3.org/1999/xhtml"><head><title>T</title><link rel="icon" href="cover.png" id="target"/><link rel="stylesheet" href="gone.css" id="css"/></head><body><p>x</p></body></html>"#.to_string();
         let original = document.clone();
-        repair_document(&mut document, "part0001.xhtml", &|_| false);
+        assert!(repair_document(&mut document, "part0001.xhtml", &|_| false));
         assert_eq!(document, original);
         assert!(xhtml.contains(r#"<video poster="part0002.xhtml" controls="controls">fallback</video>"#));
         // A script is removed wherever it comes from: a converted book runs no code.
@@ -914,5 +929,25 @@ mod tests {
         );
         assert!(!nested_beyond(&wide, 4));
         assert!(nested_beyond(&wide, 2));
+    }
+
+    #[test]
+    fn a_page_that_cannot_be_checked_is_reported_and_left_for_the_caller() {
+        let exists = |_: &str| false;
+        // Declared entities: never expanded, never repaired in place.
+        let mut declared = "<?xml version=\"1.0\"?><!DOCTYPE html [<!ENTITY x \"y\">]><html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title>T</title></head><body><script>a()</script><p>&x;</p></body></html>".to_string();
+        let before = declared.clone();
+        assert!(!repair_document(&mut declared, "p.xhtml", &exists));
+        assert_eq!(declared, before);
+        // Not well-formed.
+        let mut broken = "<html xmlns=\"http://www.w3.org/1999/xhtml\"><body><script>a()</script><p>end<br></body></html>".to_string();
+        assert!(!repair_document(&mut broken, "p.xhtml", &exists));
+        // The text `<!ENTITY` in a comment is not a declaration: the page is checked and cleaned.
+        let mut comment = "<html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title>T</title><!-- <!ENTITY --></head><body><script>a()</script><p>end</p></body></html>".to_string();
+        assert!(repair_document(&mut comment, "p.xhtml", &exists));
+        assert!(!comment.contains("<script") && comment.contains("<p>end</p>"), "{comment}");
+        // An external DOCTYPE with no internal subset is fine.
+        let mut external = "<!DOCTYPE html PUBLIC \"-//W3C//DTD XHTML 1.1//EN\" \"http://www.w3.org/TR/xhtml11/DTD/xhtml11.dtd\"><html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title>T</title></head><body><p>x</p></body></html>".to_string();
+        assert!(repair_document(&mut external, "p.xhtml", &exists));
     }
 }

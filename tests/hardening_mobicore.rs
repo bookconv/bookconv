@@ -135,16 +135,18 @@ fn well_formed(xhtml: &str) {
 
 #[test]
 fn an_entity_used_twice_does_not_duplicate_repairs() {
-    // On a multi-byte boundary the second copy of the edit used to panic.
+    // On a multi-byte boundary the second copy of the edit used to panic. A page
+    // that declares its own entities is now rebuilt by the bounded HTML cleaner
+    // instead of being repaired in place, so the declarations never reach the EPUB.
     for cell in ["ééééééééé", "x"] {
         let source = format!(
-            "<!DOCTYPE html [<!ENTITY e \"<td nowrap='nowrap'>{cell}</td>\">]>{HEAD}<table><tr>&e;&e;</tr></table>{TAIL}"
+            "<!DOCTYPE html [<!ENTITY e \"<td nowrap='nowrap'>{cell}</td>\">]>{HEAD}<table><tr>&e;&e;</tr></table><p>after</p>{TAIL}"
         );
         let xhtml = part(&source);
         well_formed(&xhtml);
-        assert!(xhtml.contains(r#"<html xmlns="http://www.w3.org/1999/xhtml">"#), "{xhtml}");
-        assert!(xhtml.contains("<tr>&e;&e;</tr>"), "{xhtml}");
-        assert!(xhtml.contains(&format!("<td nowrap='nowrap'>{cell}</td>")), "{xhtml}");
+        assert!(xhtml.contains(r#"<html xmlns="http://www.w3.org/1999/xhtml""#), "{xhtml}");
+        assert!(!xhtml.contains("<!ENTITY") && !xhtml.contains("nowrap"), "{xhtml}");
+        assert!(xhtml.contains("after"), "{xhtml}");
     }
 }
 
@@ -157,7 +159,9 @@ fn repeated_references_to_a_large_entity_are_not_expanded() {
     );
     // 61 KB of markup; expanding it to 20 MB took over a minute.
     let xhtml = part_within(&source, Duration::from_secs(60));
-    assert!(xhtml.contains("<p>&e;&e;"), "{}", &xhtml[..xhtml.len().min(2000)]);
+    well_formed(&xhtml);
+    assert!(!xhtml.contains("<!ENTITY") && !xhtml.contains(&"A".repeat(1000)), "{}", &xhtml[..xhtml.len().min(2000)]);
+    assert!(xhtml.len() < 1 << 20, "the entity was expanded: {} bytes", xhtml.len());
 }
 
 #[test]

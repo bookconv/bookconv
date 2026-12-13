@@ -160,7 +160,11 @@ pub(super) fn build(c: &Container, h: &Header) -> Result<Publication> {
     // Table of contents entries (label, byte position) from the NCX index.
     let mut toc_raw: Vec<(String, usize, usize)> = Vec::new();
     if h.ncx_index != NONE {
-        if let Ok(ncx) = read_index(c, h.ncx_index as usize) {
+        let ncx = read_index(c, h.ncx_index as usize);
+        if let Err(e) = &ncx {
+            eprintln!("warning: the book's table of contents is damaged and was left out ({e:#})");
+        }
+        if let Ok(ncx) = ncx {
             for (i, depth) in toc_order(&ncx.entries) {
                 let e = &ncx.entries[i];
                 let label = e
