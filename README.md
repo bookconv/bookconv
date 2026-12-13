@@ -190,9 +190,9 @@ The complex-layout audit produced clean EPUBCheck results on **47/47** EPUB → 
 
 For the authored SVG fixture, Bookconv kept both vector illustrations byte for byte through HTML and HTMLZ import. Both converters matched the original rendered pixels in Chromium and WebKit. Bookconv passed EPUBCheck on both inputs. [SVG fidelity and conformance](bench/html/vector/)
 
-The release audit converted all 900 pinned inputs and retained **100% of normalized text tokens and five-token phrases in every output**. EPUBCheck 5.4.0 reported **zero errors or warnings across all 600 Kindle-to-EPUB outputs**. [Content fidelity results](bench/FIDELITY.md#release-candidate-audit) · [Per-file conformance results](bench/KINDLE.md#release-candidate-conformance-audit)
+The release-candidate audit converted all **900 pinned Gutenberg inputs**, with 300 books each on EPUB → Markdown, MOBI → EPUB, and AZW3 → EPUB. Every Bookconv output retained **100% of the normalized text tokens and five-token phrases** from its reference. One MOBI input failed in Calibre. EPUBCheck 5.4.0 reported **zero errors or warnings across all 600 Kindle-to-EPUB outputs**. The `22e3999` hardening build reproduced the fidelity scores and conformance results. [Content fidelity results](bench/FIDELITY.md#release-candidate-audit) · [Per-file conformance results](bench/KINDLE.md#release-candidate-conformance-audit)
 
-The release preserved **2,534 of 2,535** EPUB source images byte for byte and every reference image in the legacy MOBI corpus. The AZW3 byte-for-byte image rate was **90.43%** across all 300 inputs. SVG cover wrappers account for the difference. [Image retention and method](bench/FIDELITY.md#release-candidate-audit)
+In the same audit, Bookconv preserved **2,534 of 2,535** EPUB source images byte for byte and every reference image in the legacy MOBI corpus. The AZW3 byte-for-byte image rate was **90.43%** across all 300 inputs. SVG cover wrappers account for the difference. [Image retention and method](bench/FIDELITY.md#release-candidate-audit)
 
 A separate release audit converted 300 Markdown manuscripts to EPUB. EPUBCheck reported zero errors or warnings, and all 26,185 chapter fragment links resolved. [Markdown roundtrip results](bench/markdown-roundtrip/CONFORMANCE.md#release-candidate-audit)
 
