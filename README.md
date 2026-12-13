@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/banner.svg" alt="Bookconv: fast, local ebook conversion for EPUB, Kindle, Markdown, Word, Kobo, FictionBook, HTML, comics and plain text" width="100%">
+  <img src="docs/banner.jpg" alt="Bookconv: fast, local ebook conversion for EPUB, Kindle, Markdown, DOCX, KEPUB, FB2, HTML, CBZ and TXT, shown with a folder of books" width="100%">
 </p>
 
 <p align="center">
@@ -116,10 +116,11 @@ Every run used release builds on an Apple M4 with macOS 27.0, ran one conversion
 **How many times longer Calibre 9.20.0 took than Bookconv (300-book corpus routes):**
 
 ```mermaid
-xychart-beta
-    x-axis ["EPUB→KEPUB", "EPUB→HTMLZ", "EPUB→MD", "EPUB→TXT", "EPUB→DOCX", "MOBI→EPUB", "EPUB→AZW3", "AZW3→EPUB", "EPUB→MOBI", "MD→EPUB"]
+%%{init: {"xyChart": {"width": 760, "height": 460, "showDataLabel": true}, "themeVariables": {"xyChart": {"plotColorPalette": "#f97316"}}}}%%
+xychart-beta horizontal
+    x-axis ["Markdown → EPUB", "EPUB → MOBI", "AZW3 → EPUB", "EPUB → AZW3", "MOBI → EPUB", "EPUB → DOCX", "EPUB → TXT", "EPUB → Markdown", "EPUB → HTMLZ", "EPUB → KEPUB"]
     y-axis "Calibre time ÷ Bookconv time" 0 --> 110
-    bar [26.8, 30.7, 40.2, 42.7, 45.0, 51.0, 52.4, 56.1, 56.9, 101.1]
+    bar [101.1, 56.9, 56.1, 52.4, 51.0, 45.0, 42.7, 40.2, 30.7, 26.8]
 ```
 
 | Conversion (300 inputs) | Succeeded, Bookconv · Calibre | Total time, Bookconv · Calibre | Speed ratio | Median peak RSS, Bookconv · Calibre |
