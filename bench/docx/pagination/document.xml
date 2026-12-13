@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+            xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+  <w:body>
+    <w:p><w:r><w:t>Opening</w:t><w:lastRenderedPageBreak/><w:t xml:space="preserve"> CachedNeighbor</w:t></w:r></w:p>
+    <w:p><w:pPr><w:pageBreakBefore/></w:pPr><w:r><w:t>DirectStart</w:t></w:r></w:p>
+    <w:p><w:hyperlink r:id="web"><w:r><w:rPr><w:b/></w:rPr>
+      <w:t>ManualBefore</w:t><w:br w:type="page"/><w:t>ManualAfter</w:t>
+    </w:r></w:hyperlink></w:p>
+    <w:p><w:pPr><w:pStyle w:val="BreakChild"/></w:pPr><w:r><w:t>StyledStart</w:t></w:r></w:p>
+    <w:p><w:pPr><w:pStyle w:val="BreakChild"/><w:pageBreakBefore w:val="false"/></w:pPr>
+      <w:r><w:t>DisabledStart</w:t><w:br/><w:t>LineAfter</w:t></w:r></w:p>
+    <w:p><w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr></w:pPr>
+      <w:r><w:t>ListLead</w:t></w:r></w:p>
+    <w:p><w:pPr><w:pageBreakBefore/><w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr></w:pPr>
+      <w:r><w:t>ListStart</w:t></w:r></w:p>
+    <w:p><w:pPr><w:sectPr/></w:pPr><w:r><w:t>ContinuousTail</w:t></w:r></w:p>
+    <w:p><w:r><w:t>ContinuousHead</w:t></w:r></w:p>
+    <w:p><w:pPr><w:sectPr><w:type w:val="continuous"/></w:sectPr></w:pPr>
+      <w:r><w:t>SectionTail</w:t></w:r></w:p>
+    <w:tbl>
+      <w:tblPr/><w:tblGrid><w:gridCol w:w="4200"/></w:tblGrid>
+      <w:tr><w:tc><w:p><w:r><w:t>SectionTable</w:t></w:r></w:p></w:tc></w:tr>
+      <w:tr><w:tc><w:p><w:pPr><w:pageBreakBefore/></w:pPr><w:r><w:t>RowStart</w:t></w:r></w:p></w:tc></w:tr>
+    </w:tbl>
+    <w:p><w:pPr><w:sectPr><w:type w:val="nextPage"/></w:sectPr></w:pPr>
+      <w:r><w:t>OddTail</w:t></w:r></w:p>
+    <w:p><w:pPr><w:sectPr><w:type w:val="oddPage"/></w:sectPr></w:pPr>
+      <w:r><w:t>OddStart</w:t></w:r></w:p>
+    <w:p><w:r><w:t>EvenStart</w:t></w:r></w:p>
+    <w:sectPr><w:type w:val="evenPage"/></w:sectPr>
+  </w:body>
+</w:document>

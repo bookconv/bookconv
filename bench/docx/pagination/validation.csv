@@ -1,0 +1,5 @@
+input,epubcheck_5_4_0_fatals,epubcheck_5_4_0_errors,epubcheck_5_4_0_warnings
+authored,0,0,0
+fdo74566,0,0,0
+tdf140182_extraPagebreak,0,0,0
+tdf89377_tableWithBreakBeforeParaStyle,0,0,0

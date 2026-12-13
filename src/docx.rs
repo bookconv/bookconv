@@ -6,7 +6,7 @@ use crate::md2epub::Options;
 use crate::publication::{Part, Publication, Resource, Style, TocEntry};
 use crate::util::{resolve, xml_escape};
 use anyhow::{anyhow, ensure, Context, Result};
-use roxmltree::{Document, Node};
+use roxmltree::{Document, Node, NodeId};
 use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::fs::File;
@@ -23,6 +23,12 @@ const MAX_IMAGE: u64 = 64 * 1024 * 1024;
 const MAX_IMAGES: usize = 256 * 1024 * 1024;
 const PAGE: &str = "document.xhtml";
 const CSS: &str = "img{max-width:100%;height:auto}table{border-collapse:collapse}td,th{border:1px solid;padding:.3em}p,li{white-space:pre-wrap}";
+const PAGINATION_CSS: &str = concat!(
+    ".bookconv-page-before{page-break-before:always;break-before:page}",
+    ".bookconv-page-odd{page-break-before:right;break-before:recto}",
+    ".bookconv-page-even{page-break-before:left;break-before:verso}",
+    ".bookconv-page-inline{display:block;page-break-after:always;break-after:page}",
+);
 
 fn word(node: Node<'_, '_>, name: &str) -> bool {
     node.has_tag_name((WORD, name)) || node.has_tag_name((STRICT_WORD, name))
@@ -160,6 +166,105 @@ fn toggle(properties: Node<'_, '_>, name: &str) -> Option<bool> {
         .map(|node| !matches!(attr(node, "val"), Some("0" | "false" | "off" | "none")))
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PageStart {
+    Next,
+    Odd,
+    Even,
+}
+
+impl PageStart {
+    fn attr(self) -> &'static str {
+        match self {
+            Self::Next => r#" class="bookconv-page-before""#,
+            Self::Odd => r#" class="bookconv-page-odd""#,
+            Self::Even => r#" class="bookconv-page-even""#,
+        }
+    }
+}
+
+fn page_start_attr(out: &mut String, page_start: Option<PageStart>) {
+    if let Some(page_start) = page_start {
+        out.push_str(page_start.attr());
+    }
+}
+
+fn block_wrapper(node: Node<'_, '_>) -> bool {
+    ["sdt", "sdtContent", "customXml", "ins", "moveTo"]
+        .iter()
+        .any(|tag| word(node, tag))
+}
+
+// Word shares one boundary when an empty section terminator follows a
+// standalone manual break and the next section starts on the next page.
+fn manual_break_before_empty_section_end(paragraph: Node<'_, '_>) -> bool {
+    if paragraph
+        .children()
+        .filter(Node::is_element)
+        .any(|node| !word(node, "pPr"))
+    {
+        return false;
+    }
+    let Some(previous) = paragraph
+        .prev_sibling_element()
+        .filter(|node| word(*node, "p"))
+    else {
+        return false;
+    };
+    let mut content = previous
+        .children()
+        .filter(Node::is_element)
+        .filter(|node| !word(*node, "pPr"));
+    let Some(run) = content.next().filter(|node| word(*node, "r")) else {
+        return false;
+    };
+    if content.next().is_some() {
+        return false;
+    }
+    let mut run_content = run
+        .children()
+        .filter(Node::is_element)
+        .filter(|node| !word(*node, "rPr"));
+    run_content
+        .next()
+        .is_some_and(|node| word(node, "br") && attr(node, "type") == Some("page"))
+        && run_content.next().is_none()
+}
+
+fn section_page_starts(body: Node<'_, '_>) -> HashMap<NodeId, PageStart> {
+    let mut starts = HashMap::new();
+    let mut previous_end = None;
+    let boundaries = body
+        .descendants()
+        .filter(|node| word(*node, "p"))
+        .filter_map(|node| {
+            let properties = child(child(node, "pPr")?, "sectPr")?;
+            node.ancestors()
+                .skip(1)
+                .take_while(|ancestor| *ancestor != body)
+                .all(block_wrapper)
+                .then_some((Some(node), Some(properties)))
+        })
+        .chain(std::iter::once((None, child(body, "sectPr"))));
+    // Section properties sit at the end of the section they describe.
+    // Its start type applies after the preceding section's last paragraph.
+    for (end, properties) in boundaries {
+        let start = match properties.and_then(|p| value(p, "type")) {
+            Some("continuous" | "nextColumn") => None,
+            Some("oddPage") => Some(PageStart::Odd),
+            Some("evenPage") => Some(PageStart::Even),
+            _ => Some(PageStart::Next),
+        };
+        if let (Some(paragraph), Some(start)) = (previous_end, start) {
+            if start != PageStart::Next || !manual_break_before_empty_section_end(paragraph) {
+                starts.insert(paragraph.id(), start);
+            }
+        }
+        previous_end = end;
+    }
+    starts
+}
+
 fn direction_attr(out: &mut String, rtl: Option<bool>) {
     if let Some(rtl) = rtl {
         out.push_str(if rtl {
@@ -233,6 +338,7 @@ struct ParagraphStyle {
     numbering: Option<u32>,
     level: Option<usize>,
     bidi: Option<bool>,
+    page_break_before: Option<bool>,
 }
 
 impl ParagraphStyle {
@@ -240,6 +346,7 @@ impl ParagraphStyle {
         let numbering = child(properties, "numPr");
         Self {
             bidi: toggle(properties, "bidi"),
+            page_break_before: toggle(properties, "pageBreakBefore"),
             heading: value(properties, "outlineLvl").and_then(|x| x.parse::<usize>().ok()),
             numbering: numbering
                 .and_then(|n| value(n, "numId"))
@@ -254,6 +361,7 @@ impl ParagraphStyle {
     fn overlay(self, next: Self) -> Self {
         Self {
             bidi: next.bidi.or(self.bidi),
+            page_break_before: next.page_break_before.or(self.page_break_before),
             heading: next.heading.or(self.heading),
             numbering: next.numbering.or(self.numbering),
             level: next.level.or(self.level),
@@ -472,6 +580,7 @@ impl Lists {
         id: u32,
         depth: usize,
         bidi: Option<bool>,
+        page_start: Option<PageStart>,
     ) {
         let depth = depth.min(self.levels.len());
         self.close_to(out, depth + 1);
@@ -509,6 +618,7 @@ impl Lists {
         let parent_rtl = depth > 0 && self.levels[depth - 1].2;
         self.levels[depth].2 = bidi.unwrap_or(false);
         out.push_str("<li");
+        page_start_attr(out, page_start);
         direction_attr(out, bidi.or(parent_rtl.then_some(false)));
         out.push('>');
     }
@@ -531,6 +641,8 @@ struct Writer<'a> {
     bytes: usize,
     toc: Vec<TocEntry>,
     heading_levels: Vec<usize>,
+    section_page_starts: HashMap<NodeId, PageStart>,
+    next_section_start: Option<PageStart>,
     notes: HashMap<(bool, i64), Node<'a, 'a>>,
     note_order: Vec<(bool, i64, Vec<usize>, bool)>,
     note_numbers: HashMap<(bool, i64), usize>,
@@ -563,29 +675,49 @@ impl Writer<'_> {
         ensure!(depth < 128, "DOCX block nesting exceeds its limit");
         for node in parent.children().filter(Node::is_element) {
             if word(node, "p") {
-                let (style, run) = self.styles.paragraph(node);
-                let heading = style.heading.filter(|level| *level < 9);
-                let bidi = style
+                let (mut style, run) = self.styles.paragraph(node);
+                style.bidi = style
                     .bidi
                     .or_else(|| node.ancestors().any(visual_rtl_table).then_some(false));
+                let section = in_main.then(|| self.next_section_start.take()).flatten();
+                let mut page_start = section.or_else(|| {
+                    (style.page_break_before == Some(true)
+                        && !node.ancestors().any(|parent| word(parent, "tc")))
+                    .then_some(PageStart::Next)
+                });
                 if let Some(id) = style.numbering.filter(|id| *id != 0) {
-                    lists.item(out, &self.numbering, id, style.level.unwrap_or(0), bidi);
+                    lists.item(
+                        out,
+                        &self.numbering,
+                        id,
+                        style.level.unwrap_or(0),
+                        style.bidi,
+                        page_start.take(),
+                    );
                 } else {
                     lists.close_to(out, 0);
                 }
-                self.paragraph(node, out, in_main, heading, bidi, run)?;
+                self.paragraph(node, out, in_main, style, run, page_start)?;
+                if in_main {
+                    self.next_section_start = self.section_page_starts.get(&node.id()).copied();
+                }
             } else if word(node, "bookmarkStart") {
                 self.bookmark(node, out);
             } else if word(node, "tbl") {
                 lists.close_to(out, 0);
-                self.table(node, out, depth + 1)?;
+                let page_start = in_main.then(|| self.next_section_start.take()).flatten();
+                self.table(node, out, depth + 1, page_start)?;
             } else if math::is_equation(node) {
                 lists.close_to(out, 0);
+                let page_start = in_main.then(|| self.next_section_start.take()).flatten();
+                if let Some(start) = page_start {
+                    write!(out, "<div{}>", start.attr()).unwrap();
+                }
                 math::write(node, out, true, self.math_limits);
-            } else if ["sdt", "sdtContent", "customXml", "ins", "moveTo"]
-                .iter()
-                .any(|tag| word(node, tag))
-            {
+                if page_start.is_some() {
+                    out.push_str("</div>");
+                }
+            } else if block_wrapper(node) {
                 self.blocks(node, out, in_main, depth + 1, lists)?;
             }
         }
@@ -597,10 +729,11 @@ impl Writer<'_> {
         node: Node<'_, '_>,
         out: &mut String,
         in_main: bool,
-        heading: Option<usize>,
-        bidi: Option<bool>,
-        style: RunStyle,
+        style: ParagraphStyle,
+        run: RunStyle,
+        page_start: Option<PageStart>,
     ) -> Result<()> {
+        let heading = style.heading.filter(|level| *level < 9);
         let mut heading_id = None;
         if let Some(depth) = heading.filter(|_| in_main) {
             let label = node
@@ -638,13 +771,14 @@ impl Writer<'_> {
         );
         out.push('<');
         out.push_str(&tag);
-        direction_attr(out, bidi);
+        direction_attr(out, style.bidi);
+        page_start_attr(out, page_start);
         if let Some(id) = heading_id {
             write!(out, " id=\"{id}\"").unwrap();
         }
         out.push('>');
         let start = out.len();
-        self.inline(node, out, style, 0)?;
+        self.inline(node, out, run, 0)?;
         if out.len() == start {
             out.push_str("<br/>");
         }
@@ -724,6 +858,8 @@ impl Writer<'_> {
                 out.push_str(&xml_escape(node.text().unwrap_or_default()));
             } else if word(node, "tab") {
                 out.push('\t');
+            } else if word(node, "br") && attr(node, "type") == Some("page") {
+                out.push_str(r#"<span class="bookconv-page-inline"></span>"#);
             } else if word(node, "br") || word(node, "cr") {
                 out.push_str("<br/>");
             } else if word(node, "noBreakHyphen") {
@@ -948,7 +1084,28 @@ impl Writer<'_> {
         Ok(self.images.get(path).and_then(|name| name.as_deref()))
     }
 
-    fn table(&mut self, table: Node<'_, '_>, out: &mut String, depth: usize) -> Result<()> {
+    // Word applies page-break-before on the leading paragraph to the row.
+    fn row_starts_page(&self, row: Node<'_, '_>) -> Option<PageStart> {
+        let cell = child(row, "tc")?;
+        let first = cell.descendants().skip(1).find(|node| {
+            (word(*node, "p") || word(*node, "tbl"))
+                && node
+                    .ancestors()
+                    .skip(1)
+                    .take_while(|ancestor| *ancestor != cell)
+                    .all(block_wrapper)
+        })?;
+        (word(first, "p") && self.styles.paragraph(first).0.page_break_before == Some(true))
+            .then_some(PageStart::Next)
+    }
+
+    fn table(
+        &mut self,
+        table: Node<'_, '_>,
+        out: &mut String,
+        depth: usize,
+        page_start: Option<PageStart>,
+    ) -> Result<()> {
         let rows: Vec<_> = table.children().filter(|n| word(*n, "tr")).collect();
         if rows.is_empty() {
             return Ok(());
@@ -962,7 +1119,7 @@ impl Writer<'_> {
         // Compute row spans before emitting their starting cells.
         let mut grid: Vec<Vec<TableCell<'_, '_>>> = Vec::new();
         let mut merging: HashMap<usize, (usize, usize)> = HashMap::new();
-        for (row_index, row) in rows.into_iter().enumerate() {
+        for (row_index, row) in rows.iter().copied().enumerate() {
             if row_index == header_count {
                 merging.clear();
             }
@@ -1019,6 +1176,7 @@ impl Writer<'_> {
         }
         let all_headers = header_count == grid.len();
         out.push_str("<table");
+        page_start_attr(out, page_start.or_else(|| self.row_starts_page(rows[0])));
         let rtl = visual_rtl_table(table);
         direction_attr(
             out,
@@ -1035,7 +1193,11 @@ impl Writer<'_> {
                 }
                 out.push_str("<tbody>");
             }
-            out.push_str("<tr>");
+            out.push_str("<tr");
+            if index > 0 {
+                page_start_attr(out, self.row_starts_page(rows[index]));
+            }
+            out.push('>');
             let tag = if index < header_count { "th" } else { "td" };
             for cell in row {
                 write!(out, "<{tag}").unwrap();
@@ -1179,6 +1341,8 @@ pub fn read(input: &Path, opts: &Options) -> Result<Publication> {
         bytes: 0,
         toc: Vec::new(),
         heading_levels: Vec::new(),
+        section_page_starts: section_page_starts(body),
+        next_section_start: None,
         notes,
         note_order: Vec::new(),
         note_numbers: HashMap::new(),
@@ -1206,6 +1370,10 @@ pub fn read(input: &Path, opts: &Options) -> Result<Publication> {
     let lang = xml_escape(&language);
     let escaped_title = xml_escape(&title);
     let xhtml = format!("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE html>\n<html xmlns=\"http://www.w3.org/1999/xhtml\" xmlns:epub=\"http://www.idpf.org/2007/ops\" lang=\"{lang}\" xml:lang=\"{lang}\"><head><title>{escaped_title}</title><link rel=\"stylesheet\" href=\"docx.css\"/></head><body>{xhtml}</body></html>");
+    let mut css = CSS.to_owned();
+    if xhtml.contains(r#"class="bookconv-page-"#) {
+        css.push_str(PAGINATION_CSS);
+    }
     Ok(Publication {
         metadata: Default::default(),
         title,
@@ -1218,7 +1386,7 @@ pub fn read(input: &Path, opts: &Options) -> Result<Publication> {
         }],
         styles: vec![Style {
             name: "docx.css".to_owned(),
-            content: CSS.to_owned(),
+            content: css,
             media_type: "text/css",
         }],
         resources: writer.resources,
@@ -1229,6 +1397,26 @@ pub fn read(input: &Path, opts: &Options) -> Result<Publication> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn section_starts_follow_section_properties_and_share_adjacent_manual_breaks() {
+        let xml = format!(
+            r#"<w:body xmlns:w="{WORD}">
+                <w:p><w:pPr><w:sectPr/></w:pPr></w:p>
+                <w:p><w:pPr><w:sectPr><w:type w:val="continuous"/></w:sectPr></w:pPr></w:p>
+                <w:p><w:r><w:br w:type="page"/></w:r></w:p>
+                <w:p><w:pPr><w:sectPr><w:type w:val="oddPage"/></w:sectPr></w:pPr></w:p>
+                <w:p><w:r><w:t>Next page</w:t></w:r></w:p>
+                <w:sectPr/>
+            </w:body>"#
+        );
+        let doc = Document::parse(&xml).unwrap();
+        let body = doc.root_element();
+        let starts = section_page_starts(body);
+        let ends: Vec<_> = body.children().filter(|node| word(*node, "p")).collect();
+        assert_eq!(starts.len(), 1);
+        assert!(starts.get(&ends[1].id()) == Some(&PageStart::Odd));
+    }
 
     #[test]
     fn word_direction_follows_style_inheritance_and_direct_overrides() {
