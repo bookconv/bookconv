@@ -1,0 +1,34 @@
+{
+  "baseline_commit": "57adfe814b4c124037730bf7b8a02c861e18b0a9",
+  "baseline_build_commit": "20fbac4c1170d4274ce9d6a0eaffab3d3e922a71",
+  "candidate_commit": "651bed6ecc4147937e9154d7837c405f71267d6a",
+  "baseline_binary_sha256": "271939369c5d62c96e2746b624d2c784a4e93fa7565f460ba2793b23d1b02ba5",
+  "candidate_binary_sha256": "19f6fb7203c9b5632598bced14f9cafcd59cf5cc2c909c9d51185a931030cc77",
+  "manifest_sha256": {
+    "corpus/manifest.csv": "0430d8e9cc769ca541b400b50d48bbc0379765087e64a532bb8370d37bc30870",
+    "bench/complex/manifest.csv": "92dc99d5ef6fed4696d2c42dd7884b53da0e9db2981f2d9e1d4620c12caf8b69"
+  },
+  "calibre": "ebook-convert (calibre 9.20.0)",
+  "calibre_markdown_args": [
+    "--txt-output-formatting",
+    "markdown",
+    "--keep-image-references"
+  ],
+  "calibre_epub_args": [
+    "--epub-version",
+    "3",
+    "--formatting-type",
+    "markdown",
+    "--paragraph-type",
+    "off",
+    "--markdown-extensions",
+    "footnotes,tables,toc,fenced_code,attr_list,def_list"
+  ],
+  "epubcheck": "5.4.0",
+  "book_bytes": {
+    "source": 1156166,
+    "previous_bookconv": 582977,
+    "bookconv": 4549281,
+    "calibre": 12019
+  }
+}
