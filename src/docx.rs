@@ -488,7 +488,7 @@ struct Writer<'a> {
     toc: Vec<TocEntry>,
     heading_levels: Vec<usize>,
     notes: HashMap<(bool, i64), Node<'a, 'a>>,
-    note_order: Vec<(bool, i64, Vec<usize>)>,
+    note_order: Vec<(bool, i64, Vec<usize>, bool)>,
     note_numbers: HashMap<(bool, i64), usize>,
 }
 
@@ -607,7 +607,11 @@ impl Writer<'_> {
         depth: usize,
     ) -> Result<()> {
         ensure!(depth < 128, "DOCX inline nesting exceeds its limit");
+        let mut consumed_mark = None;
         for node in parent.children().filter(Node::is_element) {
+            if consumed_mark == Some(node) {
+                continue;
+            }
             if word(node, "r") {
                 let mut run = style;
                 if let Some(p) = child(node, "rPr") {
@@ -644,7 +648,15 @@ impl Writer<'_> {
                             .any(|n| word(n, "footnote") || word(n, "endnote"))
                     })
                 {
-                    self.note_reference((word(node, "endnoteReference"), id), out);
+                    let key = (word(node, "endnoteReference"), id);
+                    let mark = attr(node, "customMarkFollows")
+                        .filter(|value| matches!(*value, "1" | "true" | "on"))
+                        .and_then(|_| node.next_sibling_element())
+                        .filter(|text| word(*text, "t") && text.text().is_some_and(|value| !value.is_empty()));
+                    if self.notes.contains_key(&key) {
+                        self.note_reference(key, mark.and_then(|node| node.text()), out);
+                        consumed_mark = mark;
+                    }
                 }
             } else if word(node, "hyperlink") {
                 let link = relation_attr(node, "id")
@@ -694,20 +706,18 @@ impl Writer<'_> {
         }
     }
 
-    fn note_reference(&mut self, key: (bool, i64), out: &mut String) {
-        if !self.notes.contains_key(&key) {
-            return;
-        }
+    fn note_reference(&mut self, key: (bool, i64), label: Option<&str>, out: &mut String) {
         let index = *self.note_numbers.entry(key).or_insert_with(|| {
             let (endnote, id) = key;
-            self.note_order.push((endnote, id, Vec::new()));
+            self.note_order.push((endnote, id, Vec::new(), label.is_some()));
             self.note_order.len() - 1
         });
         let references = &mut self.note_order[index].2;
         let reference = references.len() + 1;
         references.push(reference);
         let number = index + 1;
-        write!(out, "<sup><a epub:type=\"noteref\" href=\"#note-{number}\" id=\"note-{number}-ref-{reference}\">{number}</a></sup>").unwrap();
+        let label = label.map_or_else(|| number.to_string(), xml_escape);
+        write!(out, "<sup><a epub:type=\"noteref\" href=\"#note-{number}\" id=\"note-{number}-ref-{reference}\">{label}</a></sup>").unwrap();
     }
 
     fn render_notes(
@@ -720,7 +730,7 @@ impl Writer<'_> {
         let main_links = std::mem::take(&mut self.links);
         let mut by_kind = [(false, footnotes), (true, endnotes)];
         for (kind, relationships) in &mut by_kind {
-            if !references.iter().any(|(endnote, _, _)| endnote == kind) {
+            if !references.iter().any(|(endnote, _, _, _)| endnote == kind) {
                 continue;
             }
             self.links = std::mem::take(relationships);
@@ -730,18 +740,17 @@ impl Writer<'_> {
                 ("Footnotes", "footnote")
             };
             write!(out, "<section><h2>{label}</h2>").unwrap();
-            for (index, (_, id, backlinks)) in references
+            for (index, (_, id, backlinks, custom)) in references
                 .iter()
                 .enumerate()
-                .filter(|(_, (endnote, _, _))| endnote == kind)
+                .filter(|(_, (endnote, _, _, _))| endnote == kind)
             {
                 let number = index + 1;
                 let note = self.notes[&(*kind, *id)];
-                write!(
-                    out,
-                    "<aside epub:type=\"{semantic}\" id=\"note-{number}\"><p>{number}.</p>"
-                )
-                .unwrap();
+                write!(out, "<aside epub:type=\"{semantic}\" id=\"note-{number}\">").unwrap();
+                if !custom {
+                    write!(out, "<p>{number}.</p>").unwrap();
+                }
                 self.contents(note, out, false, 0)?;
                 out.push_str("<p>");
                 for reference in backlinks {

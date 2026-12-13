@@ -1,14 +1,15 @@
+use super::notes::{self, Kind, Reference};
 use super::styles::{PageStyles, Stylesheets};
 use super::{anchor, body, Content, Export, Page, SVG};
 use crate::epub::{destination, parse_xml, Destination};
 use crate::util::xml_escape;
 use anyhow::{ensure, Context, Result};
 use roxmltree::Node;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fmt::Write;
 
 const WORD: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
-const DRAW: &str = "http://schemas.openxmlformats.org/drawingml/2006/main";
+pub(super) const DRAW: &str = "http://schemas.openxmlformats.org/drawingml/2006/main";
 
 fn tag<'a>(node: Node<'a, '_>) -> &'a str {
     node.tag_name().name()
@@ -195,6 +196,9 @@ struct Renderer<'a, 'b> {
     emitted: HashSet<usize>,
     path: &'a str,
     styles: PageStyles,
+    in_note: bool,
+    references: HashMap<Destination, Vec<Reference>>,
+    next_note_id: usize,
 }
 
 impl Renderer<'_, '_> {
@@ -215,6 +219,88 @@ impl Renderer<'_, '_> {
         if let Some(fragment) = anchor(node) {
             self.mark(fragment, p);
         }
+    }
+
+    fn note_reference(&mut self, node: Node<'_, '_>, p: &mut Paragraph, font: Font) -> bool {
+        if self.in_note {
+            return false;
+        }
+        let Some(target) = notes::target(node, self.path) else {
+            return false;
+        };
+        let Some(&kind) = self.export.notes.get(&target) else {
+            return false;
+        };
+        let id = self.next_note_id;
+        self.next_note_id += 1;
+        let label = notes::label(node);
+        if std::mem::take(&mut p.pending_space) {
+            p.runs
+                .push_str(r#"<w:r><w:t xml:space="preserve"> </w:t></w:r>"#);
+        }
+        font.with_tag("sup").run(&mut p.runs);
+        let tag = kind.tag();
+        write!(p.runs, r#"<w:{tag}Reference w:id="{id}""#).unwrap();
+        if label.is_empty() {
+            p.runs.push_str("/>");
+        } else {
+            write!(
+                p.runs,
+                r#" w:customMarkFollows="1"/><w:t>{}</w:t>"#,
+                xml_escape(&label)
+            )
+            .unwrap();
+        }
+        p.runs.push_str("</w:r>");
+        p.started = true;
+        self.references
+            .entry(target)
+            .or_default()
+            .push(Reference { id, kind, label });
+        true
+    }
+
+    fn note(&mut self, node: Node<'_, '_>, reference: &Reference) -> Result<String> {
+        let mut mark = Paragraph::default();
+        self.anchor(node, &mut mark);
+        let label_in_text = !reference.label.is_empty()
+            && node
+                .descendants()
+                .filter(Node::is_text)
+                .find_map(|node| node.text()?.split_whitespace().next())
+                .is_some_and(|first| first == reference.label);
+        if !label_in_text {
+            Font::default().with_tag("sup").run(&mut mark.runs);
+            if reference.label.is_empty() {
+                write!(mark.runs, "<w:{}Ref/>", reference.kind.tag()).unwrap();
+            } else {
+                write!(mark.runs, "<w:t>{}</w:t>", xml_escape(&reference.label)).unwrap();
+            }
+            mark.runs
+                .push_str(r#"</w:r><w:r><w:t xml:space="preserve"> </w:t></w:r>"#);
+        }
+
+        let mut text = String::new();
+        let mut paragraph = Paragraph::default();
+        for child in node.children() {
+            self.walk(child, &mut paragraph, &mut text, Font::default(), 0)?;
+        }
+        paragraph.flush(&mut text, false);
+        if let Some(end) = text
+            .strip_prefix("<w:p>")
+            .and_then(|body| body.find("</w:pPr>"))
+        {
+            text.insert_str("<w:p>".len() + end + "</w:pPr>".len(), &mark.runs);
+        } else {
+            let mut first = String::new();
+            mark.flush(&mut first, true);
+            text.insert_str(0, &first);
+        }
+        let tag = reference.kind.tag();
+        Ok(format!(
+            r#"<w:{tag} w:id="{}">{text}</w:{tag}>"#,
+            reference.id
+        ))
     }
 
     fn href(&mut self, href: &str) -> Option<String> {
@@ -371,6 +457,17 @@ impl Renderer<'_, '_> {
         if !node.is_element() || hidden(node) {
             return Ok(());
         }
+        if !self.in_note
+            && !self.export.notes.is_empty()
+            && anchor(node).is_some_and(|id| {
+                self.export.notes.contains_key(&Destination {
+                    path: self.path.to_owned(),
+                    fragment: id.to_owned(),
+                })
+            })
+        {
+            return Ok(());
+        }
         let name = tag(node);
         let font = font.with_tag(name);
         if self.drop_cap(node, p, font)? {
@@ -397,6 +494,9 @@ impl Renderer<'_, '_> {
             }
             "a" => {
                 self.anchor(node, p);
+                if self.note_reference(node, p, font) {
+                    return Ok(());
+                }
                 let link = (!p.inside_link)
                     .then(|| node.attribute("href").and_then(|href| self.href(href)))
                     .flatten();
@@ -720,7 +820,12 @@ fn is_block(name: &str) -> bool {
     )
 }
 
-pub(super) fn document(pages: &[Page], export: &mut Export<'_>) -> Result<String> {
+pub(super) struct Document {
+    pub(super) main: String,
+    pub(super) notes: Vec<(Kind, String)>,
+}
+
+pub(super) fn document(pages: &[Page], export: &mut Export<'_>) -> Result<Document> {
     let mut out = format!(
         concat!(
             r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
@@ -736,6 +841,9 @@ pub(super) fn document(pages: &[Page], export: &mut Export<'_>) -> Result<String
         emitted: HashSet::new(),
         path: "",
         styles: PageStyles::default(),
+        in_note: false,
+        references: HashMap::new(),
+        next_note_id: 1,
     };
     let mut previous_raster = false;
     for (index, page) in pages.iter().enumerate() {
@@ -777,5 +885,54 @@ pub(super) fn document(pages: &[Page], export: &mut Export<'_>) -> Result<String
         );
     }
     out.push_str(r#"<w:sectPr><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720" w:gutter="0"/></w:sectPr></w:body></w:document>"#);
-    Ok(out)
+    let mut notes = Vec::new();
+    let mut note_bytes = 0usize;
+    let mut paths: HashSet<_> = renderer
+        .references
+        .keys()
+        .map(|target| target.path.clone())
+        .collect();
+    renderer.in_note = true;
+    for page in pages {
+        if !paths.remove(&page.path) {
+            continue;
+        }
+        let Content::Markup(text) = &page.content else {
+            continue;
+        };
+        let tree = parse_xml(text)?;
+        let root = body(&tree).context("missing chapter body")?;
+        renderer.path = &page.path;
+        renderer.styles = sheets.page(tree.root_element(), &page.path, renderer.export.book);
+        for node in root.descendants().filter(Node::is_element) {
+            let Some(id) = anchor(node) else { continue };
+            let target = Destination {
+                path: page.path.clone(),
+                fragment: id.to_owned(),
+            };
+            if let Some(references) = renderer.references.remove(&target) {
+                for reference in references {
+                    let text = renderer.note(node, &reference)?;
+                    note_bytes += text.len();
+                    ensure!(
+                        note_bytes <= 256 << 20,
+                        "DOCX note markup exceeds the size limit"
+                    );
+                    notes.push((reference.kind, reference.id, text));
+                }
+            }
+        }
+    }
+    notes.sort_by_key(|(kind, id, _)| (*kind, *id));
+    let mut parts = Vec::new();
+    for (kind, _, text) in notes {
+        if parts.last().is_none_or(|(previous, _)| *previous != kind) {
+            parts.push((kind, String::new()));
+        }
+        parts.last_mut().unwrap().1.push_str(&text);
+    }
+    Ok(Document {
+        main: out,
+        notes: parts,
+    })
 }

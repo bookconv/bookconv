@@ -163,3 +163,109 @@ fn epub_to_docx_preserves_editable_structure_and_assets() {
     assert_eq!(reopened.language, "fr-CA");
     assert_eq!(reopened.toc.len(), 2);
 }
+
+#[test]
+fn epub_notes_become_native_word_footnotes_and_endnotes() {
+    let dir = tempfile::tempdir().unwrap();
+    let epub = dir.path().join("notes.epub");
+    let output = dir.path().join("notes.docx");
+    let container = r#"<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>"#;
+    let package = r#"<package xmlns="http://www.idpf.org/2007/opf" version="3.0"><metadata/><manifest>
+    <item id="first" href="a.xhtml" media-type="application/xhtml+xml"/>
+    <item id="notes" href="notes.xhtml" media-type="application/xhtml+xml"/>
+    <item id="art" href="art.png" media-type="image/png"/>
+    </manifest><spine><itemref idref="first"/><itemref idref="notes" linear="no"/></spine></package>"#;
+    let chapter = r##"<html xmlns="http://www.w3.org/1999/xhtml" xmlns:e="http://www.idpf.org/2007/ops"><body>
+    <p>One<a id="ref" e:type="noteref" href="notes.xhtml#foot">*</a>, again<a role="doc-noteref" href="notes.xhtml#foot">†</a>.
+    Two<a role="doc-noteref" href="notes.xhtml#end">a</a>. <a e:type="noteref" href="notes.xhtml#missing">Unresolved note</a>.</p>
+    </body></html>"##;
+    let notes = r##"<html xmlns="http://www.w3.org/1999/xhtml" xmlns:e="http://www.idpf.org/2007/ops"><body>
+    <aside e:type="footnote" id="foot" hidden="hidden"><p><em>Footnote body</em> with <img src="art.png" alt="Art"/> and
+    <a href="https://example.org/">an external link</a>. <a href="a.xhtml#ref">Return</a></p></aside>
+    <div role="doc-endnote" id="end"><p>Endnote body.</p></div>
+    <aside e:type="footnote" id="unused"><p>Unreferenced note.</p></aside>
+    </body></html>"##;
+    let mut zip = ZipWriter::new(File::create(&epub).unwrap());
+    for (name, bytes) in [
+        ("META-INF/container.xml", container.as_bytes()),
+        ("book.opf", package.as_bytes()),
+        ("a.xhtml", chapter.as_bytes()),
+        ("notes.xhtml", notes.as_bytes()),
+        ("art.png", PNG),
+    ] {
+        zip.start_file(name, SimpleFileOptions::default()).unwrap();
+        zip.write_all(bytes).unwrap();
+    }
+    zip.finish().unwrap();
+
+    convert_file(&epub, &output, &Options::default()).unwrap();
+    let mut zip = ZipArchive::new(File::open(&output).unwrap()).unwrap();
+    let main = member(&mut zip, "word/document.xml");
+    assert!(!main.contains("Footnote body"));
+    assert!(!main.contains("Endnote body"));
+    assert!(main.contains("Unreferenced note."));
+    assert!(main.contains("Unresolved note"));
+    let root = Document::parse(&main).unwrap();
+    for (kind, expected) in [("footnote", vec!["*", "†"]), ("endnote", vec!["a"])] {
+        let content = member(&mut zip, &format!("word/{kind}s.xml"));
+        let doc = Document::parse(&content).unwrap();
+        let name = format!("{kind}Reference");
+        let refs: Vec<_> = root
+            .descendants()
+            .filter(|node| node.has_tag_name(name.as_str()))
+            .collect();
+        assert_eq!(refs.len(), expected.len());
+        for (reference, label) in refs.into_iter().zip(expected) {
+            assert_eq!(reference.attribute((WORD, "customMarkFollows")), Some("1"));
+            assert_eq!(
+                reference
+                    .next_sibling_element()
+                    .and_then(|node| node.text()),
+                Some(label)
+            );
+            let id = reference.attribute((WORD, "id")).unwrap();
+            let note = doc
+                .descendants()
+                .find(|node| node.attribute((WORD, "id")) == Some(id))
+                .unwrap();
+            let text: String = note
+                .descendants()
+                .filter(|node| node.has_tag_name("t"))
+                .filter_map(|node| node.text())
+                .collect();
+            if kind == "footnote" {
+                assert!(text.contains("Footnote body with"));
+                assert!(note.descendants().any(|node| node.has_tag_name("drawing")));
+                assert_eq!(
+                    note.descendants()
+                        .filter(|node| node.has_tag_name("hyperlink"))
+                        .count(),
+                    2
+                );
+                let rels = member(&mut zip, "word/_rels/footnotes.xml.rels");
+                assert!(rels.contains("https://example.org/"));
+                assert!(rels.contains("media/image1.png"));
+            } else {
+                assert!(text.contains("Endnote body."));
+            }
+        }
+    }
+
+    let reopened = docx::read(&output, &Options::default()).unwrap();
+    assert!(reopened
+        .parts
+        .iter()
+        .any(|chapter| chapter.xhtml.contains("Footnote body")));
+    assert!(reopened
+        .parts
+        .iter()
+        .any(|chapter| chapter.xhtml.contains("Endnote body")));
+    let imported = reopened
+        .parts
+        .iter()
+        .map(|section| section.xhtml.as_str())
+        .collect::<String>();
+    assert!(imported.contains(r#"id="note-1-ref-1">*</a>"#));
+    assert!(imported.contains(r#"id="note-2-ref-1">†</a>"#));
+    assert!(imported.contains(r#"id="note-3-ref-1">a</a>"#));
+}

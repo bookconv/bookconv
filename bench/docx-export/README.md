@@ -33,9 +33,24 @@ Bookconv places a CSS illustrated initial next to the rest of its word as a Word
 For JPEGs stored directly in the EPUB spine, the Word export places one centered drawing in each image-page paragraph and inserts page boundaries between them. Bookconv retained **22/22** images in order and without re-encoding across *Haruko* and *Page Blanche*. Both rebuilt DOCX files passed Open XML SDK validation. Calibre 9.20.0 removed the JPEGs from the spine and then reported an empty spine on both inputs. Across the 47 available complex corpus EPUBs, the other 45 normalized Word packages matched the previous build. This check measures image bytes, drawing order, and Word page-break elements. [Image-page audit](artwork/spine-images.csv) · [Conversion exits and validator results](artwork/spine-conversions.csv) · [Complex corpus comparison](artwork/complex-packages.csv)
 
 
-The audit independently parsed the main Word XML part, joined runs within paragraphs, normalized words, and compared the resulting sequence with visible XHTML text in the EPUB spine. It also compared unique manifest image SHA-256 hashes against DOCX media bytes and checked every emitted bookmark and external relationship reference. Reference images include unreferenced raster files and standalone SVG files. The Word text counts include generated text in the main document, such as Calibre’s inserted table of contents. Native note parts are separate from the main document. Word pagination, on-screen layout, and native note placement remain unmeasured.
+The audit independently parsed the main Word XML part, joined runs within paragraphs, normalized words, and compared the resulting sequence with visible XHTML text in the EPUB spine. It also compared unique manifest image SHA-256 hashes against DOCX media bytes and checked every emitted bookmark and external relationship reference. Reference images include unreferenced raster files and standalone SVG files. The Word text counts include generated text in the main document, such as Calibre’s inserted table of contents. The notes audit below reads the native note parts separately. Word pagination and on-screen layout remain unmeasured.
 
 The included validator runs Microsoft’s Open XML SDK 3.3.0 against Bookconv’s exported files. An authored fixture exercises native list formats, merged table cells, linked chapters, and accessible artwork. The fixture and a Gutenberg specimen also reopened through macOS `textutil` and exposed their text.
+
+### Native footnotes and endnotes
+
+Bookconv exports linked EPUB notes with explicit EPUB or ARIA semantics as native Word footnotes and endnotes. Each source reference gets its own Word note, with the source marker preserved even when several references share one EPUB destination. [Word note elements](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.wordprocessing.footnote?view=openxml-3.0.1) · [Word custom reference marks](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.wordprocessing.footnoteendnotereferencetype.custommarkfollows?view=openxml-3.0.1)
+
+| Measure across nine EPUBs | Bookconv | Calibre 9.20.0 | Previous Bookconv |
+|---|---:|---:|---:|
+| Native Word footnote references (50 in source) | 50 | 282 | 0 |
+| Native Word endnote references (250 in source) | 250 | 0 | 0 |
+| Source references with matching note body, type, and marker | 300/300 | 32/300 | 0/300 |
+| Books with every note matching in source order | 9/9 | 2/9 | 0/9 |
+
+The nine inputs contain every typed note reference resolving to a typed note body among the 347 available EPUBs in the Gutenberg and complex corpora. Across five editions of *The Waste Land*, Bookconv exported all 250 references as endnotes, while Calibre exported them as footnotes. The two Georgia samples contained 48 source reference occurrences, and Bookconv emitted 48 native references to Calibre’s 30. Both reproduced the two *Moby Dick* references. The audit normalizes whitespace and checks each note’s full body text, type, and visible reference marker. [Bookconv results](notes/bookconv.csv) · [Calibre results](notes/calibre.csv) · [Previous Bookconv results](notes/baseline.csv)
+
+Microsoft Open XML SDK 3.3.0 reported zero errors in all nine Bookconv DOCX files. Both Bookconv builds converted all 347 available inputs. The other 338 DOCX packages matched entry by entry after normalizing the creation and modification timestamps. Two Wikisource files in the manifest were unavailable for this run. [Validation](notes/openxml.csv) · [Corpus comparison and source hashes](notes/corpus.csv) · [Run metadata](notes/run.json)
 
 ## Reproduce
 
@@ -61,3 +76,10 @@ python3 -B bench/docx-export/audit_spine_images.py \
 ```
 
 [Artwork run metadata and binary hashes](artwork/run.json)
+
+
+For the note comparison, convert the nine EPUBs listed in the [results](notes/bookconv.csv) with each converter. Keep each converter’s DOCX files in a separate directory and preserve the source basenames.
+
+```sh
+python3 -B bench/docx-export/audit_notes.py corpus/complex/epub REBUILT_DOCX_DIR
+```
