@@ -19,6 +19,13 @@ fn fixture(path: &Path) {
     <h1 id="start">Field notes</h1>
     <p>A <strong>bold</strong> line with <a href="b.xhtml#caf%C3%A9">a local link</a> and <a href="https://example.org/?a=1&amp;b=2">an external link</a>.</p>
     <ol start="3"><li><p>Third</p><ul><li>Inside</li></ul></li><li>Fourth</li></ol>
+    <ol class="chapter-list" type="a" reversed="reversed" start="5">
+      <li>Fifth marker</li><li class="no-marker">Silent fourth</li><li><p>Third marker</p></li>
+      <li value="8" style="list-style-type: upper-alpha">Eighth marker</li><li>Seventh marker</li>
+    </ol>
+    <ol type="a" start="26"><li>Z marker</li><li>AA marker</li><li>AB marker</li></ol>
+    <ol type="I" reversed="reversed"><li>II marker</li><li>I marker</li></ol>
+    <ul style="list-style: outside circle"><li>Circle marker</li></ul>
     <table><thead><tr><th colspan="2">Observations</th></tr></thead><tbody>
     <tr><td rowspan="2">Date</td><td>Morning</td></tr><tr><td>Evening</td></tr></tbody></table>
     <figure><img src="art.png" alt="The river at dawn"/><figcaption>The shoreline <a href="art.png">Full page</a></figcaption></figure>
@@ -38,7 +45,7 @@ line  two</pre><p hidden="hidden">Hidden note</p></body></html>"##;
         ("a.xhtml", first.as_bytes()),
         ("b.xhtml", second.as_bytes()),
         ("art.png", PNG),
-        ("css/illustrations.css", b".ornament { background: url(../art.png) no-repeat; } .missing { background-image: url(../missing.png); } .initial { display: none; }"),
+        ("css/illustrations.css", b".ornament { background: url(../art.png) no-repeat; } .missing { background-image: url(../missing.png); } .initial { display: none; } .chapter-list { list-style-type: upper-roman !important; } .chapter-list > .no-marker { list-style: none !important; }"),
     ] {
         zip.start_file(name, SimpleFileOptions::default()).unwrap();
         zip.write_all(bytes).unwrap();
@@ -148,6 +155,52 @@ fn epub_to_docx_preserves_editable_structure_and_assets() {
     let spacing = member(&mut archive, "word/numbering.xml");
     assert!(spacing.contains(r#"<w:start w:val="3"/>"#));
     assert!(spacing.contains(r#"<w:numFmt w:val="bullet"/>"#));
+    let numbering = Document::parse(&spacing).unwrap();
+    for (item, start, format, label) in [
+        ("Fifth marker", "5", "upperRoman", "%1."),
+        ("Silent fourth", "4", "none", ""),
+        ("Third marker", "3", "upperRoman", "%1."),
+        ("Eighth marker", "8", "upperLetter", "%1."),
+        ("Seventh marker", "7", "upperRoman", "%1."),
+        ("Z marker", "26", "lowerLetter", "%1."),
+        ("AA marker", "27", "decimal", "aa."),
+        ("AB marker", "28", "decimal", "ab."),
+        ("II marker", "2", "upperRoman", "%1."),
+        ("I marker", "1", "upperRoman", "%1."),
+        ("Circle marker", "1", "bullet", "◦"),
+    ] {
+        let paragraph = document
+            .descendants()
+            .find(|node| node.has_tag_name("t") && node.text() == Some(item))
+            .unwrap()
+            .ancestors()
+            .find(|node| node.has_tag_name("p"))
+            .unwrap();
+        let id = |node: roxmltree::Node<'_, '_>, tag| {
+            node.descendants()
+                .find(|node| node.has_tag_name(tag))
+                .and_then(|node| node.attribute((WORD, "val")))
+                .map(str::to_owned)
+        };
+        let num_id = id(paragraph, "numId").expect(item);
+        let num = numbering
+            .descendants()
+            .find(|node| {
+                node.has_tag_name("num") && node.attribute((WORD, "numId")) == Some(&num_id)
+            })
+            .unwrap();
+        let abstract_id = id(num, "abstractNumId").unwrap();
+        let definition = numbering
+            .descendants()
+            .find(|node| {
+                node.has_tag_name("abstractNum")
+                    && node.attribute((WORD, "abstractNumId")) == Some(&abstract_id)
+            })
+            .unwrap();
+        assert_eq!(id(definition, "start").as_deref(), Some(start), "{item}");
+        assert_eq!(id(definition, "numFmt").as_deref(), Some(format), "{item}");
+        assert_eq!(id(definition, "lvlText").as_deref(), Some(label), "{item}");
+    }
     let rels = member(&mut archive, "word/_rels/document.xml.rels");
     assert!(rels.contains("https://example.org/?a=1&amp;b=2"));
 

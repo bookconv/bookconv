@@ -1,8 +1,8 @@
-//! Read the screen styles used by illustrated drop capitals.
+//! Read the screen styles used by Word export.
 
 use super::{Book, CHAPTER_LIMIT};
 use crate::epub::destination;
-use crate::mdexport::{visibility, Backgrounds};
+use crate::mdexport::{list_style::Marker, visibility, Backgrounds};
 use roxmltree::Node;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -17,6 +17,11 @@ impl PageStyles {
     fn apply(&mut self, background: &Backgrounds, sheet: &Arc<visibility::Sheet>) {
         self.backgrounds.extend(background);
         self.visibility.push(Arc::clone(sheet));
+    }
+
+    pub(super) fn marker(&self, node: Node<'_, '_>) -> Option<Marker> {
+        visibility::list_marker(node, self.visibility.iter().map(Arc::as_ref))
+            .or_else(|| node.attribute("type").and_then(Marker::html))
     }
 
     pub(super) fn drop_cap<'a, 'input>(
@@ -71,7 +76,13 @@ type Sheet = (Backgrounds, Arc<visibility::Sheet>);
 fn stylesheet(css: &str, path: &str) -> Sheet {
     let mut background = Backgrounds::default();
     background.add_css(css, path);
-    (background, Arc::new(visibility::Sheet::parse(css)))
+    (
+        background,
+        Arc::new(visibility::Sheet::parse_with_markers(
+            css,
+            css.to_ascii_lowercase().contains("list-style"),
+        )),
+    )
 }
 
 pub(super) struct Stylesheets {
@@ -95,15 +106,16 @@ impl Stylesheets {
     pub(super) fn page(&mut self, root: Node<'_, '_>, path: &str, book: &mut Book) -> PageStyles {
         let mut result = PageStyles::default();
         if !root.descendants().any(|node| {
-            node.has_tag_name("span")
-                && node
-                    .parent_element()
-                    .is_some_and(|parent| parent.has_tag_name("span"))
-                && only_child(node)
-                    .filter(Node::is_text)
-                    .and_then(|text| text.text())
-                    .and_then(|text| crate::plain::isolated_initial(text.trim()))
-                    .is_some()
+            matches!(node.tag_name().name(), "ol" | "ul")
+                || node.has_tag_name("span")
+                    && node
+                        .parent_element()
+                        .is_some_and(|parent| parent.has_tag_name("span"))
+                    && only_child(node)
+                        .filter(Node::is_text)
+                        .and_then(|text| text.text())
+                        .and_then(|text| crate::plain::isolated_initial(text.trim()))
+                        .is_some()
         }) {
             return result;
         }

@@ -1,6 +1,6 @@
 //! Apply static visibility and verse layout before Markdown export.
 
-use super::{verse, writing};
+use super::{list_style, verse, writing};
 
 use cssparser::{
     parse_important, AtRuleParser, CowRcStr, DeclarationParser, ParseError, Parser, ParserInput,
@@ -281,6 +281,7 @@ struct Rule {
     display: Option<Display>,
     verse_layout: std::sync::Arc<str>,
     writing: writing::Declarations,
+    list_marker: Option<(list_style::Marker, bool)>,
 }
 
 pub(crate) struct Sheet(Vec<Rule>);
@@ -293,7 +294,11 @@ pub(crate) fn screen_media(media: &str) -> bool {
             .any(|value| value.eq_ignore_ascii_case("all") || value.eq_ignore_ascii_case("screen"))
 }
 
-struct SheetParser(u8, bool);
+struct SheetParser {
+    depth: u8,
+    writing: bool,
+    list_markers: bool,
+}
 
 impl<'i> AtRuleParser<'i> for SheetParser {
     type Prelude = ();
@@ -307,7 +312,7 @@ impl<'i> AtRuleParser<'i> for SheetParser {
     ) -> Result<(), ParseError<'i, ()>> {
         let start = input.position();
         while input.next().is_ok() {}
-        if self.0 < 8 && name.eq_ignore_ascii_case("media") && screen_media(input.slice_from(start))
+        if self.depth < 8 && name.eq_ignore_ascii_case("media") && screen_media(input.slice_from(start))
         {
             Ok(())
         } else {
@@ -321,7 +326,11 @@ impl<'i> AtRuleParser<'i> for SheetParser {
         _: &ParserState,
         input: &mut Parser<'i, 't>,
     ) -> Result<Vec<Rule>, ParseError<'i, ()>> {
-        Ok(StyleSheetParser::new(input, &mut Self(self.0 + 1, self.1))
+        let mut parser = Self {
+            depth: self.depth + 1,
+            ..*self
+        };
+        Ok(StyleSheetParser::new(input, &mut parser)
             .flatten()
             .flatten()
             .collect())
@@ -350,13 +359,23 @@ impl<'i> QualifiedRuleParser<'i> for SheetParser {
         let display = display(input);
         input.reset(&start);
         let verse_layout: std::sync::Arc<str> = verse::layout(input).into();
-        let writing = if self.1 {
+        let writing = if self.writing {
             input.reset(&start);
             writing::declarations(input)
         } else {
             writing::Declarations::default()
         };
-        if display.is_none() && verse_layout.is_empty() && writing.is_empty() {
+        let list_marker = if self.list_markers {
+            input.reset(&start);
+            list_style::declarations(input)
+        } else {
+            None
+        };
+        if display.is_none()
+            && verse_layout.is_empty()
+            && writing.is_empty()
+            && list_marker.is_none()
+        {
             return Ok(Vec::new());
         }
         Ok(selectors
@@ -366,6 +385,7 @@ impl<'i> QualifiedRuleParser<'i> for SheetParser {
                 display,
                 verse_layout: verse_layout.clone(),
                 writing,
+                list_marker,
             })
             .collect())
     }
@@ -383,13 +403,42 @@ impl Sheet {
     }
 
     pub(crate) fn parse(css: &str) -> Self {
+        Self::parse_with_markers(css, false)
+    }
+
+    pub(crate) fn parse_with_markers(css: &str, list_markers: bool) -> Self {
         let mut input = ParserInput::new(css);
+        let mut parser = SheetParser {
+            depth: 0,
+            writing: writing::might_contain(css),
+            list_markers,
+        };
         Self(
-            StyleSheetParser::new(&mut Parser::new(&mut input), &mut SheetParser(0, writing::might_contain(css)))
+            StyleSheetParser::new(&mut Parser::new(&mut input), &mut parser)
                 .flatten()
                 .flatten()
                 .collect(),
         )
+    }
+}
+
+pub(crate) fn list_marker<'a>(
+    node: Node<'_, '_>,
+    sheets: impl Iterator<Item = &'a Sheet>,
+) -> Option<list_style::Marker> {
+    let from_sheet = sheets
+        .flat_map(|sheet| &sheet.0)
+        .filter_map(|rule| rule.list_marker.map(|value| (&rule.selector, value)))
+        .filter(|(selector, _)| selector.matches(node, selector.compounds.len() - 1, &mut 256))
+        .max_by_key(|(selector, (_, important))| (*important, selector.specificity))
+        .map(|(_, value)| value);
+    let inline = node.attribute("style").and_then(|css| {
+        let mut input = ParserInput::new(css);
+        list_style::declarations(&mut Parser::new(&mut input))
+    });
+    match (inline, from_sheet) {
+        (Some((marker, true)), _) | (Some((marker, false)), None | Some((_, false))) => Some(marker),
+        (_, from_sheet) => from_sheet.map(|(marker, _)| marker),
     }
 }
 
