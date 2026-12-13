@@ -1,0 +1,14 @@
+{
+  "baseline_commit": "bfa27b1f6b694e0a100bea0cadaefbf6de85adb9",
+  "baseline_build_commit": "bf705cab90c9d6f1dff73bc68c55d89ccd11ebb2",
+  "candidate_commit": "b53c309cc3adf4843bf6cd06325e17fa3699288c",
+  "baseline_binary_sha256": "04ac3b01973164ec5feee3099b73f8a2a3bc0d0618362906fd9d1bf085c70283",
+  "candidate_binary_sha256": "bea37fa06fec8005d99c6a575112518dde83c3f8429291bcb6520b68967b0b73",
+  "manifest_sha256": {
+    "corpus/manifest.csv": "0430d8e9cc769ca541b400b50d48bbc0379765087e64a532bb8370d37bc30870",
+    "bench/complex/manifest.csv": "92dc99d5ef6fed4696d2c42dd7884b53da0e9db2981f2d9e1d4620c12caf8b69"
+  },
+  "calibre": "ebook-convert (calibre 9.20.0)",
+  "calibre_run": "../markdown-tables/run.json",
+  "epubcheck": "5.4.0"
+}
