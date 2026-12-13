@@ -152,6 +152,23 @@ All five changed Bookconv EPUBs passed EPUBCheck 5.4.0 with zero errors or warni
 
 To reproduce, use the [Markdown round-trip procedure](#tables-through-markdown) with the five books listed in the Chromium results. After installing Chrome and running `npm --prefix web ci`, invoke `node bench/complex/render_direction.mjs --writing-mode SOURCE.epub BOOKCONV.epub CALIBRE.epub` for each book.
 
+### Print-page navigation through Markdown
+
+Bookconv reads the EPUB 3 navigation document’s page list and falls back to the EPUB 2 NCX page list. The Markdown front matter stores each label and its anchor in source order. Rebuilding the EPUB creates a page-list navigation section whose links point to the rebuilt chapters. An authored test checks duplicate source IDs across chapters, a page break inside running text, an image page’s original bytes, and the EPUB 2 fallback. [EPUB 3.3 page navigation](https://www.w3.org/TR/epub-33/#sec-nav-pagelist)
+
+| Measurement | Bookconv | Calibre 9.20.0 |
+| --- | ---: | ---: |
+| Completed complex Markdown round trips | 11/11 | 9/11 |
+| Ordered page labels with resolving targets on the nine paired conversions | 454/454 | 0/454 |
+| Semantic page-break markers with matching labels on the nine paired conversions | 396/396 | 0/396 |
+| Completed complex outputs with zero EPUBCheck errors or warnings | 11/11 | 0/9 |
+
+Across all eleven complex inputs, Bookconv preserved **476/476** ordinary page links. Seven additional links in the Georgia CFI edition target text offsets through EPUB Canonical Fragment Identifiers. Those links remain unsupported through Markdown. Two image-spine inputs failed during Calibre’s Markdown export. The audit checks ordered labels, link resolution, and marker-label counts. The authored fixture checks the local position of an inline marker and an image target. [Bookconv results](results/page-navigation/candidate.csv) · [Previous Bookconv results](results/page-navigation/baseline.csv) · [Calibre results](results/page-navigation/calibre.csv) · [Input hashes and conversion exits](results/page-navigation/exits.csv)
+
+All 347 available corpus books completed the Bookconv round trip. The run compared Markdown bytes and all rebuilt ZIP entries after normalizing the package timestamp. The 268 matching books shared the previous output. The 69 changed Gutenberg books preserved **15,422/15,422** page labels in order with resolving targets. All 79 changed EPUBs passed EPUBCheck 5.4.0 with zero errors or warnings. Two pinned Wikisource inputs were unavailable. [Corpus comparison](results/page-navigation/corpus.csv) · [Gutenberg audit](results/page-navigation/gutenberg.csv) · [EPUBCheck results](results/page-navigation/epubcheck.csv)
+
+To reproduce, follow the [Markdown round-trip procedure](#tables-through-markdown), then run `python3 bench/complex/audit_page_navigation.py SOURCE_DIR REBUILT_DIR` for each set of rebuilt EPUBs. [Converter options and fingerprints](results/page-navigation/run.json)
+
 ### MathML and ruby through Markdown
 
 Bookconv keeps MathML equations and ruby annotations as inline HTML in Markdown and rebuilds them as namespaced EPUB content. The authored test also checks a link across chapters to an equation, literal TeX punctuation, and a ruby reading with fallback parentheses.

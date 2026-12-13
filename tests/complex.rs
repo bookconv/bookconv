@@ -22,7 +22,7 @@ const PNG: &[u8] = &[
 ];
 
 /// Write a minimal EPUB 3 from (file name, media type, bytes) entries. The
-/// spine follows entry order; entries under `img/` are resources only.
+/// spine follows entry order, excluding images under `img/` and navigation resources.
 fn write_epub(path: &Path, entries: &[(&str, &str, &[u8])]) {
     write_epub_with_spine(path, entries, "");
 }
@@ -36,11 +36,12 @@ fn write_epub_with_spine(path: &Path, entries: &[(&str, &str, &[u8])], spine_att
     zip.write_all(br#"<?xml version="1.0"?><container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>"#).unwrap();
     let mut opf = String::from(r#"<?xml version="1.0"?><package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="id"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="id">urn:uuid:1</dc:identifier><dc:title>Complex</dc:title><dc:language>en</dc:language></metadata><manifest>"#);
     for (i, (name, media_type, _)) in entries.iter().enumerate() {
-        opf.push_str(&format!(r#"<item id="i{i}" href="{name}" media-type="{media_type}"/>"#));
+        let properties = if *name == "nav.xhtml" { r#" properties="nav""# } else { "" };
+        opf.push_str(&format!(r#"<item id="i{i}" href="{name}" media-type="{media_type}"{properties}/>"#));
     }
     opf.push_str(&format!("</manifest><spine{spine_attributes}>"));
     for (i, (name, _, _)) in entries.iter().enumerate() {
-        if !name.starts_with("img/") {
+        if !name.starts_with("img/") && !matches!(*name, "nav.xhtml" | "toc.ncx") {
             opf.push_str(&format!(r#"<itemref idref="i{i}"/>"#));
         }
     }
@@ -635,4 +636,80 @@ fn vertical_writing_follows_the_active_stylesheet_and_keeps_local_exceptions() {
     assert!(chapters.iter().all(|(_, html)| html.contains("writing-mode:vertical-rl;text-orientation:upright;")));
     assert!(chapters[0].1.contains("text-combine-upright:all!important;"));
     assert!(chapters[1].1.contains("writing-mode:horizontal-tb!important;"));
+}
+
+#[test]
+fn print_page_navigation_survives_markdown_and_back() {
+    const OPS: &str = "http://www.idpf.org/2007/ops";
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("pages.epub");
+    let markdown = dir.path().join("pages.md");
+    let output = dir.path().join("rebuilt.epub");
+    let a = page(r#"<h1>First</h1><p>Before <span epub:type="pagebreak" id="page" title="ii"/> following words.</p>"#);
+    let b = page(r#"<h1>Second</h1><div role="doc-pagebreak" id="page" aria-label="1"></div><p>A new chapter.</p>"#);
+    let nav = page(r#"<nav epub:type="page-list"><ol>
+        <li><a href="a.xhtml#pa%67e">ii &amp; more</a></li>
+        <li><a href="b.xhtml#page">1</a></li>
+        <li><a href="scan.png">Foldout</a></li>
+        <li><a href="b.xhtml#missing">Missing</a></li>
+        </ol></nav>"#);
+    let ncx = br#"<ncx xmlns="http://www.daisy.org/z3986/2005/ncx/"><pageList>
+        <pageTarget><navLabel><text>Legacy label</text></navLabel><content src="b.xhtml#page"/></pageTarget>
+        </pageList></ncx>"#;
+    let mut entries = vec![
+        ("a.xhtml", "application/xhtml+xml", a.as_bytes()),
+        ("scan.png", "image/png", PNG),
+        ("b.xhtml", "application/xhtml+xml", b.as_bytes()),
+        ("toc.ncx", "application/x-dtbncx+xml", ncx.as_slice()),
+    ];
+
+    for prefer_epub3 in [false, true] {
+        if prefer_epub3 {
+            entries.push(("nav.xhtml", "application/xhtml+xml", nav.as_bytes()));
+        }
+        write_epub_with_spine(&source, &entries, r#" toc="i3""#);
+        convert_file(&source, &markdown, &Options::default()).unwrap();
+        let text = std::fs::read_to_string(&markdown).unwrap();
+        assert!(text.contains("page-list:\n"));
+        assert!(text.contains(r#"<span epub:type="pagebreak" id="page" title="ii"></span> following words."#));
+        assert!(text.contains(r#"<div role="doc-pagebreak" id="page-2" aria-label="1"></div>"#));
+        convert_file(&markdown, &output, &Options::default()).unwrap();
+
+        let mut zip = zip::ZipArchive::new(std::fs::File::open(&output).unwrap()).unwrap();
+        let read = |zip: &mut zip::ZipArchive<std::fs::File>, member: &str| {
+            let mut xml = String::new();
+            zip.by_name(member).unwrap().read_to_string(&mut xml).unwrap();
+            xml
+        };
+        let parsing = roxmltree::ParsingOptions { allow_dtd: true, ..Default::default() };
+        let xml = read(&mut zip, "OEBPS/nav.xhtml");
+        let doc = roxmltree::Document::parse_with_options(&xml, parsing).unwrap();
+        let section = doc.descendants().find(|n| n.attribute((OPS, "type")) == Some("page-list")).unwrap();
+        let pages: Vec<_> = section.descendants().filter(|n| n.has_tag_name("a"))
+            .map(|link| (link.text().unwrap(), link.attribute("href").unwrap())).collect();
+        let expected: &[&str] = if prefer_epub3 { &["ii & more", "1", "Foldout"] } else { &["Legacy label"] };
+        assert_eq!(pages.iter().map(|(label, _)| *label).collect::<Vec<_>>(), expected);
+        for (label, href) in pages {
+            let (file, id) = href.split_once('#').unwrap();
+            let chapter = read(&mut zip, &format!("OEBPS/{file}"));
+            let document = roxmltree::Document::parse_with_options(&chapter, parsing).unwrap();
+            let target = document.descendants().find(|n| n.attribute("id") == Some(id)).unwrap();
+            match label {
+                "ii & more" => {
+                    assert_eq!(target.attribute((OPS, "type")), Some("pagebreak"));
+                    assert_eq!(target.next_sibling().and_then(|n| n.text()), Some(" following words."));
+                }
+                "Foldout" => {
+                    let image = document.descendants().skip_while(|node| *node != target)
+                        .skip(1).find(|node| node.has_tag_name("img") || node.has_tag_name("h1")).unwrap();
+                    assert!(image.has_tag_name("img"));
+                    let mut bytes = Vec::new();
+                    let member = format!("OEBPS/{}", image.attribute("src").unwrap());
+                    zip.by_name(&member).unwrap().read_to_end(&mut bytes).unwrap();
+                    assert_eq!(bytes, PNG);
+                }
+                _ => assert_eq!(target.attribute("role"), Some("doc-pagebreak")),
+            }
+        }
+    }
 }

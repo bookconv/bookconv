@@ -1,0 +1,12 @@
+file,status,source_pages,source_resolved,output_pages,output_resolved,ordered_labels_equal,ordered_labels_with_resolved_targets,source_markers,output_markers,matching_marker_labels
+WCAG.epub,converted,21,21,21,21,True,21,21,21,21
+childrens-literature.epub,converted,92,92,92,92,True,92,92,92,92
+georgia-cfi.epub,converted,7,0,0,0,False,0,0,0,0
+georgia-pls-ssml.epub,converted,7,7,7,7,True,7,7,7,7
+haruko-ahl.epub,converted,14,14,14,14,True,14,0,0,0
+haruko-html-jpeg.epub,converted,14,14,14,14,True,14,0,0,0
+haruko-jpeg.epub,converted,14,14,14,14,True,14,0,0,0
+indexing-for-eds-and-auths-3f.epub,converted,149,149,149,149,True,149,138,138,138
+indexing-for-eds-and-auths-3md.epub,converted,149,149,149,149,True,149,138,138,138
+page-blanche-bitmaps-in-spine.epub,converted,8,8,8,8,True,8,0,0,0
+page-blanche.epub,converted,8,8,8,8,True,8,0,0,0
