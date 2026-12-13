@@ -137,6 +137,8 @@ Bookconv restores both branches of the legacy KF8 content switch in the two Heft
 
 All **110 complex Kindle → EPUB conversions** passed EPUBCheck with zero errors after repairing four KF8 editions. Calibre 9.20.0 reported errors in each of those four editions with EPUB 3 and size-based splitting disabled. All **600** pinned Gutenberg Kindle outputs also passed with zero errors or warnings. [Kindle conformance audit](bench/complex/README.md#kf8-source-conformance-repairs)
 
+Across **47 complex EPUB → Markdown → EPUB** round trips, Bookconv preserved all **128 illustrated table grids** and **247 in-table image references**. Calibre’s Markdown round trip preserved none across the 43 paired inputs, which contain all 128 grids. All 47 rebuilt Bookconv EPUBs passed EPUBCheck with zero errors or warnings. [Illustrated table fidelity audit](bench/complex/README.md#illustrated-tables-through-markdown)
+
 The complex-layout audit produced clean EPUBCheck results on **47/47** EPUB → Markdown → EPUB round trips. Chromium matched every pixel in three SVG page comparisons, including a page with embedded regular and italic fonts. [Complex-layout audit](bench/complex/README.md#current-integration)
 
 For the authored SVG fixture, Bookconv kept both vector illustrations byte for byte through HTML and HTMLZ import. Both converters matched the original rendered pixels in Chromium and WebKit. Bookconv passed EPUBCheck on both inputs. [SVG fidelity and conformance](bench/html/vector/)

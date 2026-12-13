@@ -101,6 +101,23 @@ Calibre exported Markdown as text with image references enabled and reimported i
 
 To reproduce the table audit, export each EPUB to Markdown and rebuild it as an EPUB with the original filename in a separate output directory. Use `python3 -B bench/complex/audit_tables.py SOURCE_DIR REBUILT_DIR` to compare the two directories.
 
+### Illustrated tables through Markdown
+
+Bookconv retains illustrated tables as HTML in Markdown. Keeping the cell grid preserves the association between icons and adjacent values, including when the source has no header row and uses explicit empty cells. The audit pairs tables by ordered rows and cells, cell types and spans, normalized cell text, image alternatives, and packaged image SHA-256 hashes. [Audit script](audit_tables.py) · [Run metadata](results/illustrated-tables/run.json)
+
+| Inputs and converter | Completed | Matching illustrated grids | Matching image references inside tables |
+| --- | ---: | ---: | ---: |
+| Complex EPUBs, previous Bookconv | 47/47 | 6/128 | 16/247 |
+| Complex EPUBs, updated Bookconv | 47/47 | 128/128 | 247/247 |
+| Complex EPUBs, Calibre 9.20.0 | 43/47 | 0/128 | 0/247 |
+| Gutenberg EPUBs, updated Bookconv | 300/300 | 65/65 | 85/85 |
+
+All 128 illustrated grids are in the 43 complex titles both tools converted. In the French wine guide, `GhV-oeb-page.epub`, the updated Bookconv preserved all 122 illustrated grids and all 231 image references in their original cells. Both the previous build and Calibre preserved zero illustrated grids in that book. In the fresh Calibre run of the guide, EPUBCheck reported 285 missing resource locations. [Complex previous](results/illustrated-tables/complex-baseline.csv) · [Complex updated](results/illustrated-tables/complex-candidate.csv) · [Complex Calibre](results/illustrated-tables/complex-calibre.csv)
+
+All 347 updated Bookconv outputs passed EPUBCheck 5.4.0 with zero errors and zero warnings. The wine guide was the only book with changed output. The other 346 Markdown files matched byte for byte, and their rebuilt EPUB entries matched after normalizing the OPF modification timestamp. The wine guide retained the same count of source letters and digits as the previous build. Two unavailable Wikisource titles are recorded in the corpus comparison. [Output comparison and source hashes](results/illustrated-tables/outputs.csv) · [EPUBCheck results](results/illustrated-tables/epubcheck.csv) · [Gutenberg grid results](results/illustrated-tables/gutenberg-candidate.csv)
+
+To reproduce, use the same Markdown round-trip procedure and Calibre options from [Tables through Markdown](#tables-through-markdown). Run `audit_tables.py` on the source and rebuilt EPUB directories. The `matched_illustrated_grids` column verifies the grid and cell contents. The comparison covers table structure, with visual styling outside its scope.
+
 ### MathML and ruby through Markdown
 
 Bookconv keeps MathML equations and ruby annotations as inline HTML in Markdown and rebuilds them as namespaced EPUB content. The authored test also checks a link across chapters to an equation, literal TeX punctuation, and a ruby reading with fallback parentheses.
