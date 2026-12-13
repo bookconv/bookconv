@@ -486,3 +486,51 @@ fn inline_svg_keeps_its_artwork_namespaces_assets_and_link_targets() {
     assert!(!svg.contains("Spare") && svg.matches(&embedded_font).count() == 1);
     assert!(svg.contains("clip-path=\"url(#clip)\"") && svg.contains(">Illustration label</s:text>"));
 }
+
+#[test]
+fn verse_keeps_layout_and_links_through_markdown() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("source.epub");
+    let first = page(r##"<h1>Start</h1><p><a href="verse.xhtml#quoted">Read the verse</a></p>"##);
+    let second = page(r##"<h1>Verse</h1><style>
+.poem > p { white-space: pre-wrap; padding-left: 1em; font-weight: bold }
+.poem > p.indented { padding-left: 3em }
+@media print { .poem > p { white-space: normal } }
+</style>
+<div class="poem"><p class="indented" id="quoted" style='text-indent: 1em'>First line<br/>    <em>Second line</em> <big>Large initial</big><a href="intro.xhtml"> [return]</a></p></div>
+<p class="indented">Ordinary prose.</p>"##);
+    write_epub(
+        &source,
+        &[
+            ("intro.xhtml", "application/xhtml+xml", first.as_bytes()),
+            ("verse.xhtml", "application/xhtml+xml", second.as_bytes()),
+        ],
+    );
+
+    let markdown = dir.path().join("verse.md");
+    let output = dir.path().join("verse.epub");
+    convert_file(&source, &markdown, &Options::default()).unwrap();
+    let md = std::fs::read_to_string(&markdown).unwrap();
+    assert!(!md.contains("data-bookconv-verse"));
+    assert!(md.contains("\nOrdinary prose.\n"), "{md}");
+    convert_file(&markdown, &output, &Options::default()).unwrap();
+    let (pages, _) = read_epub(&output);
+    assert_sound(&pages);
+    let docs: Vec<_> = pages.iter().map(|(_, xhtml)| {
+        roxmltree::Document::parse_with_options(
+            xhtml,
+            roxmltree::ParsingOptions { allow_dtd: true, ..Default::default() },
+        ).unwrap()
+    }).collect();
+    let verse = docs.iter().flat_map(|doc| doc.descendants())
+        .find(|n| n.attribute("id") == Some("quoted"))
+        .unwrap_or_else(|| panic!("Missing verse anchor in {pages:?}"));
+    assert!(pages.iter().any(|(_, html)| html.contains(r#"style="font-size:larger">Large initial</span>"#)));
+    let css = verse.attribute("style").unwrap();
+    assert!(css.contains("white-space:pre-wrap;"), "{css}");
+    assert!(css.contains("padding-left:1em;font-weight:bold;padding-left:3em;"), "{css}");
+    assert!(css.ends_with("text-indent: 1em"), "{css}");
+    let after_break = verse.children().find(|n| n.has_tag_name("br")).unwrap().next_sibling().unwrap();
+    assert_eq!(after_break.text(), Some("    "));
+    assert!(after_break.next_sibling().unwrap().has_tag_name("em"));
+}

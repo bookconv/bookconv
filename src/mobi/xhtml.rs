@@ -46,6 +46,10 @@ pub(crate) const ALLOWED: &[&str] = &[
     "font", "big", "tt", "nobr", "center", "strike", "acronym", "dir", "menu",
 ];
 
+pub(crate) fn legacy_html_tag(tag: &str) -> bool {
+    matches!(tag, "font" | "big" | "tt" | "nobr" | "center" | "strike" | "acronym" | "dir" | "menu")
+}
+
 const BLOCK: &[&str] = &[
     "address", "blockquote", "center", "dd", "div", "dl", "dt", "form", "h1", "h2", "h3", "h4",
     "h5", "h6", "hr", "li", "ol", "p", "pre", "table", "tbody", "td", "th", "tr", "ul",

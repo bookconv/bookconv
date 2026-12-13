@@ -1,4 +1,6 @@
-//! Reduce static display rules to reading-order content before Markdown export.
+//! Apply static visibility and verse layout before Markdown export.
+
+use super::verse;
 
 use cssparser::{
     parse_important, AtRuleParser, CowRcStr, DeclarationParser, ParseError, Parser, ParserInput,
@@ -276,7 +278,8 @@ impl Selector {
 
 struct Rule {
     selector: Selector,
-    display: Display,
+    display: Option<Display>,
+    verse_layout: std::sync::Arc<str>,
 }
 
 pub(crate) struct Sheet(Vec<Rule>);
@@ -342,19 +345,29 @@ impl<'i> QualifiedRuleParser<'i> for SheetParser {
         _: &ParserState,
         input: &mut Parser<'i, 't>,
     ) -> Result<Vec<Rule>, ParseError<'i, ()>> {
-        let Some(display) = display(input) else {
+        let start = input.state();
+        let display = display(input);
+        input.reset(&start);
+        let verse_layout: std::sync::Arc<str> = verse::layout(input).into();
+        if display.is_none() && verse_layout.is_empty() {
             return Ok(Vec::new());
-        };
+        }
         Ok(selectors
             .into_iter()
-            .map(|selector| Rule { selector, display })
+            .map(|selector| Rule {
+                selector,
+                display,
+                verse_layout: verse_layout.clone(),
+            })
             .collect())
     }
 }
 
 impl Sheet {
     pub(crate) fn hides_content(&self) -> bool {
-        self.0.iter().any(|rule| rule.display.hidden)
+        self.0
+            .iter()
+            .any(|rule| rule.display.is_some_and(|value| value.hidden))
     }
 
     pub(crate) fn parse(css: &str) -> Self {
@@ -371,12 +384,10 @@ impl Sheet {
 fn hidden(node: Node<'_, '_>, rules: &[&Rule]) -> bool {
     let from_sheet = rules
         .iter()
-        .filter(|rule| {
-            rule.selector
-                .matches(node, rule.selector.compounds.len() - 1, &mut 256)
-        })
-        .max_by_key(|rule| (rule.display.important, rule.selector.specificity))
-        .map(|rule| rule.display);
+        .filter_map(|rule| rule.display.map(|value| (&rule.selector, value)))
+        .filter(|(selector, _)| selector.matches(node, selector.compounds.len() - 1, &mut 256))
+        .max_by_key(|(selector, value)| (value.important, selector.specificity))
+        .map(|(_, value)| value);
     let inline = node.attribute("style").and_then(|css| {
         let mut input = ParserInput::new(css);
         display(&mut Parser::new(&mut input))
@@ -466,7 +477,7 @@ pub(crate) fn might_hide(html: &str) -> bool {
     HIDDEN.is_match(html)
 }
 
-pub(crate) fn strip<'a>(
+pub(crate) fn prepare<'a>(
     html: &'a str,
     sheets: &HashMap<String, Sheet>,
     resolve_sheet: impl Fn(&str) -> String,
@@ -509,8 +520,17 @@ pub(crate) fn strip<'a>(
     };
     let mut output = String::new();
     let mut offset = 0;
-    let mut stack = vec![body];
-    while let Some(node) = stack.pop() {
+    let keep_verse = verse::might_contain(html);
+    let mut layout_rules: Vec<_> = rules
+        .iter()
+        .copied()
+        .filter(|rule| !rule.verse_layout.is_empty())
+        .collect();
+    // Preserve source order within a specificity tier. Inline declarations
+    // from the source are appended after these matching rules.
+    layout_rules.sort_by_key(|rule| rule.selector.specificity);
+    let mut stack = vec![(body, false)];
+    while let Some((node, in_verse)) = stack.pop() {
         if hidden(node, &rules) && !drop_cap(node) {
             // Reading systems can reveal linked notes and the EPUB contents.
             // Keep their content and targets in the static reading order.
@@ -532,7 +552,25 @@ pub(crate) fn strip<'a>(
             }
             offset = range.end;
         } else {
-            stack.extend(node.children().rev().filter(Node::is_element));
+            let verse_root = keep_verse && !in_verse && verse::root(node);
+            let in_verse = in_verse || verse_root;
+            if in_verse {
+                let styles: String = layout_rules
+                    .iter()
+                    .filter(|rule| {
+                        rule.selector
+                            .matches(node, rule.selector.compounds.len() - 1, &mut 256)
+                    })
+                    .map(|rule| rule.verse_layout.as_ref())
+                    .collect();
+                verse::write_opening(node, verse_root, &styles, html, &mut output, &mut offset);
+            }
+            stack.extend(
+                node.children()
+                    .rev()
+                    .filter(Node::is_element)
+                    .map(|child| (child, in_verse)),
+            );
         }
     }
     if offset == 0 {

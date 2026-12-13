@@ -2,6 +2,7 @@
 //! internal links, anchors), and the element handlers layered over `htmd`.
 
 pub(crate) mod visibility;
+pub(crate) mod verse;
 
 use crate::util::resolve;
 use html5ever::{parse_document, tendril::TendrilSink, ParseOpts};
@@ -524,6 +525,8 @@ impl Prep {
         let mut last = 0;
         let mut in_heading = false;
         let mut raw_html_depth = 0usize;
+        let mut verse_tags = 0usize;
+        let mut verse_tag = String::new();
         for m in self.tag.captures_iter(body) {
             let whole = m.get(0).unwrap();
             out.push_str(&body[last..whole.start()]);
@@ -531,6 +534,9 @@ impl Prep {
             let name = m[2].to_ascii_lowercase();
             let raw_html = matches!(name.as_str(), "math" | "ruby" | "dl");
             if &m[1] == "/" {
+                if verse_tags > 0 && verse_tag == name {
+                    verse_tags -= 1;
+                }
                 if raw_html {
                     raw_html_depth = raw_html_depth.saturating_sub(1);
                 }
@@ -545,6 +551,14 @@ impl Prep {
             }
             let rest = m.get(3).unwrap();
             let self_closing = rest.as_str().trim_end().ends_with('/');
+            if !self_closing {
+                if verse_tags > 0 && verse_tag == name {
+                    verse_tags += 1;
+                } else if verse_tags == 0 && rest.as_str().starts_with(verse::MARKER_ATTR) {
+                    verse_tag.clone_from(&name);
+                    verse_tags = 1;
+                }
+            }
             if raw_html && !self_closing {
                 raw_html_depth += 1;
             }
@@ -605,7 +619,7 @@ impl Prep {
                     }
                     (_, "id") | ("a", "name") => {
                         if let Some(i) = links.slug(path, &unescape_attr(value)) {
-                            if key == "id" && (table_shell(&name) || raw_html || raw_html_depth > 0) {
+                            if key == "id" && (table_shell(&name) || raw_html || raw_html_depth > 0 || verse_tags > 0) {
                                 // A placeholder could become invalid text or markup inside
                                 // a raw HTML block. Keep its ID on the element.
                                 edits.push((span.0, span.1, links.names[i].clone()));
@@ -1298,10 +1312,20 @@ fn annotation_handler(_: &dyn Handlers, element: &Element) -> Option<HandlerResu
     Some(escaped.into_owned().into())
 }
 
+fn verse_handler(handlers: &dyn Handlers, element: &Element) -> Option<HandlerResult> {
+    if element.node.attr(verse::MARKER).is_some() {
+        return Some(html_block(element.node));
+    }
+    handlers.fallback(element)
+}
+
 fn html_block(node: &Node<'_>) -> HandlerResult {
     // Keep the entire block on one Markdown line. A blank line inside HTML
     // would restart Markdown parsing. References retain literal breaks in pre.
-    let html = node.html().replace('\r', "&#13;").replace('\n', "&#10;");
+    let html = node.html()
+        .replace(verse::MARKER_ATTR, "")
+        .replace('\r', "&#13;")
+        .replace('\n', "&#10;");
     format!("\n\n{html}\n\n").into()
 }
 
@@ -1471,6 +1495,7 @@ pub fn converter(styles: Arc<Styles>) -> HtmlToMarkdown {
         .add_handler(vec!["dl"], |_: &dyn Handlers, element: &Element| {
             Some(html_block(element.node))
         })
+        .add_handler(vec!["div", "section", "blockquote", "p"], verse_handler)
         .add_handler(vec!["i", "em", "b", "strong"], emphasis_handler)
         .add_handler(
             vec!["span"],

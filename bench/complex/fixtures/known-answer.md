@@ -76,9 +76,7 @@ Inline ``a `b` c`` and Ctrl.
 > 
 > > Nested quote
 
-Verse line one  
-Verse line two  
- Verse line three
+<div class="poem"><p class="line" style="white-space: pre-wrap">Verse line one<br>Verse line two<br>    Verse line three</p></div>
 
 <ruby>漢<rt>kan</rt>字<rt>ji</rt></ruby> and שלום and literal \* \_ \[ \] # chars & \<angle>.
 

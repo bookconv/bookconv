@@ -50,7 +50,7 @@ while (count &lt;= 10) {
 <dl><dt>Term A</dt><dd>Definition A</dd><dt>Term B</dt><dd>Definition B</dd></dl>
 <ol start="3"><li>three<ul><li>nested bullet<ol><li>deep</li></ol></li></ul></li><li>four</li></ol>
 <blockquote><p>Quote line</p><blockquote><p>Nested quote</p></blockquote></blockquote>
-<div class="poem"><p class="line">Verse line one<br/>Verse line two<br/>    Verse line three</p></div>
+<div class="poem"><p class="line" style="white-space: pre-wrap">Verse line one<br/>Verse line two<br/>    Verse line three</p></div>
 <p><ruby>漢<rt>kan</rt>字<rt>ji</rt></ruby> and <span dir="rtl">שלום</span> and literal * _ [ ] # chars &amp; &lt;angle&gt;.</p>
 <hr/>
 <figure><img src="img/dot.png" alt="A dot"/><figcaption>Figure caption text</figcaption></figure>

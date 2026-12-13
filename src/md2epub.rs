@@ -1,6 +1,6 @@
 //! Markdown to EPUB 3 writer.
 
-use crate::mobi::xhtml::markdown_body_xhtml;
+use crate::mobi::xhtml::{legacy_html_tag, markdown_body_xhtml};
 use crate::util::{content_uuid, utc_now_iso, xml_escape};
 use anyhow::{Context, Result};
 use percent_encoding::percent_decode_str;
@@ -134,7 +134,7 @@ fn needs_html_repair(doc: &roxmltree::Document<'_>) -> bool {
                     .any(|parent| parent.has_tag_name("a"));
             let unqualified_math = tag == "math"
                 && !node.has_tag_name(("http://www.w3.org/1998/Math/MathML", "math"));
-            old_table_attributes || nested_anchor || unqualified_math
+            legacy_html_tag(tag) || old_table_attributes || nested_anchor || unqualified_math
         })
 }
 
