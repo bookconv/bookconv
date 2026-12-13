@@ -33,7 +33,7 @@ Bookconv picks the conversion from the two file extensions. In Windows PowerShel
 | HTML (`.html`, `.htm`, `.xhtml`, `.htmlz`) | EPUB |
 | Comic Book ZIP (`.cbz`) | Fixed-layout EPUB |
 
-`batch` converts every matching file under a folder in parallel. Its `--to` value is one of `epub`, `md`, `txt`, `htmlz`, `mobi`, `azw3`, `docx`, or `kepub`. It skips outputs that already exist unless you add `--force`.
+`batch` converts every matching file under a folder in parallel. Its `--to` value is one of `epub`, `md`, `txt`, `htmlz`, `mobi`, `azw3`, `docx`, or `kepub`. It skips outputs that already exist unless you add `--force`. If two files would produce the same output name, such as `book.md` and `book.txt`, the first is converted and the second is reported as failed, so one book never replaces another.
 
 `info` prints the title, author, language, and format details of any supported input.
 
@@ -59,7 +59,7 @@ The server listens only on your own computer. Keep the terminal open while conve
 - KFX, AZW4, and PDF are not supported. Bookconv does not write FictionBook, standalone HTML, or CBZ.
 - Markdown and plain-text exports keep the text, structure, and images of a book, and drop its styling, fonts, and layout.
 - Legacy MOBI and DOCX exports are reflowable and do not carry embedded fonts, vector drawings, fixed layout, or the full EPUB stylesheet. AZW3 export keeps stylesheets, SVG, and unobfuscated fonts.
-- Kindle-to-EPUB rebuilds the book. Legacy MOBI styling and pagination can change, and a page whose markup is too damaged to parse safely is written as plain text with its links and images kept. Bookconv prints a warning when that happens.
+- Kindle-to-EPUB rebuilds the book. Legacy MOBI styling and pagination can change, and a page whose markup is too damaged to parse safely is written as plain text with its links and images kept. Bookconv prints a warning when that happens. Scripts, and anything that would load from outside the book, are removed.
 - Imports from DOCX, FB2, HTML, TXT, and CBZ produce a clean EPUB with Bookconv's own stylesheet. Page layout, headers and footers, equations in DOCX, inline SVG and scripts in HTML, and remote resources are not carried over.
 
 [Full list of what each conversion keeps and drops](docs/CONVERSIONS.md)
