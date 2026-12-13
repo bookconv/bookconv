@@ -392,7 +392,8 @@ impl Book {
         let mut texts: Vec<String> = Vec::with_capacity(chapters.len());
         for path in &chapters {
             let bytes = self.read_bytes(path)?;
-            let html = String::from_utf8_lossy(&bytes).into_owned();
+            let html = String::from_utf8_lossy(&bytes);
+            let html = crate::mdexport::unprefix_mathml(&html).into_owned();
             for css in prep.embedded_css(&html) {
                 styles.add_css(css);
             }

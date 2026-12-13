@@ -130,7 +130,9 @@ fn needs_html_repair(doc: &roxmltree::Document<'_>) -> bool {
                     .ancestors()
                     .skip(1)
                     .any(|parent| parent.has_tag_name("a"));
-            old_table_attributes || nested_anchor
+            let unqualified_math = tag == "math"
+                && !node.has_tag_name(("http://www.w3.org/1998/Math/MathML", "math"));
+            old_table_attributes || nested_anchor || unqualified_math
         })
 }
 

@@ -307,3 +307,48 @@ fn data_tables_keep_their_structure_and_images_through_markdown() {
     archive.by_name("OEBPS/images/img0001.png").unwrap().read_to_end(&mut data).unwrap();
     assert_eq!(data, PNG);
 }
+
+#[test]
+fn mathml_and_ruby_round_trip_with_literal_annotation_text() {
+    let dir = tempfile::tempdir().unwrap();
+    let epub = dir.path().join("annotations.epub");
+    let one = page(r##"<h1>Start</h1><p><a href="formula.xhtml#power">Jump to equation</a></p>"##);
+    let two = page(r#"<h1>Formula</h1>
+<p><ruby xml:lang="ja">字<rp>(</rp><rt>[reading]*_</rt><rp>)</rp></ruby></p>
+<p><math xmlns="http://www.w3.org/1998/Math/MathML" alttext="x squared"><semantics>
+<m:msup xmlns:m="http://www.w3.org/1998/Math/MathML" id="power"><m:mi>x</m:mi><m:mn>2</m:mn></m:msup><annotation encoding="application/x-tex">x^{2}_[n]*</annotation>
+</semantics></math></p>"#);
+    write_epub(&epub, &[
+        ("start.xhtml", "application/xhtml+xml", one.as_bytes()),
+        ("formula.xhtml", "application/xhtml+xml", two.as_bytes()),
+    ]);
+
+    let md = dir.path().join("annotations.md");
+    convert_file(&epub, &md, &Options::default()).unwrap();
+    let mut text = std::fs::read_to_string(&md).unwrap();
+    assert!(text.contains(r#"id="power"><mi>x</mi><mn>2</mn></msup>"#), "{text}");
+    assert!(text.contains("<rt>&#91;reading&#93;&#42;&#95;</rt>"), "{text}");
+    // Force the XHTML fallback and exercise author-written MathML without xmlns.
+    text.push_str("\n\nOther<br><math><msub><mi>a</mi><mn>1</mn></msub></math>\n");
+    std::fs::write(&md, text).unwrap();
+    let back = dir.path().join("annotations-back.epub");
+    convert_file(&md, &back, &Options::default()).unwrap();
+    let (pages, opf) = read_epub(&back);
+    assert_sound(&pages);
+    assert!(pages[0].1.contains("href=\"ch0002.xhtml#power\""));
+    let options = roxmltree::ParsingOptions { allow_dtd: true, ..Default::default() };
+    let (_, chapter) = &pages[1];
+    let doc = roxmltree::Document::parse_with_options(chapter, options).unwrap();
+    let mathml = "http://www.w3.org/1998/Math/MathML";
+    let power = doc.descendants().find(|n| n.has_tag_name((mathml, "msup"))).unwrap();
+    assert_eq!(power.attribute("id"), Some("power"));
+    assert!(doc.descendants().any(|n| n.has_tag_name((mathml, "msub"))));
+    let tex = doc.descendants().find(|n| n.has_tag_name((mathml, "annotation"))).unwrap();
+    assert_eq!(tex.text(), Some("x^{2}_[n]*"));
+    let ruby = doc.descendants().find(|n| n.has_tag_name("ruby")).unwrap();
+    let reading = ruby.children().find(|n| n.has_tag_name("rt")).unwrap();
+    assert_eq!(reading.text(), Some("[reading]*_"));
+    assert_eq!(ruby.attribute("lang"), Some("ja"));
+    assert_eq!(ruby.children().filter(|n| n.has_tag_name("rp")).count(), 2);
+    assert!(opf.contains("href=\"ch0002.xhtml\" media-type=\"application/xhtml+xml\" properties=\"mathml\""));
+}

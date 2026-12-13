@@ -82,7 +82,7 @@ Verse line one
 Verse line two  
  Verse line three
 
-漢kan字ji and שלום and literal \* \_ \[ \] # chars & \<angle>.
+<ruby>漢<rt>kan</rt>字<rt>ji</rt></ruby> and שלום and literal \* \_ \[ \] # chars & \<angle>.
 
 * * *
 
@@ -92,7 +92,7 @@ Figure caption text
 
 ![](known-answer_images/dot.png)SvgText
 
-Math: x2\+1 end.
+Math: <math xmlns="http://www.w3.org/1998/Math/MathML" alttext="x squared plus one"><msup><mi>x</mi><mn>2</mn></msup><mo>+</mo><mn>1</mn></math> end.
 
 not a heading
 
