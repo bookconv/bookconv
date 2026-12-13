@@ -37,6 +37,46 @@ pub(crate) fn destination(base: &str, href: &str) -> Option<Destination> {
     })
 }
 
+const OPS_NS: &str = "http://www.idpf.org/2007/ops";
+
+struct PageLink {
+    target: Destination,
+    label: String,
+}
+
+fn page_links(path: &str, xml: &str, is_ncx: bool) -> Vec<PageLink> {
+    let Ok(doc) = parse_xml(xml) else {
+        return Vec::new();
+    };
+    fn child<'a, 'i>(node: roxmltree::Node<'a, 'i>, name: &str) -> Option<roxmltree::Node<'a, 'i>> {
+        node.children().find(|n| n.has_tag_name(name))
+    }
+    let label = |node: roxmltree::Node| {
+        node.descendants().filter(roxmltree::Node::is_text)
+            .filter_map(|n| n.text()).collect::<String>()
+            .split_whitespace().collect::<Vec<_>>().join(" ")
+    };
+    doc.descendants().filter_map(|node| {
+        let (href, label) = if is_ncx {
+            if !node.has_tag_name("pageTarget") || !node.parent().is_some_and(|n| n.has_tag_name("pageList")) {
+                return None;
+            }
+            (child(node, "content")?.attribute("src")?, label(child(node, "navLabel")?))
+        } else {
+            if !node.has_tag_name("a") || !node.ancestors().any(|n| {
+                n.has_tag_name("nav") && n.attribute((OPS_NS, "type")).is_some_and(|value| {
+                    value.split_ascii_whitespace().any(|token| token == "page-list")
+                })
+            }) {
+                return None;
+            }
+            (node.attribute("href")?, label(node))
+        };
+        let target = destination(path, href)?;
+        (!label.is_empty()).then_some(PageLink { target, label })
+    }).collect()
+}
+
 pub struct ManifestItem {
     pub id: String,
     pub path: String,
@@ -55,6 +95,8 @@ pub struct Book {
     /// Indices into `manifest`, in reading order.
     pub spine: Vec<usize>,
     page_progression: Option<&'static str>,
+    navigation: Option<String>,
+    ncx: Option<String>,
     pub(crate) package_path: String,
     pub(crate) archive: ZipArchive<File>,
 }
@@ -184,15 +226,22 @@ impl Book {
 
         let mut manifest = Vec::new();
         let mut by_id = HashMap::new();
+        let mut navigation = None;
         for n in doc.descendants().filter(|n| {
             n.tag_name().name() == "item"
                 && n.parent().map(|p| p.tag_name().name()) == Some("manifest")
         }) {
             if let (Some(id), Some(href)) = (n.attribute("id"), n.attribute("href")) {
                 by_id.insert(id.to_string(), manifest.len());
+                let path = resolve(&opf_path, href);
+                if n.attribute("properties").is_some_and(|value| {
+                    value.split_ascii_whitespace().any(|token| token == "nav")
+                }) {
+                    navigation = Some(path.clone());
+                }
                 manifest.push(ManifestItem {
                     id: id.to_string(),
-                    path: resolve(&opf_path, href),
+                    path,
                     media_type: n.attribute("media-type").unwrap_or("").to_string(),
                 });
             }
@@ -207,6 +256,9 @@ impl Book {
             bail!("{} has an empty reading order (spine)", path.display());
         }
 
+        let spine_node = doc.root_element().children().find(|node| node.has_tag_name("spine"));
+        let ncx = spine_node.and_then(|node| node.attribute("toc"))
+            .and_then(|id| by_id.get(id)).map(|&i| manifest[i].path.clone());
         let credits = credits(&doc);
         let book = Book {
             title: meta("title").into_iter().next(),
@@ -218,10 +270,9 @@ impl Book {
             version: doc.root_element().attribute("version").map(String::from),
             manifest,
             spine,
-            page_progression: doc
-                .root_element()
-                .children()
-                .find(|node| node.has_tag_name("spine"))
+            navigation,
+            ncx,
+            page_progression: spine_node
                 .and_then(|node| node.attribute("page-progression-direction"))
                 .and_then(page_progression),
             package_path: opf_path,
@@ -328,6 +379,20 @@ impl Book {
         Ok(written)
     }
 
+    fn markdown_page_links(&mut self) -> Vec<PageLink> {
+        for (path, ncx) in [(self.navigation.as_deref(), false), (self.ncx.as_deref(), true)] {
+            if let Some(path) = path {
+                if let Ok(xml) = read_text(&mut self.archive, path) {
+                    let pages = page_links(path, &xml, ncx);
+                    if !pages.is_empty() {
+                        return pages;
+                    }
+                }
+            }
+        }
+        Vec::new()
+    }
+
     /// Convert the whole book to one Markdown document. Images are exported
     /// to `images_dir/<name>`, and links between chapters become links to
     /// anchors in the document.
@@ -365,7 +430,7 @@ impl Book {
         if let Some(direction) = self.page_progression {
             out.push_str(&format!("page-progression-direction: {direction}\n"));
         }
-        out.push_str("---\n\n");
+        let page_links = self.markdown_page_links();
 
         // Reading order: XHTML chapters, plus pages that are a bare image.
         let reading_order: Vec<(String, bool)> = self
@@ -415,12 +480,17 @@ impl Book {
         // What the HTML parser sees: the body without scripts, style sheets or markup inside code.
         let bodies: Vec<std::borrow::Cow<'_, str>> =
             texts.iter().map(|html| strip_non_content(body_of(html))).collect();
-        let mut links = prep.links(
-            chapters
-                .iter()
-                .zip(&bodies)
-                .map(|(p, body)| (p.as_str(), body.as_ref())),
-        );
+        let page_paths: HashSet<_> = page_links.iter().map(|page| page.target.path.as_str()).collect();
+        let links_for = |bodies: &[std::borrow::Cow<'_, str>]| {
+            let texts = chapters.iter().zip(bodies).map(|(path, body)| (path.as_str(), body.as_ref()));
+            let image_targets = reading_order.iter()
+                .filter(|(path, is_chapter)| !is_chapter && page_paths.contains(path.as_str()))
+                .map(|(path, _)| (path.as_str(), ""));
+            let targets = page_links.iter()
+                .map(|page| (page.target.path.as_str(), page.target.fragment.as_str()));
+            prep.links_with_targets(texts.chain(image_targets), targets)
+        };
+        let mut links = links_for(&bodies);
         let visible: Vec<_> = chapters.iter().zip(&texts).map(|(path, html)| {
             let relevant_sheet = prep.linked_css(html).any(|href| {
                 visibility_sheets.get(&resolve(path, &href)).is_some_and(|sheet| sheet.hides_content() || sheet.sets_writing())
@@ -461,11 +531,22 @@ impl Book {
         let changed = |chapter: &std::borrow::Cow<'_, str>| matches!(chapter, std::borrow::Cow::Owned(_));
         let bodies = if visible.iter().any(|(html, _)| changed(html)) || illustrated.iter().any(changed) {
             let bodies: Vec<_> = illustrated.iter().map(|html| strip_non_content(body_of(html))).collect();
-            links = prep.links(chapters.iter().zip(&bodies).map(|(path, body)| (path.as_str(), body.as_ref())));
+            links = links_for(&bodies);
             bodies
         } else {
             bodies
         };
+        let mut pages = page_links.iter().filter_map(|page| {
+            let id = links.target_name(&page.target.path, &page.target.fragment)?;
+            Some(format!("{id} {}", page.label))
+        }).peekable();
+        if pages.peek().is_some() {
+            out.push_str("page-list:\n");
+            for page in pages {
+                out.push_str(&format!("  - {}\n", yaml_string(&page)));
+            }
+        }
+        out.push_str("---\n\n");
         for (path, html) in chapters.iter().zip(&texts) {
             links.set_remote_base(path, html);
         }
@@ -498,6 +579,10 @@ impl Book {
                 };
                 write_direction_change(&mut out, &mut direction, None);
                 write_writing_change(&mut out, &mut writing, writing::Layout::default());
+                if let Some(anchor) = links.chapter_anchor(path) {
+                    out.push_str(&anchor);
+                    out.push_str("\n\n");
+                }
                 out.push_str(&format!("![]({images_dir}/{name})\n\n"));
                 continue;
             }

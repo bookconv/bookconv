@@ -250,6 +250,10 @@ impl Links {
         }
     }
 
+    pub(crate) fn target_name(&self, path: &str, fragment: &str) -> Option<&str> {
+        self.slug(path, fragment).map(|index| self.names[index].as_str())
+    }
+
     /// The anchor to put at the top of a chapter that is linked to as a whole.
     pub fn chapter_anchor(&self, path: &str) -> Option<String> {
         self.slug(path, "").map(|i| anchor(&self.names[i]))
@@ -441,6 +445,14 @@ impl Prep {
     /// Work out which ids are link targets. `bodies` is (zip path, body XHTML)
     /// for every chapter in reading order.
     pub fn links<'a>(&self, bodies: impl Iterator<Item = (&'a str, &'a str)> + Clone) -> Links {
+        self.links_with_targets(bodies, std::iter::empty())
+    }
+
+    pub(crate) fn links_with_targets<'a, 'b>(
+        &self,
+        bodies: impl Iterator<Item = (&'a str, &'a str)> + Clone,
+        destinations: impl Iterator<Item = (&'b str, &'b str)>,
+    ) -> Links {
         let chapters: HashSet<String> = bodies.clone().map(|(p, _)| p.to_string()).collect();
         let mut wanted: HashSet<(String, String)> = HashSet::new();
         let mut ids: Vec<(String, String)> = Vec::new();
@@ -452,11 +464,16 @@ impl Prep {
                     continue;
                 }
                 let is_a = m[2].eq_ignore_ascii_case("a");
+                let pagebreak = self.pagebreak(&m[3]);
                 for a in self.attr.captures_iter(&m[3]) {
                     let key = a[1].to_ascii_lowercase();
                     let value = a.get(2).or(a.get(3)).map_or("", |v| v.as_str());
                     if key == "id" || (is_a && key == "name") {
-                        ids.push((path.to_string(), unescape_attr(value)));
+                        let id = (path.to_owned(), unescape_attr(value));
+                        if pagebreak && key == "id" {
+                            wanted.insert(id.clone());
+                        }
+                        ids.push(id);
                     } else if is_a && key == "href" {
                         if let Some(t) = self.internal_target(&chapters, path, value) {
                             wanted.insert(t);
@@ -467,6 +484,12 @@ impl Prep {
         }
 
         let existing: HashSet<&(String, String)> = ids.iter().collect();
+        for (path, fragment) in destinations {
+            let key = (path.to_owned(), fragment.to_owned());
+            if (fragment.is_empty() && chapters.contains(path)) || existing.contains(&key) {
+                wanted.insert(key);
+            }
+        }
         let mut starts: HashSet<&str> = HashSet::new();
         for (path, frag) in &wanted {
             if frag.is_empty() || !existing.contains(&(path.clone(), frag.clone())) {
@@ -508,6 +531,13 @@ impl Prep {
             }
         }
         links
+    }
+
+    fn pagebreak(&self, attrs: &str) -> bool {
+        (attrs.contains("pagebreak") || attrs.contains("&#")) && self.attr.captures_iter(attrs).any(|a| {
+            let value = a.get(2).or(a.get(3)).map_or("", |v| v.as_str());
+            pagebreak_attribute(&a[1], &unescape_attr(value))
+        })
     }
 
     /// Rewrite one chapter body: image sources point at the exported files,
@@ -572,6 +602,7 @@ impl Prep {
                 continue;
             }
 
+            let pagebreak = self.pagebreak(rest.as_str());
             let mut edits: Vec<(usize, usize, String)> = Vec::new();
             let mut anchors: Vec<usize> = Vec::new();
             let mut svg_image: Option<String> = None;
@@ -620,7 +651,7 @@ impl Prep {
                     }
                     (_, "id") | ("a", "name") => {
                         if let Some(i) = links.slug(path, &unescape_attr(value)) {
-                            if key == "id" && (table_shell(&name) || raw_html || raw_html_depth > 0 || verse_tags > 0) {
+                            if key == "id" && (table_shell(&name) || raw_html || raw_html_depth > 0 || verse_tags > 0 || pagebreak) {
                                 // A placeholder could become invalid text or markup inside
                                 // a raw HTML block. Keep its ID on the element.
                                 edits.push((span.0, span.1, links.names[i].clone()));
@@ -1325,6 +1356,21 @@ fn annotation_handler(_: &dyn Handlers, element: &Element) -> Option<HandlerResu
     Some(escaped.into_owned().into())
 }
 
+fn pagebreak_attribute(name: &str, value: &str) -> bool {
+    let token = match name {
+        "epub:type" => "pagebreak",
+        "role" => "doc-pagebreak",
+        _ => return false,
+    };
+    value.split_ascii_whitespace().any(|word| word == token)
+}
+
+fn is_pagebreak(node: &Node<'_>) -> bool {
+    ["epub:type", "role"].into_iter().any(|name| {
+        node.attr(name).is_some_and(|value| pagebreak_attribute(name, &value))
+    })
+}
+
 fn has_text_direction(node: &Node<'_>) -> bool {
     node.attr("dir")
         .as_deref()
@@ -1339,7 +1385,7 @@ fn has_writing_layout(node: &Node<'_>) -> bool {
 }
 
 fn block_layout_handler(handlers: &dyn Handlers, element: &Element) -> Option<HandlerResult> {
-    if element.node.attr(verse::MARKER).is_some() || has_text_direction(element.node) || has_writing_layout(element.node) {
+    if element.node.attr(verse::MARKER).is_some() || has_text_direction(element.node) || has_writing_layout(element.node) || is_pagebreak(element.node) {
         return Some(html_block(element.node));
     }
     handlers.fallback(element)
@@ -1527,7 +1573,7 @@ pub fn converter(styles: Arc<Styles>) -> HtmlToMarkdown {
         .add_handler(
             vec!["span"],
             move |handlers: &dyn Handlers, element: &Element| {
-                if has_text_direction(element.node) || has_writing_layout(element.node) {
+                if has_text_direction(element.node) || has_writing_layout(element.node) || is_pagebreak(element.node) {
                     annotation_handler(handlers, element)
                 } else {
                     span_handler(&for_span, handlers, element)
@@ -1540,6 +1586,13 @@ pub fn converter(styles: Arc<Styles>) -> HtmlToMarkdown {
                 hidden_rule_handler(&for_blocks, handlers, element)
             },
         )
+        .add_handler(vec!["a"], |handlers: &dyn Handlers, element: &Element| {
+            if is_pagebreak(element.node) {
+                annotation_handler(handlers, element)
+            } else {
+                handlers.fallback(element)
+            }
+        })
         .add_handler(vec!["sup", "sub"], sup_sub_handler)
         .add_handler(vec!["math", "ruby", "bdi", "bdo"], annotation_handler)
         .add_handler(vec!["table"], table_handler)

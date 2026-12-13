@@ -143,6 +143,8 @@ Bookconv preserved **10/10** right-to-left EPUB spine settings through Markdown.
 
 On **five Japanese EPUBs** rebuilt through Markdown, Bookconv preserved the source’s vertical writing mode in **1,971/1,971** paired Chromium text blocks and kept **61/61** upright inline groups. Calibre matched **0** on both measures. All five Bookconv outputs passed EPUBCheck with zero errors or warnings. [Vertical-writing benchmark](bench/complex/README.md#vertical-japanese-through-markdown)
 
+Through EPUB → Markdown → EPUB, Bookconv retained **454/454 ordered print-page links with resolving targets** and **396/396 semantic page-break markers** across the nine complex books both converters completed. Calibre 9.20.0 retained **0** on both measures. Bookconv also retained **15,422/15,422** ordered page links across 69 Gutenberg books. [Print-page navigation benchmark](bench/complex/README.md#print-page-navigation-through-markdown)
+
 The complex-layout audit produced clean EPUBCheck results on **47/47** EPUB → Markdown → EPUB round trips. Chromium matched every pixel in three SVG page comparisons, including a page with embedded regular and italic fonts. [Complex-layout audit](bench/complex/README.md#current-integration)
 
 For the authored SVG fixture, Bookconv kept both vector illustrations byte for byte through HTML and HTMLZ import. Both converters matched the original rendered pixels in Chromium and WebKit. Bookconv passed EPUBCheck on both inputs. [SVG fidelity and conformance](bench/html/vector/)

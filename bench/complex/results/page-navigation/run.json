@@ -1,0 +1,47 @@
+{
+  "route": "EPUB to Markdown to EPUB",
+  "corpora": [
+    "bench/complex/manifest.csv",
+    "corpus/manifest.csv"
+  ],
+  "complex_selection": "Available inputs with an EPUB 3 or NCX page list or a semantic page-break marker",
+  "gutenberg_selection": "Pinned Gutenberg round trips whose normalized EPUB packages changed",
+  "bookconv_baseline_commit": "449a655",
+  "bookconv_baseline_sha256": "ba29d45910eb0e4a91cb0562947e18d7b2fdd995de3f42dd7031bc9b24bb1407",
+  "bookconv_candidate_sha256": "c90d2144df7cfe587d6aa47b59cb490cd7324de1243789ce3de4206e015cb3df",
+  "calibre_version": "ebook-convert (calibre 9.20.0)",
+  "epubcheck_version": "5.4.0",
+  "bookconv_export": [
+    "bookconv",
+    "convert",
+    "INPUT.epub",
+    "OUTPUT.md"
+  ],
+  "bookconv_import": [
+    "bookconv",
+    "convert",
+    "OUTPUT.md",
+    "REBUILT.epub"
+  ],
+  "calibre_export": [
+    "ebook-convert",
+    "INPUT.epub",
+    "OUTPUT.txt",
+    "--txt-output-formatting",
+    "markdown",
+    "--keep-image-references"
+  ],
+  "calibre_import": [
+    "ebook-convert",
+    "OUTPUT.txt",
+    "REBUILT.epub",
+    "--epub-version",
+    "3",
+    "--formatting-type",
+    "markdown",
+    "--paragraph-type",
+    "off",
+    "--markdown-extensions",
+    "footnotes,tables,toc,fenced_code,attr_list"
+  ]
+}

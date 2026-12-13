@@ -200,7 +200,10 @@ fn needs_html_repair(doc: &roxmltree::Document<'_>) -> bool {
 }
 
 /// Markdown fragments share a document. EPUB fragments are scoped to each XHTML file.
-fn rewrite_chapters(bodies: &mut [String], mut package_image: impl FnMut(&str) -> Option<String>) {
+fn rewrite_chapters(
+    bodies: &mut [String],
+    mut package_image: impl FnMut(&str) -> Option<String>,
+) -> HashMap<String, usize> {
     let prefix = format!("<body{EPUB_NS_DECL}>");
     let mut targets = HashMap::new();
     let mut links = Vec::new();
@@ -269,6 +272,7 @@ fn rewrite_chapters(bodies: &mut [String], mut package_image: impl FnMut(&str) -
             body.replace_range(range, &replacement);
         }
     }
+    targets
 }
 
 pub(crate) fn media_type(ext: &str) -> Option<&'static str> {
@@ -439,7 +443,7 @@ pub fn convert(
     }
     let mut rendered: Vec<_> = rendered.split(&marker).map(str::to_owned).collect();
     debug_assert_eq!(rendered.len(), chapters.len());
-    rewrite_chapters(&mut rendered, |src| {
+    let targets = rewrite_chapters(&mut rendered, |src| {
         if src.contains("://") || src.starts_with("//") || src.starts_with("data:") {
             return None;
         }
@@ -580,7 +584,25 @@ pub fn convert(
             t
         ));
     }
-    nav.push_str("</ol></nav>\n</body>\n</html>\n");
+    nav.push_str("</ol></nav>\n");
+    let mut pages = fm.get("page-list").into_iter().flatten().filter_map(|page| {
+        let (id, label) = page.split_once(' ')?;
+        let chapter = *targets.get(id)?;
+        Some((chapter, id, label))
+    }).peekable();
+    if pages.peek().is_some() {
+        nav.push_str("<nav epub:type=\"page-list\" hidden=\"\"><h2>Pages</h2><ol>\n");
+        for (chapter, id, label) in pages {
+            nav.push_str(&format!(
+                "<li><a href=\"{}#{}\">{}</a></li>\n",
+                chapter_file(chapter),
+                xml_escape(id),
+                xml_escape(label)
+            ));
+        }
+        nav.push_str("</ol></nav>\n");
+    }
+    nav.push_str("</body>\n</html>\n");
     ncx.push_str("</navMap>\n</ncx>\n");
     zip.start_file("OEBPS/nav.xhtml", deflated)?;
     zip.write_all(nav.as_bytes())?;
