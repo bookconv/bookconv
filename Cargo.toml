@@ -30,6 +30,7 @@ png = "0.18"
 url = { version = "2.5.9", default-features = false }
 serde_json = "1.0.154"
 sha1 = "0.10"
+ttf-parser = "0.25"
 unicode-bidi = "0.3"
 wuff = { version = "0.2.10", default-features = false, features = ["brotli"] }
 

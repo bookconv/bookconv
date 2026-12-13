@@ -159,6 +159,7 @@ dependencies = [
  "serde_json",
  "sha1",
  "tempfile",
+ "ttf-parser",
  "unicode-bidi",
  "url",
  "wuff",

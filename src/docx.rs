@@ -1,5 +1,6 @@
 //! Read the main story of a WordprocessingML document into an EPUB publication.
 
+mod fonts;
 mod math;
 
 use crate::md2epub::Options;
@@ -284,7 +285,8 @@ fn visual_rtl_table(node: Node<'_, '_>) -> bool {
 }
 
 #[derive(Default, Clone, Copy)]
-struct RunStyle {
+struct RunStyle<'a> {
+    fonts: fonts::Slots<'a>,
     bold: Option<bool>,
     italic: Option<bool>,
     strike: Option<bool>,
@@ -295,9 +297,10 @@ struct RunStyle {
     small_caps: Option<bool>,
 }
 
-impl RunStyle {
-    fn from_xml(properties: Node<'_, '_>) -> Self {
+impl<'a> RunStyle<'a> {
+    fn from_xml(properties: Node<'a, '_>) -> Self {
         Self {
+            fonts: fonts::Slots::read(properties),
             bold: toggle(properties, "b"),
             italic: toggle(properties, "i"),
             strike: toggle(properties, "strike"),
@@ -316,6 +319,7 @@ impl RunStyle {
 
     fn overlay(self, next: Self) -> Self {
         Self {
+            fonts: self.fonts.overlay(next.fonts),
             bold: next.bold.or(self.bold),
             italic: next.italic.or(self.italic),
             strike: next.strike.or(self.strike),
@@ -408,14 +412,14 @@ impl ParagraphStyle {
 struct StyleDefinition<'a> {
     parent: Option<&'a str>,
     paragraph: ParagraphStyle,
-    run: RunStyle,
+    run: RunStyle<'a>,
 }
 
 struct WordStyles<'a> {
     styles: HashMap<&'a str, StyleDefinition<'a>>,
     default_paragraph_style: Option<&'a str>,
     paragraph_default: ParagraphStyle,
-    run_default: RunStyle,
+    run_default: RunStyle<'a>,
     language: Option<&'a str>,
 }
 
@@ -471,7 +475,7 @@ impl<'a> WordStyles<'a> {
         result
     }
 
-    fn chain(&self, id: Option<&str>) -> Vec<&StyleDefinition<'_>> {
+    fn chain(&self, id: Option<&str>) -> Vec<&StyleDefinition<'a>> {
         let mut result = Vec::new();
         let mut current = id;
         // A bound also handles malformed style inheritance cycles.
@@ -485,7 +489,7 @@ impl<'a> WordStyles<'a> {
         result
     }
 
-    fn paragraph(&self, node: Node<'_, '_>) -> (ParagraphStyle, RunStyle) {
+    fn paragraph(&self, node: Node<'_, '_>) -> (ParagraphStyle, RunStyle<'a>) {
         let mut paragraph = self.paragraph_default;
         let mut run = self.run_default;
         let properties = child(node, "pPr");
@@ -669,6 +673,7 @@ struct Writer<'a> {
     zip: &'a mut ZipArchive<File>,
     links: Relations,
     styles: WordStyles<'a>,
+    fonts: fonts::Embedded,
     numbering: Numbering,
     bookmarks: HashMap<String, (usize, Node<'a, 'a>)>,
     resources: Vec<Resource>,
@@ -684,10 +689,10 @@ struct Writer<'a> {
     math_limits: math::Limits,
 }
 
-impl Writer<'_> {
+impl<'a> Writer<'a> {
     fn contents(
         &mut self,
-        parent: Node<'_, '_>,
+        parent: Node<'a, '_>,
         out: &mut String,
         in_main: bool,
         depth: usize,
@@ -701,7 +706,7 @@ impl Writer<'_> {
 
     fn blocks(
         &mut self,
-        parent: Node<'_, '_>,
+        parent: Node<'a, '_>,
         out: &mut String,
         in_main: bool,
         depth: usize,
@@ -761,11 +766,11 @@ impl Writer<'_> {
 
     fn paragraph(
         &mut self,
-        node: Node<'_, '_>,
+        node: Node<'a, '_>,
         out: &mut String,
         in_main: bool,
         style: ParagraphStyle,
-        run: RunStyle,
+        run: RunStyle<'a>,
         page_start: Option<PageStart>,
     ) -> Result<()> {
         let heading = style.heading.filter(|level| *level < 9);
@@ -823,9 +828,9 @@ impl Writer<'_> {
 
     fn inline(
         &mut self,
-        parent: Node<'_, '_>,
+        parent: Node<'a, '_>,
         out: &mut String,
-        style: RunStyle,
+        style: RunStyle<'a>,
         depth: usize,
     ) -> Result<()> {
         ensure!(depth < 128, "DOCX inline nesting exceeds its limit");
@@ -897,7 +902,7 @@ impl Writer<'_> {
                     (None, None) => {}
                 }
             } else if word(node, "t") {
-                out.push_str(&xml_escape(node.text().unwrap_or_default()));
+                self.fonts.text(out, node.text().unwrap_or_default(), style);
             } else if word(node, "tab") {
                 out.push('\t');
             } else if word(node, "br") && attr(node, "type") == Some("page") {
@@ -1143,7 +1148,7 @@ impl Writer<'_> {
 
     fn table(
         &mut self,
-        table: Node<'_, '_>,
+        table: Node<'a, '_>,
         out: &mut String,
         depth: usize,
         page_start: Option<PageStart>,
@@ -1372,13 +1377,15 @@ pub fn read(input: &Path, opts: &Options) -> Result<Publication> {
     } else {
         math::Limits::default()
     };
+    let (fonts, resources) = fonts::Embedded::read(&mut zip, &links);
     let mut writer = Writer {
         zip: &mut zip,
         links,
         styles,
+        fonts,
         numbering: numbering(numbering_doc.as_ref()),
         bookmarks,
-        resources: Vec::new(),
+        resources,
         images: HashMap::new(),
         bytes: 0,
         toc: Vec::new(),
@@ -1413,6 +1420,7 @@ pub fn read(input: &Path, opts: &Options) -> Result<Publication> {
     let escaped_title = xml_escape(&title);
     let xhtml = format!("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE html>\n<html xmlns=\"http://www.w3.org/1999/xhtml\" xmlns:epub=\"http://www.idpf.org/2007/ops\" lang=\"{lang}\" xml:lang=\"{lang}\"><head><title>{escaped_title}</title><link rel=\"stylesheet\" href=\"docx.css\"/></head><body>{xhtml}</body></html>");
     let mut css = CSS.to_owned();
+    css.push_str(&writer.fonts.css);
     if xhtml.contains(r#"class="bookconv-small-caps""#)
         || xhtml.contains(r#"class="bookconv-uppercase""#)
     {

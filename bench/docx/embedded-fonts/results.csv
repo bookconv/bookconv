@@ -1,0 +1,29 @@
+check,sample,expected,bookconv,calibre,prior
+font_bytes,Body-Regular,1,1,1,0
+font_bytes,Body-Bold,1,1,1,0
+font_bytes,Body-Italic,1,1,1,0
+font_bytes,Body-BoldItalic,1,1,1,0
+font_bytes,Accent-Regular,1,1,1,0
+font_bytes,East-Regular,1,1,0,0
+font_bytes,East-Bold,1,1,0,0
+font_bytes,Restricted-Regular,0,0,1,0
+font_bytes,Bitmap-Regular,0,0,1,0
+font_bytes,Preview-Regular,0,0,1,0
+rendered_faces,Default face,Body-Regular,Body-Regular,Body-Regular,
+rendered_faces,Bold face,Body-Bold,Body-Bold,Body-Bold,
+rendered_faces,Italic face,Body-Italic,Body-Italic,Body-Italic,
+rendered_faces,Bold italic face,Body-BoldItalic,Body-BoldItalic,Body-BoldItalic,
+rendered_faces,Inherited paragraph,Accent-Regular,Accent-Regular,Accent-Regular,
+rendered_faces,Inherited character,Accent-Regular,Accent-Regular,Accent-Regular,
+rendered_faces,Direct run,Accent-Regular,Accent-Regular,,
+rendered_faces,Mixed é,"Accent-Regular, Body-Regular","Accent-Regular, Body-Regular",Body-Regular,
+rendered_faces,Word 漢,"Body-Regular, East-Regular","Body-Regular, East-Regular",Body-Regular,
+rendered_faces,Word・,"Body-Regular, East-Regular","Body-Regular, East-Regular",Body-Regular,
+rendered_faces,خط,East-Bold,East-Bold,Body-Regular,
+rendered_faces,Complex script override,East-Regular,East-Regular,Body-Regular,
+rendered_faces,Theme override,,,,
+rendered_faces,Restricted embedding,,,Restricted-Regular,
+rendered_faces,Bitmap only,,,Bitmap-Regular,
+rendered_faces,Preview only,,,Preview-Regular,
+damaged_input,Missing font part,,,,
+damaged_input,Invalid font key,,,,
