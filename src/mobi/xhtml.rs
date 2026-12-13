@@ -83,6 +83,19 @@ fn has_block(node: &Handle) -> bool {
     false
 }
 
+fn has_descendant(node: &Handle, matches_tag: impl Fn(&str) -> bool) -> bool {
+    let mut stack: Vec<Handle> = node.children.borrow().iter().cloned().collect();
+    while let Some(child) = stack.pop() {
+        if let NodeData::Element { name, .. } = &child.data {
+            if matches_tag(&name.local) {
+                return true;
+            }
+            stack.extend(child.children.borrow().iter().cloned());
+        }
+    }
+    false
+}
+
 fn parent_is(node: &Handle, tag: &str) -> bool {
     let weak = node.parent.take();
     let hit = weak
@@ -122,7 +135,14 @@ fn css_safe(v: &str) -> String {
 /// Write one element's opening tag (without the closing `>`), returning the tag
 /// name actually used. Legacy tags and presentational attributes become modern
 /// tags with inline CSS so the result is valid XHTML5.
-fn open_tag(out: &mut String, tag: &str, node: &Handle, attrs: &[(String, String)], preserve_paths: bool) -> String {
+fn open_tag(
+    out: &mut String,
+    tag: &str,
+    node: &Handle,
+    attrs: &[(String, String)],
+    preserve_paths: bool,
+    replacement: Option<(&str, &str)>,
+) -> String {
     let mut css: Vec<String> = Vec::new();
     let new_tag = match tag {
         "font" | "big" | "tt" | "nobr" => {
@@ -143,6 +163,7 @@ fn open_tag(out: &mut String, tag: &str, node: &Handle, attrs: &[(String, String
         "dir" | "menu" => "ul",
         other => other,
     };
+    let (new_tag, presentation) = replacement.unwrap_or((new_tag, ""));
     let has_id = attrs.iter().any(|(k, _)| k == "id");
     let mut kept: Vec<(&str, String)> = Vec::new();
     let mut style = String::new();
@@ -283,6 +304,12 @@ fn open_tag(out: &mut String, tag: &str, node: &Handle, attrs: &[(String, String
             style.push(';');
         }
         style.push_str(&css.join(";"));
+    }
+    if !presentation.is_empty() {
+        if !style.is_empty() {
+            style.insert(0, ';');
+        }
+        style.insert_str(0, presentation);
     }
     if !style.is_empty() {
         kept.push(("style", style));
@@ -444,9 +471,44 @@ fn flush_anchors(out: &mut String, pending: &mut Vec<String>) {
 }
 
 enum Step {
-    Open(Handle, bool),
+    Open(Handle, Context),
     Close(String),
     Space,
+}
+
+#[derive(Clone, Copy, Default)]
+struct Context {
+    mathml: bool,
+    phrasing: bool,
+    linked: bool,
+}
+
+/// Legacy formatting is sometimes left open across paragraphs. In flow
+/// content, retain its inherited styling on a wrapper that can hold blocks.
+fn flow_formatting(tag: &str) -> Option<&'static str> {
+    match tag {
+        "b" | "strong" => Some("font-weight:bold"),
+        "i" | "em" => Some("font-style:italic"),
+        "code" => Some("font-family:monospace"),
+        "s" | "strike" => Some("text-decoration:line-through"),
+        "u" => Some("text-decoration:underline"),
+        "small" => Some("font-size:smaller"),
+        _ => None,
+    }
+}
+
+fn requires_phrasing(tag: &str) -> bool {
+    matches!(tag, "p" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "pre" | "span")
+        || flow_formatting(tag).is_some()
+}
+
+fn list_separator(node: &Handle) -> bool {
+    (parent_is(node, "ol") || parent_is(node, "ul"))
+        && node.children.borrow().iter().all(|child| match &child.data {
+            NodeData::Text { contents } => contents.borrow().trim().is_empty(),
+            NodeData::Comment { .. } => true,
+            _ => false,
+        })
 }
 
 fn find_body(doc: &Handle) -> Option<Handle> {
@@ -495,13 +557,13 @@ pub(crate) fn serialize_body(body: &Handle, capacity: usize, preserve_paths: boo
         .borrow()
         .iter()
         .rev()
-        .map(|c| Step::Open(c.clone(), false))
+        .map(|c| Step::Open(c.clone(), Context::default()))
         .collect();
 
     // Anchors found where they are not allowed, waiting for the next valid spot.
     let mut pending: Vec<String> = Vec::new();
     while let Some(step) = stack.pop() {
-        let (node, parent_mathml) = match step {
+        let (node, mut context) = match step {
             Step::Close(name) => {
                 out.push_str("</");
                 out.push_str(&name);
@@ -512,7 +574,7 @@ pub(crate) fn serialize_body(body: &Handle, capacity: usize, preserve_paths: boo
                 out.push(' ');
                 continue;
             }
-            Step::Open(node, parent_mathml) => (node, parent_mathml),
+            Step::Open(node, context) => (node, context),
         };
         match &node.data {
             NodeData::Text { contents } => push_escaped(&mut out, &contents.borrow(), false),
@@ -522,7 +584,7 @@ pub(crate) fn serialize_body(body: &Handle, capacity: usize, preserve_paths: boo
                 if mathml && valid_name(tag) {
                     out.push('<');
                     out.push_str(tag);
-                    if !parent_mathml {
+                    if !context.mathml {
                         out.push_str(r#" xmlns="http://www.w3.org/1998/Math/MathML""#);
                     }
                     let attrs = attrs.borrow();
@@ -550,7 +612,7 @@ pub(crate) fn serialize_body(body: &Handle, capacity: usize, preserve_paths: boo
                     out.push('>');
                     stack.push(Step::Close(tag.to_owned()));
                     for child in node.children.borrow().iter().rev() {
-                        stack.push(Step::Open(child.clone(), true));
+                        stack.push(Step::Open(child.clone(), Context { mathml: true, ..context }));
                     }
                     continue;
                 }
@@ -563,6 +625,17 @@ pub(crate) fn serialize_body(body: &Handle, capacity: usize, preserve_paths: boo
                 }
                 let keep = !swallowed && valid_name(tag) && ALLOWED.contains(&tag);
                 let void = VOID.contains(&tag);
+                if keep && !preserve_paths && tag == "a" && attrs.borrow().is_empty()
+                    && (context.linked || has_descendant(&node, |tag| tag == "a")
+                        || list_separator(&node))
+                {
+                    // Reconstructed attribute-free anchors can wrap entire
+                    // chapters or sit between list items. Keep their children.
+                    for child in node.children.borrow().iter().rev() {
+                        stack.push(Step::Open(child.clone(), context));
+                    }
+                    continue;
+                }
                 if keep {
                     let mut list: Vec<(String, String)> = Vec::new();
                     let mut names: std::collections::HashSet<String> = std::collections::HashSet::new();
@@ -619,11 +692,26 @@ pub(crate) fn serialize_body(body: &Handle, capacity: usize, preserve_paths: boo
                             }
                         }
                     }
-                    let new_tag = open_tag(&mut out, tag, &node, &list, preserve_paths);
+                    let replacement = if preserve_paths {
+                        None
+                    } else if context.phrasing && matches!(tag, "div" | "center")
+                        && !has_descendant(&node, |tag| BLOCK.contains(&tag))
+                    {
+                        // Keep the line break in a heading without putting a
+                        // flow-only element inside its phrasing content.
+                        Some(("span", "display:block"))
+                    } else if !context.phrasing {
+                        flow_formatting(tag)
+                            .filter(|_| has_descendant(&node, |tag| BLOCK.contains(&tag)))
+                            .map(|style| ("div", style))
+                    } else {
+                        None
+                    };
+                    let new_tag = open_tag(&mut out, tag, &node, &list, preserve_paths, replacement);
                     if list.iter().any(|(name, _)| name == "epub:type") {
                         out.push_str(r#" xmlns:epub="http://www.idpf.org/2007/ops""#);
                     }
-                    if parent_mathml && name.ns == ns!(html) {
+                    if context.mathml && name.ns == ns!(html) {
                         out.push_str(r#" xmlns="http://www.w3.org/1999/xhtml""#);
                     }
                     if void {
@@ -634,6 +722,10 @@ pub(crate) fn serialize_body(body: &Handle, capacity: usize, preserve_paths: boo
                     if !pending.is_empty() && HOLDS_ANCHOR.contains(&new_tag.as_str()) {
                         flush_anchors(&mut out, &mut pending);
                     }
+                    if !preserve_paths {
+                        context.phrasing = context.phrasing || requires_phrasing(&new_tag);
+                        context.linked = context.linked || new_tag == "a";
+                    }
                     stack.push(Step::Close(new_tag));
                 }
                 let spaced = !keep && SPACED.contains(&tag);
@@ -641,8 +733,9 @@ pub(crate) fn serialize_body(body: &Handle, capacity: usize, preserve_paths: boo
                     out.push(' ');
                     stack.push(Step::Space);
                 }
+                context.mathml &= !keep;
                 for c in node.children.borrow().iter().rev() {
-                    stack.push(Step::Open(c.clone(), parent_mathml && !keep));
+                    stack.push(Step::Open(c.clone(), context));
                 }
             }
             _ => {}
@@ -654,6 +747,32 @@ pub(crate) fn serialize_body(body: &Handle, capacity: usize, preserve_paths: boo
         out.push_str("</p>");
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::body_xhtml;
+
+    #[test]
+    fn removes_reconstructed_link_wrappers() {
+        let html = r##"<a><h2>Contents</h2><table><tr><td><a href="#one">One</a></td></tr></table></a>
+<ul><a>
+</a><li id="one">First chapter</li></ul>"##;
+        let body = body_xhtml(html);
+        assert!(body.contains(r##"<td><a href="#one">One</a></td>"##), "{body}");
+        assert!(body.contains("<ul>\n<li id=\"one\">"), "{body}");
+        assert_eq!(body.matches("<a").count(), 1, "{body}");
+    }
+
+    #[test]
+    fn keeps_headings_and_formatting_when_repairing_blocks() {
+        let html = r#"<h2>Section <div id="heading">Subtitle</div></h2><i><p>A verse</p></i>"#;
+        let body = body_xhtml(html);
+        assert!(body.contains(r#"<h2>Section <span id="heading" style="display:block">Subtitle</span></h2>"#), "{body}");
+        assert!(body.contains(r#"<div style="font-style:italic"><p>A verse</p></div>"#), "{body}");
+        let styled = body_xhtml(r#"<i style="font-style:normal"><p>Plain verse</p></i>"#);
+        assert!(styled.contains(r#"style="font-style:italic;font-style:normal""#), "{styled}");
+    }
 }
 
 pub fn wrap(title: &str, lang: &str, body: &str, css: Option<&str>) -> String {

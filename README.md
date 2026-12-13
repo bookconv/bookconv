@@ -147,6 +147,8 @@ Bookconv restores both branches of the legacy KF8 content switch in the two Heft
 
 All **110 complex Kindle → EPUB conversions** passed EPUBCheck with zero errors after repairing four KF8 editions. Calibre 9.20.0 reported errors in each of those four editions with EPUB 3 and size-based splitting disabled. All **600** pinned Gutenberg Kindle outputs also passed with zero errors or warnings. [Kindle conformance audit](bench/complex/README.md#kf8-source-conformance-repairs)
 
+After repairing legacy MOBI markup, **73/73 EPUB → MOBI → EPUB round trips** passed EPUBCheck with zero errors or warnings, up from 50/73. Calibre 9.20.0 produced 21/73 clean EPUBs from the same MOBI files. Bookconv preserved the labels, order, and resolving targets of all **15,691** print-page links. [Legacy MOBI reimport audit](bench/mobi-export/#legacy-mobi-reimport-conformance)
+
 Across **47 complex EPUB → Markdown → EPUB** round trips, Bookconv preserved all **128 illustrated table grids** and **247 in-table image references**. Calibre’s Markdown round trip preserved none across the 43 paired inputs, which contain all 128 grids. All 47 rebuilt Bookconv EPUBs passed EPUBCheck with zero errors or warnings. [Illustrated table fidelity audit](bench/complex/README.md#illustrated-tables-through-markdown)
 
 Bookconv preserved **10/10** right-to-left EPUB spine settings through Markdown. Calibre preserved **0/9** on its successful conversions. Chromium confirmed the original text direction for **255/255** paired Hebrew and Arabic blocks from Bookconv and **0/255** from Calibre. [Reading-direction benchmark](bench/complex/README.md#reading-direction-through-markdown)

@@ -43,7 +43,7 @@ The MOBI writer stores EPUB print labels with offsets into the decompressed lega
 
 Both tools completed all 73 exports. KindleUnpack decoded the PAGE labels and decompressed the MOBI text. The audit matched text on both sides of 15,684 fragment destinations. A separate comparison verified the seven Georgia CFI destinations at their exact character boundaries after reimport. Bookconv recovered the complete ordered page list with resolving targets on all 73 EPUB round trips. These tests cover embedded records and file round trips. Kindle device display was outside the test. [Per-file results](page-maps/pages.csv) · [CFI text boundaries](page-maps/cfi.csv) · [Pinned inputs and versions](page-maps/run.json)
 
-EPUBCheck 5.4.0 passed 50 of the 73 reimports. The other 23 reported the same XHTML content-model diagnostics on both builds, including the same count of affected locations. The PAGE feature added zero diagnostics in this comparison. The 231 Gutenberg books without page maps produced identical MOBI files. All 304 AZW3 exports stayed byte-identical, and all 710 Kindle reimports matched after normalizing the package modification timestamp. [EPUBCheck comparison](page-maps/epubcheck.csv) · [AZW3 regression](page-maps/azw3-regression.csv) · [Kindle reimport regression](page-maps/kindle-regression.csv)
+When native PAGE records were added, EPUBCheck 5.4.0 passed 50 of the 73 reimports. The other 23 reported the same XHTML diagnostics before and after that change. The 231 Gutenberg books without page maps produced identical MOBI files. All 304 AZW3 exports stayed byte-identical, and all 710 Kindle reimports matched after normalizing the package modification timestamp. [Original EPUBCheck comparison](page-maps/epubcheck.csv) · [AZW3 regression](page-maps/azw3-regression.csv) · [Kindle reimport regression](page-maps/kindle-regression.csv)
 
 Export each input with Bookconv and with Calibre using `--mobi-file-type old --no-inline-toc`. Run the audit against both MOBI files. [Pinned KindleUnpack revision](https://github.com/kevinhendricks/KindleUnpack/tree/bf0ca6ece4e73494625e7950be3e259b6260774c)
 
@@ -51,6 +51,29 @@ Export each input with Bookconv and with Calibre using `--mobi-file-type old --n
 python3 -B bench/complex/audit_mobi_pages.py INPUT.epub BOOKCONV.mobi CALIBRE.mobi \
   --kindleunpack /path/to/KindleUnpack
 ```
+
+### Legacy MOBI reimport conformance
+
+All three runs completed the same 73 legacy MOBI inputs. The older Bookconv build at `1a950373` wrote the input MOBIs. Calibre 9.20.0 imported them with `--epub-version 3 --flow-size 0`. EPUBCheck 5.4.0 reported the following results.
+
+| MOBI importer | EPUBs without errors or warnings | EPUBs with errors | Errors | Warnings |
+| --- | ---: | ---: | ---: | ---: |
+| Bookconv with the repair | 73/73 | 0 | 0 | 0 |
+| Bookconv before the repair | 50/73 | 23 | 26 | 0 |
+| Calibre 9.20.0 | 21/73 | 23 | 27 | 171 |
+
+The Bookconv outputs matched across the two builds for normalized text in all 920 chapters, per-chapter ID sets, and the ordered values of all 13,760 body links. All 15,691 print-page links retained their exact labels, order, and resolving targets. Packaged assets and navigation matched byte for byte. In the separate 710-file Kindle regression corpus, every EPUB package matched after normalizing its modification timestamp. [Per-book validation and fidelity](page-maps/reimport-conformance.csv)
+
+To reproduce the validation, use the 73 source EPUBs pinned in [pages.csv](page-maps/pages.csv). Export with Bookconv, reimport each MOBI to a separate EPUB output directory, and run the batch wrapper over that directory.
+
+```sh
+mkdir -p reimported reports
+bookconv convert source.epub book.mobi
+bookconv convert book.mobi reimported/book.epub
+java -cp /path/to/epubcheck.jar bench/EpubCheckBatch.java reimported reports 0 1
+```
+
+For the Calibre comparison, use `ebook-convert book.mobi calibre-output/book.epub --epub-version 3 --flow-size 0` and run the validator with separate output and reports directories.
 
 ## Reproduce
 
