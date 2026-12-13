@@ -1,0 +1,6 @@
+input,converter,source_equations,native_equations,tokens_match,structure_counts_match,display_matches,all_checks_match
+equations.epub,fixture,7,7,7,7,7,7
+equations.epub,fixture-calibre,7,0,0,0,0,0
+equations.epub,fixture-prior,7,0,0,0,0,0
+linear-algebra.epub,bookconv,10281,10281,10281,10281,10281,10281
+linear-algebra.epub,prior,10281,0,0,0,0,0

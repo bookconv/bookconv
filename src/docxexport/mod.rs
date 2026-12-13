@@ -1,5 +1,6 @@
 //! Native WordprocessingML output from the EPUB reading order.
 
+mod math;
 mod notes;
 mod package;
 mod render;
