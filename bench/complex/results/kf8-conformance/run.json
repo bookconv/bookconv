@@ -1,0 +1,17 @@
+{
+  "baseline_commit": "13bd1f64b026e25abcadbf11a98b9b7a5f4e1de6",
+  "baseline_build_commit": "b436402385cc4f010478352bdcbccd2bfc0713f1",
+  "candidate_build_commit": "5d89d5c579e5193ee094aea0da0d4f7d9e833040",
+  "baseline_binary_sha256": "f43713c25001169fa5588e8fa986d4b76020282109fcfea623f8396ac13e178b",
+  "candidate_binary_sha256": "cc8ea97971a2cded327d8f3f7037342a531b57317034025e13e51d8de822ce7a",
+  "epubcheck": "5.4.0",
+  "calibre": "ebook-convert (calibre 9.20.0)",
+  "calibre_epub_args": [
+    "--epub-version",
+    "3",
+    "--flow-size",
+    "0"
+  ],
+  "complex_inputs": 110,
+  "gutenberg_inputs": 600
+}

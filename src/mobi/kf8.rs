@@ -869,7 +869,7 @@ pub(super) fn build(c: &Container, main: &Header, h: &Header) -> Result<Publicat
         .collect();
     let (mut out_parts, mut styles) = (out_parts, styles);
     for part in &mut out_parts {
-        super::repair::repair_document(&mut part.xhtml, &|name| names.contains(name));
+        super::repair::repair_document(&mut part.xhtml, &part.name, &|name| names.contains(name));
     }
     for style in styles.iter_mut().filter(|style| style.media_type == "text/css") {
         if style.content.contains("url()") {

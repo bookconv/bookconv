@@ -70,6 +70,19 @@ The two KF8 editions of `hefty-water` store a Chemical Markup Language branch an
 
 Across the 103 paired outputs with source body text, Bookconv tied Calibre on 99 and retained more on four after the switch repair. The other 108 complex Kindle packages and all 600 pinned Gutenberg Kindle packages matched their previous entries byte for byte after normalizing the package modification timestamp. [Complex package comparison](results/kf8-switch/complex-package-diff.csv) · [Gutenberg package comparison](results/kf8-switch/gutenberg-package-diff.csv)
 
+### KF8 source conformance repairs
+
+Bookconv converts additional headings in legacy title groups to subtitle paragraphs, retains empty paragraph link targets without their self-links, and lists supported remote font references in the EPUB manifest. The HTML title-group content model allows a primary heading alongside subtitle paragraphs. EPUB 3 requires remotely hosted publication resources and their referencers to be declared in the manifest. [HTML title groups](https://html.spec.whatwg.org/multipage/sections.html#the-hgroup-element) · [EPUB 3.3 manifest requirements](https://www.w3.org/TR/epub-33/#sec-pkg-manifest)
+
+All **110 complex Kindle inputs** and **600 pinned Gutenberg Kindle inputs** converted and passed EPUBCheck 5.4.0 with zero errors. Only four normalized packages changed. The repaired packages preserved normalized word order, image hashes, chapter IDs, and navigation. The 706 comparison packages matched every archive entry after normalizing the package timestamp. [EPUBCheck results](results/kf8-conformance/epubcheck.csv) · [Per-file package comparison](results/kf8-conformance/packages.csv)
+
+| Repaired Kindle inputs | Previous Bookconv error locations per edition | Updated Bookconv | Calibre 9.20.0 |
+| --- | ---: | ---: | ---: |
+| *Creative Commons: A Shared Culture*, AZW3 and MOBI + KF8 | 2 | 0 | 29 |
+| *Eloquent JavaScript*, AZW3 and MOBI + KF8 | 36 | 0 | 37 |
+
+Calibre used EPUB 3 with HTML flow splitting disabled. Chromium measured identical title and subtitle positions before and after repair in the *Creative Commons* cover page. For each *Eloquent JavaScript* edition, EPUBCheck recorded 10 HTTP font warnings and 10 warnings about the remote-resources declaration, even though the source SVG stylesheets contain the font URL. The original URL and SVG bytes are preserved. The two *Hefty Water* editions retain their prior switch deprecation warnings. [Comparison](results/kf8-conformance/comparison.csv) · [Diagnostics](results/kf8-conformance/messages.csv) · [Cover positions](results/kf8-conformance/subtitle.json) · [Versions and options](results/kf8-conformance/run.json)
+
 ### Tables through Markdown
 
 Bookconv uses pipe tables for simple grids with a single header row. It keeps HTML for features that pipe tables cannot represent, including merged cells, captions, row headers and complex cells in data tables. A link to a table row stays on that row. The EPUB writer packages images inside HTML tables alongside images written with ordinary Markdown syntax.
@@ -317,7 +330,7 @@ Each defect below was reproduced on a corpus file, fixed, and given a regression
 
 **Kindle → EPUB, errors also in the source**
 
-`cc-shared-culture` and `eloquent-javascript` produce invalid EPUBs in the current run. The earlier run also found errors in both Wikisource exports and identified invalid heading content models, ARIA roles, RDFa attributes, and a remote font across these books.
+The two pinned Wikisource exports were unavailable in the latest run. The earlier audit reported RDFa errors in those inputs. The [later conformance run](#kf8-source-conformance-repairs) repaired the four affected outputs from the available editions.
 
 **Markdown fidelity**
 

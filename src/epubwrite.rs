@@ -1,5 +1,7 @@
 //! Write a `Publication` as an EPUB 3 file.
 
+mod remote_fonts;
+
 use crate::publication::{Publication, TocEntry};
 use crate::util::{content_uuid, utc_now_iso, xml_escape};
 use anyhow::{Context, Result};
@@ -159,8 +161,14 @@ pub(crate) fn write_package(
 <item id=\"ncx\" href=\"toc.ncx\" media-type=\"application/x-dtbncx+xml\"/>\n",
         utc_now_iso()
     ));
+    let mut external_fonts = remote_fonts::Fonts::new();
     for (i, p) in book.parts.iter().enumerate() {
-        let properties = content_properties(&p.xhtml);
+        let mut properties = content_properties(&p.xhtml);
+        let fonts = remote_fonts::markup(&p.xhtml);
+        if !fonts.is_empty() {
+            properties.push("remote-resources");
+            external_fonts.extend(fonts);
+        }
         opf.push_str(&format!(
             "<item id=\"p{}\" href=\"{}\" media-type=\"application/xhtml+xml\"{}/>\n",
             i + 1,
@@ -173,24 +181,55 @@ pub(crate) fn write_package(
         ));
     }
     for (i, s) in book.styles.iter().enumerate() {
+        let fonts = match s.media_type {
+            "text/css" => remote_fonts::css(&s.content),
+            "image/svg+xml" => remote_fonts::markup(&s.content),
+            _ => remote_fonts::Fonts::new(),
+        };
+        let properties = if fonts.is_empty() {
+            ""
+        } else {
+            " properties=\"remote-resources\""
+        };
+        external_fonts.extend(fonts);
         opf.push_str(&format!(
-            "<item id=\"s{}\" href=\"{}\" media-type=\"{}\"/>\n",
+            "<item id=\"s{}\" href=\"{}\" media-type=\"{}\"{properties}/>\n",
             i + 1,
             xml_escape(&s.name),
             s.media_type
         ));
     }
     for (i, r) in book.resources.iter().enumerate() {
+        let mut properties = Vec::new();
+        if r.cover {
+            properties.push("cover-image");
+        }
+        if r.media_type == "image/svg+xml" {
+            if let Ok(markup) = std::str::from_utf8(&r.data) {
+                let fonts = remote_fonts::markup(markup);
+                if !fonts.is_empty() {
+                    properties.push("remote-resources");
+                    external_fonts.extend(fonts);
+                }
+            }
+        }
         opf.push_str(&format!(
             "<item id=\"r{}\" href=\"{}\" media-type=\"{}\"{}/>\n",
             i + 1,
             xml_escape(&r.name),
             r.media_type,
-            if r.cover {
-                " properties=\"cover-image\""
+            if properties.is_empty() {
+                String::new()
             } else {
-                ""
+                format!(" properties=\"{}\"", properties.join(" "))
             }
+        ));
+    }
+    for (i, (href, media_type)) in external_fonts.iter().enumerate() {
+        opf.push_str(&format!(
+            "<item id=\"remote-font{}\" href=\"{}\" media-type=\"{media_type}\"/>\n",
+            i + 1,
+            xml_escape(href),
         ));
     }
     let direction = match layout {

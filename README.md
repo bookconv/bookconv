@@ -97,7 +97,7 @@ On nine CBZ inputs, both tools completed **27/27** conversions. Bookconv took **
 
 Both tools completed **36/36** conversions on each plain-text route across 12 Project Gutenberg titles. Bookconv took **1.107 s** for TXT → EPUB and **0.647 s** for EPUB → TXT, including process startup. Calibre took **104.660 s** and **55.950 s** on the same inputs, giving **94.5×** and **86.5×** wall-time ratios. Bookconv preserved every nonblank source line on import, and all 12 EPUBs passed EPUBCheck. [Plain-text benchmark and fidelity results](bench/README.md#plain-text-and-epub)
 
-In the full 300-book EPUB-to-TXT audit, Bookconv preserved all **21,293,104 normalized source words** after fixing illustrated drop caps. Calibre retained more five-word sequences across the full corpus. [Full EPUB-to-TXT fidelity audit](bench/README.md#epub-to-txt-drop-caps)
+In the full 300-book EPUB-to-TXT audit, Bookconv preserved all **21,293,104 normalized source words** after fixing illustrated drop caps. In that earlier run, Calibre retained more five-word sequences than Bookconv’s default export, which includes image descriptions. [Full EPUB-to-TXT fidelity audit](bench/README.md#epub-to-txt-drop-caps)
 
 With image descriptions omitted, Bookconv matched the complete normalized body-text sequence in **300/300 EPUBs**. Calibre matched **295/300** with its plain-text export settings. Both tools completed all 300 attempts. Bookconv took **3.078 s** and used **6.4 MiB** median peak RSS. Calibre took **131.362 s** and used **104.6 MiB**, a **42.7×** wall-time ratio. [Body-text audit](bench/README.md#epub-to-txt-body-text)
 
@@ -131,7 +131,9 @@ Bookconv preserved the grid of **144/144 tables with merged cells** across 347 E
 
 Bookconv restores both branches of the legacy KF8 content switch in the two Hefty Water editions. Both outputs match the source chapter’s normalized text order and are free of EPUBCheck errors. [KF8 switch fidelity](bench/complex/README.md#kf8-switches-and-the-hefty-water-sample)
 
-The complex-layout audit produced clean EPUBCheck results on **47/47** EPUB → Markdown → EPUB round trips. All **110** Kindle → EPUB conversions completed with no new EPUBCheck errors. Four outputs carried errors already present in their source EPUBs. Chromium matched every pixel in three SVG page comparisons, including a page with embedded regular and italic fonts. [Complex-layout audit and known limits](bench/complex/README.md#current-integration)
+All **110 complex Kindle → EPUB conversions** passed EPUBCheck with zero errors after repairing four KF8 editions. Calibre 9.20.0 reported errors in each of those four editions with EPUB 3 and size-based splitting disabled. All **600** pinned Gutenberg Kindle outputs also passed with zero errors or warnings. [Kindle conformance audit](bench/complex/README.md#kf8-source-conformance-repairs)
+
+The complex-layout audit produced clean EPUBCheck results on **47/47** EPUB → Markdown → EPUB round trips. Chromium matched every pixel in three SVG page comparisons, including a page with embedded regular and italic fonts. [Complex-layout audit](bench/complex/README.md#current-integration)
 
 For the authored SVG fixture, Bookconv kept both vector illustrations byte for byte through HTML and HTMLZ import. Both converters matched the original rendered pixels in Chromium and WebKit. Bookconv passed EPUBCheck on both inputs. [SVG fidelity and conformance](bench/html/vector/)
 
