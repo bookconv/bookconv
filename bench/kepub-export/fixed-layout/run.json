@@ -1,0 +1,68 @@
+{
+  "baseline_commit": "52da066c2e3c203fbf78ab4bcab631a681c8fc5b",
+  "baseline_build_commit": "5d89d5c",
+  "candidate_build_commit": "c4a4a1c816d9545303d0a7eb3beed840c37db331",
+  "baseline_binary_sha256": "cc8ea97971a2cded327d8f3f7037342a531b57317034025e13e51d8de822ce7a",
+  "candidate_binary_sha256": "49a284a63498bf5e396364fa7a9a3021e87af52cea61427bb4b3a27a25b4ff02",
+  "browser": "Chrome 158.0.8127.108",
+  "calibre": "ebook-convert (calibre 9.20.0)",
+  "calibre_device_transfer": "calibre-debug --kepubify INPUT.epub",
+  "calibre_full_conversion": "ebook-convert INPUT.epub OUTPUT.kepub",
+  "epubcheck": "5.4.0",
+  "summary": {
+    "bookconv": {
+      "books": 10,
+      "paired": 96,
+      "fixed": 96,
+      "same": 96,
+      "bytes": 96
+    },
+    "calibre-kobo": {
+      "books": 9,
+      "paired": 83,
+      "fixed": 83,
+      "same": 79,
+      "bytes": 28
+    },
+    "calibre": {
+      "books": 6,
+      "paired": 55,
+      "fixed": 0,
+      "same": 7,
+      "bytes": 0
+    },
+    "alias-before": {
+      "books": 1,
+      "paired": 4,
+      "fixed": 4,
+      "same": 0,
+      "bytes": 0
+    },
+    "alias-after": {
+      "books": 1,
+      "paired": 4,
+      "fixed": 4,
+      "same": 4,
+      "bytes": 4
+    }
+  },
+  "timing": {
+    "repeats": 3,
+    "paired_attempts": 27,
+    "host": "macOS 27.0, Apple M4",
+    "tools": {
+      "bookconv": {
+        "successful": 30,
+        "attempts": 30,
+        "paired_wall_seconds": 0.17331,
+        "paired_median_rss_mib": 3.969
+      },
+      "calibre-kobo": {
+        "successful": 27,
+        "attempts": 30,
+        "paired_wall_seconds": 8.496929,
+        "paired_median_rss_mib": 93.141
+      }
+    }
+  }
+}

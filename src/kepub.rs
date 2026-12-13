@@ -341,6 +341,11 @@ impl Encoding {
     }
 }
 
+fn rendition_property<'a>(prefixes: &HashSet<&str>, value: &'a str) -> Option<&'a str> {
+    let (prefix, property) = value.split_once(':')?;
+    prefixes.contains(prefix).then_some(property)
+}
+
 pub(crate) fn export(input: &Path, output: &Path) -> Result<String> {
     let mut book = Book::open(input)?;
     if book
@@ -378,9 +383,29 @@ pub(crate) fn export(input: &Path, output: &Path) -> Result<String> {
     let package = book.read_bytes_limited(&package_path, METADATA_LIMIT)?;
     let package_text = crate::plain::decode(&package)?;
     let package = parse_xml(&package_text).context("invalid EPUB package document")?;
+    const RENDITION: &str = "http://www.idpf.org/vocab/rendition/#";
+    let mut rendition = HashSet::from(["rendition"]);
+    let declarations: Vec<_> = package
+        .root_element()
+        .attribute("prefix")
+        .unwrap_or("")
+        .split_ascii_whitespace()
+        .collect();
+    for pair in declarations.chunks_exact(2) {
+        if let Some(prefix) = pair[0].strip_suffix(':') {
+            if pair[1] == RENDITION {
+                rendition.insert(prefix);
+            } else {
+                rendition.remove(prefix);
+            }
+        }
+    }
+
     let fixed = package.descendants().any(|n| {
         n.has_tag_name("meta")
-            && n.attribute("property") == Some("rendition:layout")
+            && n.attribute("property")
+                .and_then(|value| rendition_property(&rendition, value))
+                == Some("layout")
             && n.attribute("refines").is_none()
             && n.text().is_some_and(|text| text.trim() == "pre-paginated")
     });
@@ -391,9 +416,10 @@ pub(crate) fn export(input: &Path, output: &Path) -> Result<String> {
             let property = n.attribute("properties")?;
             let fixed = property
                 .split_ascii_whitespace()
+                .filter_map(|name| rendition_property(&rendition, name))
                 .find_map(|name| match name {
-                    "rendition:layout-pre-paginated" => Some(true),
-                    "rendition:layout-reflowable" => Some(false),
+                    "layout-pre-paginated" => Some(true),
+                    "layout-reflowable" => Some(false),
                     _ => None,
                 })?;
             Some((n.attribute("idref")?, fixed))

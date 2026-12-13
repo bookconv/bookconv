@@ -109,3 +109,45 @@ fn kepub_spans_preserve_text_links_and_fixed_layout() {
     let mut book = ZipArchive::new(File::open(reexport).unwrap()).unwrap();
     assert_eq!(entry(&mut book, "chapter.xhtml"), chapter);
 }
+
+#[test]
+fn kepub_resolves_aliases_for_fixed_layout_and_overrides() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("manuscript.epub");
+    let output = dir.path().join("manuscript.kepub.epub");
+    let package = PACKAGE
+        .replace(
+            r#"version="3.0""#,
+            r#"version="3.0" prefix="page: http://www.idpf.org/vocab/rendition/#""#,
+        )
+        .replace(
+            "<metadata/>",
+            r#"<metadata><meta property="page:layout">pre-paginated</meta></metadata>"#,
+        )
+        .replace(
+            r#"<itemref idref="chapter"/>"#,
+            r#"<itemref idref="chapter" properties="page:layout-reflowable"/>"#,
+        )
+        .replace(
+            "rendition:layout-pre-paginated",
+            "page:layout-pre-paginated",
+        );
+    let mut zip = ZipWriter::new(File::create(&source).unwrap());
+    for (name, bytes) in [
+        ("META-INF/container.xml", CONTAINER.as_bytes()),
+        ("book.opf", package.as_bytes()),
+        ("chapter.xhtml", CHAPTER.as_bytes()),
+        ("fixed.xhtml", CHAPTER.as_bytes()),
+    ] {
+        zip.start_file(name, SimpleFileOptions::default()).unwrap();
+        zip.write_all(bytes).unwrap();
+    }
+    zip.finish().unwrap();
+
+    convert_file(&source, &output, &Options::default()).unwrap();
+    let mut book = ZipArchive::new(File::open(&output).unwrap()).unwrap();
+    assert_eq!(entry(&mut book, "book.opf"), package.as_bytes());
+    assert_eq!(entry(&mut book, "fixed.xhtml"), CHAPTER.as_bytes());
+    let chapter = String::from_utf8(entry(&mut book, "chapter.xhtml")).unwrap();
+    assert!(chapter.contains("koboSpan"));
+}

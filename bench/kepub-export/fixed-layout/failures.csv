@@ -1,0 +1,6 @@
+file,tool,last_diagnostic
+haruko-jpeg.epub,calibre-kobo,TypeError: Invalid input object: bytes
+haruko-jpeg.epub,calibre,calibre.ebooks.oeb.base.OEBError: Spine is empty
+page-blanche-bitmaps-in-spine.epub,calibre,calibre.ebooks.oeb.base.OEBError: Spine is empty
+sous-le-vent_svg-in-spine.epub,calibre,calibre.ebooks.oeb.base.OEBError: Spine is empty
+svg-in-spine.epub,calibre,calibre.ebooks.oeb.base.OEBError: Spine is empty

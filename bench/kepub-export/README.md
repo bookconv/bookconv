@@ -38,6 +38,55 @@ Calibre's device-transfer outputs triggered EPUB 2 schema errors on inserted att
 
 EPUBCheck 5.4.0 validates the files against their declared EPUB version. A pre-existing error is matched by message ID and text within the same book, with repeated messages counted. The JSON reports use the Gutenberg filenames for the source and numeric benchmark IDs for the output.
 
+## Fixed-layout comparison
+
+The fixed-layout run covers ten checksum-pinned publisher EPUBs from the complex corpus. They contain 96 pre-paginated XHTML, SVG, or raster spine items. Four also contain reflowable chapters. The audit compares the original and exported page bytes and hashes screenshots made in Chromium at each source page's own viewport, with scripts disabled and remote requests blocked. It pairs pages by archive path and falls back to spine order when both spines have the same length. Physical Kobo rendering remains untested. [Source provenance](../complex/README.md#what-is-in-it) · [Per-book results and input hashes](fixed-layout/books.csv) · [Per-page render and archive hashes](fixed-layout/pages.csv)
+
+| Measure | Bookconv | Calibre device transfer | Calibre full conversion |
+| --- | ---: | ---: | ---: |
+| Books converted | 10/10 | 9/10 | 6/10 |
+| Original fixed pages paired | 96/96 | 83/96 | 55/96 |
+| Paired pages with identical bytes | 96/96 | 28/83 | 0/55 |
+| Paired pages still marked fixed layout | 96/96 | 83/83 | 0/55 |
+| Paired pages with identical Chromium screenshots | 96/96 | 79/83 | 7/55 |
+| Converted books with zero EPUBCheck errors | 8/10 | 0/9 | 0/6 |
+
+Bookconv preserved the package document in all ten EPUBs and changed only the nine reflowable chapters. The two output errors already occurred in the source files, and all ten outputs had zero warnings. Calibre's device-transfer path failed on the JPEG-spine edition of *Haruko*. Its full converter failed on that edition and three other raster- or SVG-spine books. [EPUBCheck results](fixed-layout/epubcheck.csv) · [Conversion failures](fixed-layout/failures.csv)
+
+Bookconv now resolves declared aliases for the EPUB rendition vocabulary in the global layout declaration and in individual spine overrides. An alias-only variant of *The Voyage of Life* used `page:` in place of `rendition:` throughout its OPF. The previous build changed all four fixed pages and matched none of their original screenshots. The updated build added Kobo positions to the reflowable introduction and preserved all four pages byte for byte, with four exact screenshot matches. All 300 Gutenberg KEPUBs were byte-identical across the two builds. [EPUB 3.3 layout definitions](https://www.w3.org/TR/epub-33/) · [Build and tool versions](fixed-layout/run.json) · [Gutenberg regression results](fixed-layout/gutenberg.csv)
+
+### Fixed-layout timing
+
+On the Apple M4, Bookconv completed 30/30 attempts and Calibre device transfer completed 27/30 across three passes through the ten books. Calibre failed on the same JPEG-spine input in each pass. For the 27 paired successes, Bookconv took **0.173 s** total at **4.0 MiB** median peak RSS. Calibre took **8.497 s** at **93.1 MiB**. The **49.0×** wall-time ratio includes process startup and output writes. The run was serial and alternated tool order across input positions and repeats. [Per-attempt timings](fixed-layout/timing.csv) · [Run metadata](fixed-layout/run.json)
+
+### Reproduce the fixed-layout comparison
+
+Download the complex sources with `python3 -B bench/complex/fetch.py`. Place the ten EPUBs listed under Bookconv in [books.csv](fixed-layout/books.csv) in an empty source directory and verify their SHA-256 values. Install Google Chrome and Pillow, and run `npm --prefix web ci` for Playwright.
+
+```sh
+cargo build --release --locked
+run=bench/runs/kepub-fixed
+mkdir -p "$run/bookconv" "$run/calibre-kobo" "$run/calibre"
+for file in "$run"/source/*.epub; do
+  name=$(basename "$file" .epub)
+  target/release/bookconv convert "$file" "$run/bookconv/$name.kepub.epub"
+  if calibre-debug --kepubify "$file"; then
+    mv "$run/source/$name.kepub.epub" "$run/calibre-kobo/$name.kepub.epub"
+  fi
+  if ebook-convert "$file" "$run/calibre/$name.kepub"; then
+    mv "$run/calibre/$name.kepub" "$run/calibre/$name.kepub.epub"
+  fi
+done
+node bench/kepub-export/audit_fixed_layout.mjs "$run/source" \
+  "$run/bookconv" "$run/calibre-kobo" "$run/calibre" > "$run/render.json"
+for tool in source bookconv calibre-kobo calibre; do
+  mkdir -p "$run/check/$tool"
+  java -cp "$EPUBCHECK_JAR" bench/EpubCheckBatch.java "$run/$tool" "$run/check/$tool" 0 1
+done
+python3 -B bench/kepub-export/bench_fixed_layout.py "$run/source" \
+  target/release/bookconv "$run/timing" > "$run/timing.csv"
+```
+
 ## Reproduce
 
 Install Calibre, EPUBCheck 5.4.0 with Java, and the [fidelity audit's Python dependencies](../FIDELITY.md#reproduce). Set `EPUBCHECK_JAR` to the absolute path of EPUBCheck's JAR.
