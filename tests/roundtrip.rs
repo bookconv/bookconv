@@ -134,6 +134,67 @@ fn contributor_credits_round_trip_without_joining_names() {
 }
 
 #[test]
+fn markdown_omits_blank_front_matter_values() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("book.md");
+    let epub = dir.path().join("book.epub");
+    std::fs::write(
+        &source,
+        "---\ntitle: \"\"\nauthor: ''\nlanguage: \" \"\neditor: \"\"\n---\n\n# A chapter title\n\nText.\n",
+    )
+    .unwrap();
+    convert_file(&source, &epub, &Options::default()).unwrap();
+
+    let mut archive = zip::ZipArchive::new(std::fs::File::open(epub).unwrap()).unwrap();
+    let opf = std::io::read_to_string(archive.by_name("OEBPS/content.opf").unwrap()).unwrap();
+    assert!(opf.contains("<dc:title>A chapter title</dc:title>"), "{opf}");
+    assert!(opf.contains("<dc:language>en</dc:language>"), "{opf}");
+    assert!(opf.contains("xml:lang=\"en\""), "{opf}");
+    assert!(!opf.contains("<dc:creator"), "{opf}");
+    assert!(!opf.contains("<dc:contributor"), "{opf}");
+}
+
+#[test]
+fn markdown_preserves_apostrophes_in_contributor_names() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("book.md");
+    let epub = dir.path().join("book.epub");
+    std::fs::write(
+        &source,
+        "---\nauthor:\n  - D'Angelo'\n  - 'O''Brien'\n  - \"\"\n---\n\n# A chapter\n\nText.\n",
+    )
+    .unwrap();
+    convert_file(&source, &epub, &Options::default()).unwrap();
+
+    let book = Book::open(&epub).unwrap();
+    assert_eq!(book.authors, ["D'Angelo'", "O'Brien"]);
+}
+
+#[test]
+fn epub_title_round_trips_through_markdown_quotes_and_line_breaks() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("book.md");
+    let epub = dir.path().join("original.epub");
+    let markdown = dir.path().join("exported.md");
+    let rebuilt = dir.path().join("rebuilt.epub");
+    std::fs::write(&source, "# Chapter\n\nText.\n").unwrap();
+    let title = "An \"Illustrated\" Guide\nPaths like C:\\Books";
+    let options = Options {
+        title: Some(title.into()),
+        ..Options::default()
+    };
+    convert_file(&source, &epub, &options).unwrap();
+    convert_file(&epub, &markdown, &Options::default()).unwrap();
+    convert_file(&markdown, &rebuilt, &Options::default()).unwrap();
+
+    let book = Book::open(&rebuilt).unwrap();
+    assert_eq!(
+        book.title.as_deref(),
+        Some("An \"Illustrated\" Guide Paths like C:\\Books")
+    );
+}
+
+#[test]
 fn epub_exports_local_backgrounds_in_the_linked_chapter() {
     let dir = tmp("css-backgrounds");
     let epub = dir.join("backgrounds.epub");

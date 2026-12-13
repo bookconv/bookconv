@@ -41,15 +41,18 @@ struct Chapter {
 
 fn scalar(value: &str) -> String {
     let value = value.trim();
-    match value.strip_prefix('"').and_then(|v| v.strip_suffix('"')) {
-        Some(inner) => inner.replace("\\\"", "\"").replace("\\\\", "\\"),
-        None => value.trim_matches('"').trim_matches('\'').to_string(),
+    if let Some(inner) = value.strip_prefix('"').and_then(|v| v.strip_suffix('"')) {
+        inner.replace("\\\"", "\"").replace("\\\\", "\\")
+    } else if let Some(inner) = value.strip_prefix('\'').and_then(|v| v.strip_suffix('\'')) {
+        inner.replace("''", "'")
+    } else {
+        value.to_owned()
     }
 }
 
 /// Read the scalars and block sequences used in bookconv front matter.
 fn front_matter(md: &str) -> (HashMap<String, Vec<String>>, &str) {
-    let mut map = HashMap::new();
+    let mut map: HashMap<String, Vec<String>> = HashMap::new();
     let Some(rest) = md
         .strip_prefix("---\n")
         .or_else(|| md.strip_prefix("---\r\n"))
@@ -63,6 +66,9 @@ fn front_matter(md: &str) -> (HashMap<String, Vec<String>>, &str) {
         if content == "---" && line.starts_with("---") {
             if map.is_empty() {
                 break;
+            }
+            for values in map.values_mut() {
+                values.retain(|value| !value.trim().is_empty());
             }
             return (map, &rest[offset + line.len()..]);
         }
