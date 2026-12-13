@@ -20,15 +20,20 @@ Bookconv was **45.0× faster** in this run. The timing build uses the writer imp
 | Exact normalized word sequence in the main Word document | 300/300 books | 17/300 books |
 | Source words retained in the main document | 21,293,104/21,293,104 | 21,286,840/21,293,104 |
 | Source five-word sequences retained in the main document | 21,291,904/21,291,904 | 21,283,802/21,291,904 |
-| Source images retained byte for byte | 2,533/2,535 | 2,533/2,535 |
+| Source images retained byte for byte | 2,534/2,535 | 2,533/2,535 |
 | Emitted links with defined destinations or external relationships | 27,660/27,660 | 39,436/39,436 |
 | Open XML SDK validation with zero errors | 300/300 books | — |
 
-The two source images omitted by both tools were an unreferenced title border in Gutenberg 24366 and a CSS background in Gutenberg 38352. [Per-book fidelity and validation results](fidelity.csv)
+The Bookconv column uses the current export. The Calibre column uses the original 300-book comparison, with a fresh Calibre 9.20.0 run on Gutenberg 38352 confirming the missing image. Bookconv now preserves the illustrated initial in that book. The remaining image is an unreferenced title border in Gutenberg 24366. The other 299 normalized Word packages matched the previous Bookconv build entry by entry after timestamp normalization. [Current Bookconv audit](artwork/bookconv-gutenberg.csv) · [Calibre and historical Bookconv audit](fidelity.csv) · [Normalized package comparison](artwork/gutenberg-packages.csv)
+
+### Illustrated initials and JPEG-spine pages
+
+Bookconv places a CSS illustrated initial next to the rest of its word as a Word drawing with alternative text. The source letter stays in a hidden text run, and macOS `textutil` extracted the complete opening word from Gutenberg 38352. The audit matched the original image bytes and checked the drawing’s relationship and its position between the hidden initial and the rest of the word. [Per-converter initial audit](artwork/drop-cap.csv) · [Word hidden text](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.wordprocessing.vanish?view=openxml-3.0.1)
+
+For JPEGs stored directly in the EPUB spine, the Word export places one centered drawing in each image-page paragraph and inserts page boundaries between them. Bookconv retained **22/22** images in order and without re-encoding across *Haruko* and *Page Blanche*. Both rebuilt DOCX files passed Open XML SDK validation. Calibre 9.20.0 removed the JPEGs from the spine and then reported an empty spine on both inputs. Across the 47 available complex corpus EPUBs, the other 45 normalized Word packages matched the previous build. This check measures image bytes, drawing order, and Word page-break elements. [Image-page audit](artwork/spine-images.csv) · [Conversion exits and validator results](artwork/spine-conversions.csv) · [Complex corpus comparison](artwork/complex-packages.csv)
 
 
-
-The audit independently parsed the main Word XML part, joined runs within paragraphs, normalized words, and compared the resulting sequence with visible XHTML text in the EPUB spine. It also compared unique manifest image SHA-256 hashes against DOCX media bytes and checked every emitted bookmark and external relationship reference. Reference images include unreferenced raster files and standalone SVG files. The Word text counts include generated text in the main document, such as Calibre’s inserted table of contents. Native note parts are separate from the main document. The audit does not compare pagination, on-screen layout, or native note placement.
+The audit independently parsed the main Word XML part, joined runs within paragraphs, normalized words, and compared the resulting sequence with visible XHTML text in the EPUB spine. It also compared unique manifest image SHA-256 hashes against DOCX media bytes and checked every emitted bookmark and external relationship reference. Reference images include unreferenced raster files and standalone SVG files. The Word text counts include generated text in the main document, such as Calibre’s inserted table of contents. Native note parts are separate from the main document. Word pagination, on-screen layout, and native note placement remain unmeasured.
 
 The included validator runs Microsoft’s Open XML SDK 3.3.0 against Bookconv’s exported files. An authored fixture exercises native list formats, merged table cells, linked chapters, and accessible artwork. The fixture and a Gutenberg specimen also reopened through macOS `textutil` and exposed their text.
 
@@ -45,3 +50,14 @@ python3 -B bench/docx-export/audit.py --books-dir corpus/books \
   --openxml-validator bench/runs/epub-docx/validator/bin/Validate/debug/Validate.dll \
   > bench/runs/epub-docx/fidelity.csv
 ```
+
+The image-specific audits accept rebuilt DOCX files from any converter.
+
+```sh
+python3 -B bench/docx-export/audit_drop_cap.py corpus/books/pg38352.epub \
+  OEBPS/1488190703555276323_illus-003-2.jpg M ost REBUILT.docx
+python3 -B bench/docx-export/audit_spine_images.py \
+  corpus/complex/epub/haruko-jpeg.epub REBUILT.docx
+```
+
+[Artwork run metadata and binary hashes](artwork/run.json)

@@ -393,9 +393,12 @@ impl Sheet {
     }
 }
 
-fn hidden(node: Node<'_, '_>, rules: &[&Rule]) -> bool {
+pub(crate) fn hidden_with<'a>(node: Node<'_, '_>, sheets: impl Iterator<Item = &'a Sheet>) -> bool {
+    hidden(node, sheets.flat_map(|sheet| &sheet.0))
+}
+
+fn hidden<'a>(node: Node<'_, '_>, rules: impl Iterator<Item = &'a Rule>) -> bool {
     let from_sheet = rules
-        .iter()
         .filter_map(|rule| rule.display.map(|value| (&rule.selector, value)))
         .filter(|(selector, _)| selector.matches(node, selector.compounds.len() - 1, &mut 256))
         .max_by_key(|(selector, value)| (value.important, selector.specificity))
@@ -563,7 +566,7 @@ pub(crate) fn prepare<'a>(
     };
     let mut stack = vec![(body, false)];
     while let Some((node, in_verse)) = stack.pop() {
-        if hidden(node, &rules) && !drop_cap(node) {
+        if hidden(node, rules.iter().copied()) && !drop_cap(node) {
             // Reading systems can reveal linked notes and the EPUB contents.
             // Keep their content and targets in the static reading order.
             if node.descendants().any(|child| {

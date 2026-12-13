@@ -1,4 +1,5 @@
-use super::{anchor, body, Export, Page, SVG};
+use super::styles::{PageStyles, Stylesheets};
+use super::{anchor, body, Content, Export, Page, SVG};
 use crate::epub::{destination, parse_xml, Destination};
 use crate::util::xml_escape;
 use anyhow::{ensure, Context, Result};
@@ -42,6 +43,7 @@ struct Font {
     underline: bool,
     strike: bool,
     mono: bool,
+    hidden: bool,
     vertical: Option<&'static str>,
 }
 
@@ -77,6 +79,9 @@ impl Font {
         if self.underline {
             out.push_str(r#"<w:u w:val="single"/>"#);
         }
+        if self.hidden {
+            out.push_str("<w:vanish/>");
+        }
         if let Some(value) = self.vertical {
             write!(out, r#"<w:vertAlign w:val="{value}"/>"#).unwrap();
         }
@@ -90,6 +95,7 @@ struct Paragraph {
     style: Option<&'static str>,
     number: Option<usize>,
     right_to_left: bool,
+    page_break_before: bool,
     alignment: Option<&'static str>,
     pre: bool,
     pending_space: bool,
@@ -152,6 +158,9 @@ impl Paragraph {
         if let Some(style) = self.style {
             write!(out, r#"<w:pStyle w:val="{style}"/>"#).unwrap();
         }
+        if std::mem::take(&mut self.page_break_before) {
+            out.push_str("<w:pageBreakBefore/>");
+        }
         if let Some(number) = self.number.take() {
             write!(
                 out,
@@ -185,6 +194,7 @@ struct Renderer<'a, 'b> {
     export: &'a mut Export<'b>,
     emitted: HashSet<usize>,
     path: &'a str,
+    styles: PageStyles,
 }
 
 impl Renderer<'_, '_> {
@@ -230,26 +240,7 @@ impl Renderer<'_, '_> {
             return Ok(());
         };
         if let Some(id) = self.export.image(target.path.clone())? {
-            self.export.drawings += 1;
-            let occurrence = self.export.drawings;
-            let image = &self.export.images[id - 1];
-            let scale = (1.0f64)
-                .min(624.0 / image.width as f64)
-                .min(864.0 / image.height as f64);
-            let width = (image.width as f64 * scale * 9525.0).round() as u64;
-            let height = (image.height as f64 * scale * 9525.0).round() as u64;
-            let alt = xml_escape(alt);
-            write!(p.runs, concat!(
-                r#"<w:r><w:drawing><wp:inline><wp:extent cx="{width}" cy="{height}"/>"#,
-                r#"<wp:docPr id="{occurrence}" name="Image {occurrence}" descr="{alt}"/><a:graphic>"#,
-                r#"<a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture">"#,
-                r#"<pic:pic><pic:nvPicPr><pic:cNvPr id="0" name="Image {id}" descr="{alt}"/><pic:cNvPicPr/></pic:nvPicPr>"#,
-                r#"<pic:blipFill><a:blip r:embed="image{id}"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill>"#,
-                r#"<pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="{width}" cy="{height}"/></a:xfrm>"#,
-                r#"<a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr>"#,
-                "</pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>",
-            ), width=width, height=height, occurrence=occurrence, alt=alt, id=id).unwrap();
-            p.started = true;
+            self.drawing(id, alt, p, 864.0);
         } else if self
             .export
             .book
@@ -269,6 +260,62 @@ impl Renderer<'_, '_> {
             p.text(alt, font);
         }
         Ok(())
+    }
+
+    fn drawing(&mut self, id: usize, alt: &str, p: &mut Paragraph, max_height: f64) {
+        self.export.drawings += 1;
+        let occurrence = self.export.drawings;
+        let image = &self.export.images[id - 1];
+        let scale = (1.0f64)
+            .min(624.0 / image.width as f64)
+            .min(max_height / image.height as f64);
+        let width = (image.width as f64 * scale * 9525.0).round() as u64;
+        let height = (image.height as f64 * scale * 9525.0).round() as u64;
+        let alt = xml_escape(alt);
+        write!(p.runs, concat!(
+            r#"<w:r><w:drawing><wp:inline><wp:extent cx="{width}" cy="{height}"/>"#,
+            r#"<wp:docPr id="{occurrence}" name="Image {occurrence}" descr="{alt}"/><a:graphic>"#,
+            r#"<a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture">"#,
+            r#"<pic:pic><pic:nvPicPr><pic:cNvPr id="0" name="Image {id}" descr="{alt}"/><pic:cNvPicPr/></pic:nvPicPr>"#,
+            r#"<pic:blipFill><a:blip r:embed="image{id}"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill>"#,
+            r#"<pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="{width}" cy="{height}"/></a:xfrm>"#,
+            r#"<a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr>"#,
+            "</pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>",
+        ), width=width, height=height, occurrence=occurrence, alt=alt, id=id).unwrap();
+        p.started = true;
+    }
+
+    fn drop_cap(&mut self, node: Node<'_, '_>, p: &mut Paragraph, font: Font) -> Result<bool> {
+        let Some((path, initial, fallback)) = self.styles.drop_cap(node, self.path) else {
+            return Ok(false);
+        };
+        let image = if self.export.book.archive.index_for_name(&path).is_some() {
+            self.export.image(path)?
+        } else {
+            None
+        };
+        self.anchor(node, p);
+        for span in initial.ancestors().take_while(|span| *span != node) {
+            self.anchor(span, p);
+        }
+        if let Some(id) = image {
+            let (prefix, letter) =
+                fallback.split_at(fallback.char_indices().next_back().unwrap().0);
+            p.text(prefix, font);
+            // The picture supplies the displayed initial. Retain the native
+            // character as hidden text for text extraction and editing.
+            p.text(
+                letter,
+                Font {
+                    hidden: true,
+                    ..font
+                },
+            );
+            self.drawing(id, letter, p, 864.0);
+        } else {
+            p.text(fallback, font);
+        }
+        Ok(true)
     }
 
     fn svg(
@@ -326,6 +373,9 @@ impl Renderer<'_, '_> {
         }
         let name = tag(node);
         let font = font.with_tag(name);
+        if self.drop_cap(node, p, font)? {
+            return Ok(());
+        }
         match name {
             "br" => {
                 self.anchor(node, p);
@@ -680,24 +730,46 @@ pub(super) fn document(pages: &[Page], export: &mut Export<'_>) -> Result<String
         ),
         WORD, DRAW
     );
+    let mut sheets = Stylesheets::new(export.book);
     let mut renderer = Renderer {
         export,
         emitted: HashSet::new(),
         path: "",
+        styles: PageStyles::default(),
     };
-    for page in pages {
-        let tree = parse_xml(&page.text).with_context(|| format!("cannot read {}", page.path))?;
-        let root = body(&tree).context("missing chapter body")?;
+    let mut previous_raster = false;
+    for (index, page) in pages.iter().enumerate() {
         renderer.path = &page.path;
         let mut paragraph = Paragraph {
-            right_to_left: root
-                .ancestors()
-                .find_map(|node| node.attribute("dir"))
-                .is_some_and(|dir| dir.eq_ignore_ascii_case("rtl")),
+            page_break_before: previous_raster,
             ..Paragraph::default()
         };
         renderer.mark("", &mut paragraph);
-        renderer.walk(root, &mut paragraph, &mut out, Font::default(), 0)?;
+        match &page.content {
+            Content::Markup(text) => {
+                let tree = parse_xml(text).with_context(|| format!("cannot read {}", page.path))?;
+                let root = body(&tree).context("missing chapter body")?;
+                renderer.styles =
+                    sheets.page(tree.root_element(), &page.path, renderer.export.book);
+                paragraph.right_to_left = root
+                    .ancestors()
+                    .find_map(|node| node.attribute("dir"))
+                    .is_some_and(|dir| dir.eq_ignore_ascii_case("rtl"));
+                renderer.walk(root, &mut paragraph, &mut out, Font::default(), 0)?;
+                previous_raster = false;
+            }
+            Content::Raster => {
+                let image = renderer
+                    .export
+                    .image(page.path.clone())?
+                    .with_context(|| format!("cannot embed spine image {}", page.path))?;
+                paragraph.page_break_before = index > 0;
+                paragraph.alignment = Some("center");
+                // Reserve room for line spacing within the printable page.
+                renderer.drawing(image, "", &mut paragraph, 832.0);
+                previous_raster = true;
+            }
+        }
         paragraph.flush(&mut out, false);
         ensure!(
             out.len() <= 256 << 20,
