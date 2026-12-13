@@ -151,6 +151,7 @@ dependencies = [
  "serde_json",
  "sha1",
  "tempfile",
+ "unicode-bidi",
  "url",
  "zip",
 ]

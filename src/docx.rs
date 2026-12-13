@@ -155,6 +155,27 @@ fn related_xml(zip: &mut ZipArchive<File>, rels: &Relations, kind: &str) -> Resu
         .map(Option::flatten)
 }
 
+fn toggle(properties: Node<'_, '_>, name: &str) -> Option<bool> {
+    child(properties, name)
+        .map(|node| !matches!(attr(node, "val"), Some("0" | "false" | "off" | "none")))
+}
+
+fn direction_attr(out: &mut String, rtl: Option<bool>) {
+    if let Some(rtl) = rtl {
+        out.push_str(if rtl {
+            r#" dir="rtl""#
+        } else {
+            r#" dir="ltr""#
+        });
+    }
+}
+
+fn visual_rtl_table(node: Node<'_, '_>) -> bool {
+    word(node, "tbl")
+        && child(node, "tblPr").and_then(|properties| toggle(properties, "bidiVisual"))
+            == Some(true)
+}
+
 #[derive(Default, Clone, Copy)]
 struct RunStyle {
     bold: Option<bool>,
@@ -162,19 +183,17 @@ struct RunStyle {
     strike: Option<bool>,
     underline: Option<bool>,
     vertical: Option<&'static str>,
+    rtl: Option<bool>,
 }
 
 impl RunStyle {
     fn from_xml(properties: Node<'_, '_>) -> Self {
-        fn toggle(properties: Node<'_, '_>, name: &str) -> Option<bool> {
-            child(properties, name)
-                .map(|node| !matches!(attr(node, "val"), Some("0" | "false" | "off" | "none")))
-        }
         Self {
             bold: toggle(properties, "b"),
             italic: toggle(properties, "i"),
             strike: toggle(properties, "strike"),
             underline: toggle(properties, "u"),
+            rtl: toggle(properties, "rtl"),
             vertical: match value(properties, "vertAlign") {
                 Some("superscript") => Some("sup"),
                 Some("subscript") => Some("sub"),
@@ -190,6 +209,7 @@ impl RunStyle {
             italic: next.italic.or(self.italic),
             strike: next.strike.or(self.strike),
             underline: next.underline.or(self.underline),
+            rtl: next.rtl.or(self.rtl),
             vertical: next.vertical.or(self.vertical),
         }
     }
@@ -212,12 +232,14 @@ struct ParagraphStyle {
     heading: Option<usize>,
     numbering: Option<u32>,
     level: Option<usize>,
+    bidi: Option<bool>,
 }
 
 impl ParagraphStyle {
     fn from_xml(properties: Node<'_, '_>) -> Self {
         let numbering = child(properties, "numPr");
         Self {
+            bidi: toggle(properties, "bidi"),
             heading: value(properties, "outlineLvl").and_then(|x| x.parse::<usize>().ok()),
             numbering: numbering
                 .and_then(|n| value(n, "numId"))
@@ -231,6 +253,7 @@ impl ParagraphStyle {
 
     fn overlay(self, next: Self) -> Self {
         Self {
+            bidi: next.bidi.or(self.bidi),
             heading: next.heading.or(self.heading),
             numbering: next.numbering.or(self.numbering),
             level: next.level.or(self.level),
@@ -247,6 +270,7 @@ struct StyleDefinition<'a> {
 
 struct WordStyles<'a> {
     styles: HashMap<&'a str, StyleDefinition<'a>>,
+    default_paragraph_style: Option<&'a str>,
     paragraph_default: ParagraphStyle,
     run_default: RunStyle,
     language: Option<&'a str>,
@@ -256,6 +280,7 @@ impl<'a> WordStyles<'a> {
     fn read(doc: Option<&'a Document<'_>>) -> Self {
         let mut result = Self {
             styles: HashMap::new(),
+            default_paragraph_style: None,
             paragraph_default: ParagraphStyle::default(),
             run_default: RunStyle::default(),
             language: None,
@@ -276,6 +301,11 @@ impl<'a> WordStyles<'a> {
             }
             for style in root.children().filter(|node| word(*node, "style")) {
                 if let Some(id) = attr(style, "styleId") {
+                    if attr(style, "type") == Some("paragraph")
+                        && matches!(attr(style, "default"), Some("1" | "true" | "on"))
+                    {
+                        result.default_paragraph_style = Some(id);
+                    }
                     let mut paragraph = child(style, "pPr")
                         .map(ParagraphStyle::from_xml)
                         .unwrap_or_default();
@@ -315,16 +345,17 @@ impl<'a> WordStyles<'a> {
     fn paragraph(&self, node: Node<'_, '_>) -> (ParagraphStyle, RunStyle) {
         let mut paragraph = self.paragraph_default;
         let mut run = self.run_default;
-        if let Some(properties) = child(node, "pPr") {
-            let id = value(properties, "pStyle");
-            let chain = self.chain(id);
-            if chain.is_empty() {
-                paragraph.heading = id.and_then(heading_name).or(paragraph.heading);
-            }
-            for style in chain.into_iter().rev() {
-                paragraph = paragraph.overlay(style.paragraph);
-                run = run.overlay(style.run);
-            }
+        let properties = child(node, "pPr");
+        let id = properties.and_then(|p| value(p, "pStyle"));
+        let chain = self.chain(id.or(self.default_paragraph_style));
+        if chain.is_empty() {
+            paragraph.heading = id.and_then(heading_name).or(paragraph.heading);
+        }
+        for style in chain.into_iter().rev() {
+            paragraph = paragraph.overlay(style.paragraph);
+            run = run.overlay(style.run);
+        }
+        if let Some(properties) = properties {
             paragraph = paragraph.overlay(ParagraphStyle::from_xml(properties));
         }
         (paragraph, run)
@@ -422,25 +453,32 @@ fn numbering(doc: Option<&Document<'_>>) -> Numbering {
 
 #[derive(Default)]
 struct Lists {
-    levels: Vec<(u32, ListLevel)>,
+    levels: Vec<(u32, ListLevel, bool)>,
     counts: HashMap<(u32, usize), u32>,
 }
 
 impl Lists {
     fn close_to(&mut self, out: &mut String, keep: usize) {
         while self.levels.len() > keep {
-            let (_, level) = self.levels.pop().unwrap();
+            let (_, level, _) = self.levels.pop().unwrap();
             write!(out, "</li></{}>", level.tag).unwrap();
         }
     }
 
-    fn item(&mut self, out: &mut String, scheme: &Numbering, id: u32, depth: usize) {
+    fn item(
+        &mut self,
+        out: &mut String,
+        scheme: &Numbering,
+        id: u32,
+        depth: usize,
+        bidi: Option<bool>,
+    ) {
         let depth = depth.min(self.levels.len());
         self.close_to(out, depth + 1);
         if self
             .levels
             .get(depth)
-            .is_some_and(|(open_id, _)| *open_id != id)
+            .is_some_and(|(open_id, _, _)| *open_id != id)
         {
             self.close_to(out, depth);
         }
@@ -461,14 +499,18 @@ impl Lists {
                 }
             }
             out.push('>');
-            self.levels.push((id, definition));
+            self.levels.push((id, definition, false));
         } else {
             out.push_str("</li>");
         }
         *count = count.saturating_add(1);
         self.counts
             .retain(|(list, level), _| *list != id || *level <= depth);
-        out.push_str("<li>");
+        let parent_rtl = depth > 0 && self.levels[depth - 1].2;
+        self.levels[depth].2 = bidi.unwrap_or(false);
+        out.push_str("<li");
+        direction_attr(out, bidi.or(parent_rtl.then_some(false)));
+        out.push('>');
     }
 }
 
@@ -523,12 +565,15 @@ impl Writer<'_> {
             if word(node, "p") {
                 let (style, run) = self.styles.paragraph(node);
                 let heading = style.heading.filter(|level| *level < 9);
+                let bidi = style
+                    .bidi
+                    .or_else(|| node.ancestors().any(visual_rtl_table).then_some(false));
                 if let Some(id) = style.numbering.filter(|id| *id != 0) {
-                    lists.item(out, &self.numbering, id, style.level.unwrap_or(0));
+                    lists.item(out, &self.numbering, id, style.level.unwrap_or(0), bidi);
                 } else {
                     lists.close_to(out, 0);
                 }
-                self.paragraph(node, out, in_main, heading, run)?;
+                self.paragraph(node, out, in_main, heading, bidi, run)?;
             } else if word(node, "bookmarkStart") {
                 self.bookmark(node, out);
             } else if word(node, "tbl") {
@@ -553,6 +598,7 @@ impl Writer<'_> {
         out: &mut String,
         in_main: bool,
         heading: Option<usize>,
+        bidi: Option<bool>,
         style: RunStyle,
     ) -> Result<()> {
         let mut heading_id = None;
@@ -592,6 +638,7 @@ impl Writer<'_> {
         );
         out.push('<');
         out.push_str(&tag);
+        direction_attr(out, bidi);
         if let Some(id) = heading_id {
             write!(out, " id=\"{id}\"").unwrap();
         }
@@ -626,12 +673,27 @@ impl Writer<'_> {
                     }
                     run = run.overlay(RunStyle::from_xml(p));
                 }
+                if run.rtl == Some(true) {
+                    out.push_str(r#"<span dir="rtl">"#);
+                }
                 for tag in run.tags() {
                     write!(out, "<{tag}>").unwrap();
                 }
                 self.inline(node, out, run, depth + 1)?;
                 for tag in run.tags().rev() {
                     write!(out, "</{tag}>").unwrap();
+                }
+                if run.rtl == Some(true) {
+                    out.push_str("</span>");
+                }
+            } else if word(node, "dir") || word(node, "bdo") {
+                if let Some(direction @ ("ltr" | "rtl")) = attr(node, "val") {
+                    let element = if word(node, "bdo") { "bdo" } else { "span" };
+                    write!(out, r#"<{element} dir="{direction}">"#).unwrap();
+                    self.inline(node, out, style, depth + 1)?;
+                    write!(out, "</{element}>").unwrap();
+                } else {
+                    self.inline(node, out, style, depth + 1)?;
                 }
             } else if math::is_equation(node) {
                 math::write(node, out, false, self.math_limits);
@@ -956,7 +1018,13 @@ impl Writer<'_> {
             grid.push(row_cells);
         }
         let all_headers = header_count == grid.len();
-        out.push_str("<table>");
+        out.push_str("<table");
+        let rtl = visual_rtl_table(table);
+        direction_attr(
+            out,
+            (rtl || table.ancestors().skip(1).any(visual_rtl_table)).then_some(rtl),
+        );
+        out.push('>');
         for (index, row) in grid.into_iter().enumerate() {
             if index == 0 && header_count > 0 {
                 out.push_str("<thead>");
@@ -1156,4 +1224,47 @@ pub fn read(input: &Path, opts: &Options) -> Result<Publication> {
         resources: writer.resources,
         toc: writer.toc,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn word_direction_follows_style_inheritance_and_direct_overrides() {
+        let styles = format!(
+            r#"<w:styles xmlns:w="{WORD}">
+                <w:style w:type="paragraph" w:styleId="Normal" w:default="1">
+                    <w:pPr><w:bidi/></w:pPr>
+                </w:style>
+                <w:style w:type="paragraph" w:styleId="BookHeading">
+                    <w:basedOn w:val="Normal"/>
+                    <w:pPr><w:outlineLvl w:val="0"/></w:pPr>
+                    <w:rPr><w:rtl/></w:rPr>
+                </w:style>
+            </w:styles>"#
+        );
+        let document = format!(
+            r#"<w:body xmlns:w="{WORD}">
+                <w:p/>
+                <w:p><w:pPr><w:pStyle w:val="BookHeading"/></w:pPr></w:p>
+                <w:p><w:pPr><w:pStyle w:val="BookHeading"/><w:bidi w:val="0"/></w:pPr></w:p>
+                <w:rPr><w:rtl w:val="false"/></w:rPr>
+            </w:body>"#
+        );
+        let styles = Document::parse(&styles).unwrap();
+        let styles = WordStyles::read(Some(&styles));
+        let document = Document::parse(&document).unwrap();
+        let mut paragraphs = document.root_element().children().filter(Node::is_element);
+        let (default, _) = styles.paragraph(paragraphs.next().unwrap());
+        assert_eq!(default.bidi, Some(true));
+        let (heading, run) = styles.paragraph(paragraphs.next().unwrap());
+        assert_eq!(heading.bidi, Some(true));
+        assert_eq!(heading.heading, Some(0));
+        assert_eq!(run.rtl, Some(true));
+        let (override_ltr, _) = styles.paragraph(paragraphs.next().unwrap());
+        assert_eq!(override_ltr.bidi, Some(false));
+        let direct_run = RunStyle::from_xml(paragraphs.next().unwrap());
+        assert_eq!(run.overlay(direct_run).rtl, Some(false));
+    }
 }

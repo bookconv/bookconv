@@ -41,6 +41,10 @@ The included validator runs Microsoft’s Open XML SDK 3.3.0 against Bookconv’
 
 Bookconv exports Presentation MathML as native Word equations. The comparison covers seven authored examples and 10,281 equations from *A First Course in Linear Algebra*. [Results and reproduction](equations/)
 
+### Reading direction
+
+Bookconv preserved the right-to-left setting on 266 matching Word text blocks across two published EPUBs. The authored fixture also exercises lists, tables, inline direction, and overrides. [Results and reproduction](reading-direction/)
+
 ### Native SVG artwork
 
 Bookconv embeds static SVG art as native Word drawings with PNG fallbacks. The comparison covers authored linked illustrations, inline SVG artwork, and two books with SVG pages in the spine. [Results and reproduction](vector/)
