@@ -10,7 +10,7 @@ use pulldown_cmark::{
 };
 use std::collections::{HashMap, HashSet};
 use std::fs::File;
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::Path;
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipWriter};
@@ -203,23 +203,22 @@ fn needs_html_repair(doc: &roxmltree::Document<'_>) -> bool {
 fn rewrite_chapters(
     bodies: &mut [String],
     mut package_image: impl FnMut(&str) -> Option<String>,
-) -> HashMap<String, usize> {
+) -> Result<HashMap<String, usize>> {
     let prefix = format!("<body{EPUB_NS_DECL}>");
     let mut targets = HashMap::new();
     let mut links = Vec::new();
+    let mut chapter_ids = Vec::with_capacity(bodies.len());
     let mut edits = vec![Vec::new(); bodies.len()];
     for (chapter, body) in bodies.iter_mut().enumerate() {
         let wrapped = format!("{prefix}{body}</body>");
         let repaired;
-        let doc = match roxmltree::Document::parse(&wrapped) {
+        let doc = match crate::epub::parse_xml(&wrapped) {
             Ok(doc) if !needs_html_repair(&doc) => doc,
             _ => {
                 *body = markdown_body_xhtml(body);
                 repaired = format!("{prefix}{body}</body>");
-                let Ok(doc) = roxmltree::Document::parse(&repaired) else {
-                    continue;
-                };
-                doc
+                crate::epub::parse_xml(&repaired)
+                    .with_context(|| format!("invalid Markdown chapter {}", chapter + 1))?
             }
         };
         let mut local_ids = HashSet::new();
@@ -257,10 +256,11 @@ fn rewrite_chapters(
                 }
             }
         }
+        chapter_ids.push(local_ids.into_iter().map(str::to_owned).collect::<HashSet<_>>());
     }
     for (chapter, offset, id) in links {
         if let Some(&target) = targets.get(&id) {
-            if chapter != target {
+            if chapter != target && !chapter_ids[chapter].contains(&id) {
                 // Inserting only the path keeps the fragment's original escaping.
                 edits[chapter].push((offset..offset, chapter_file(target)));
             }
@@ -272,7 +272,7 @@ fn rewrite_chapters(
             body.replace_range(range, &replacement);
         }
     }
-    targets
+    Ok(targets)
 }
 
 pub(crate) fn media_type(ext: &str) -> Option<&'static str> {
@@ -312,6 +312,20 @@ pub fn convert(
     opts: &Options,
     out: &Path,
 ) -> Result<Stats> {
+    convert_impl(md, base_dir, fallback_title, opts, out, false)
+}
+
+pub(crate) fn convert_impl(
+    md: &str,
+    base_dir: &Path,
+    fallback_title: &str,
+    opts: &Options,
+    out: &Path,
+    uploaded_markdown: bool,
+) -> Result<Stats> {
+    const IMAGE_LIMIT: u64 = 64 * 1024 * 1024;
+    const TOTAL_IMAGES_LIMIT: u64 = 256 * 1024 * 1024;
+
     let (fm, text) = front_matter(md);
     let value = |key| fm.get(key).and_then(|values| values.first()).cloned();
     let md_opts = MdOptions::ENABLE_TABLES
@@ -443,6 +457,8 @@ pub fn convert(
     }
     let mut rendered: Vec<_> = rendered.split(&marker).map(str::to_owned).collect();
     debug_assert_eq!(rendered.len(), chapters.len());
+    let mut blocked_upload_reference = false;
+    let mut image_bytes = 0;
     let targets = rewrite_chapters(&mut rendered, |src| {
         if src.contains("://") || src.starts_with("//") || src.starts_with("data:") {
             return None;
@@ -451,27 +467,50 @@ pub fn convert(
             return Some(name.clone());
         }
         let decoded = percent_decode_str(src).decode_utf8_lossy();
+        if uploaded_markdown {
+            // Uploads are single files. Never resolve or open a companion path.
+            blocked_upload_reference |= decoded.starts_with(['/', '\\'])
+                || decoded.as_bytes().get(1) == Some(&b':')
+                || decoded.split(['/', '\\']).any(|component| component == "..");
+            missing.push(src.to_owned());
+            return None;
+        }
         let path = base_dir.join(decoded.as_ref());
         let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_lowercase();
-        let found = std::fs::read(path).ok().and_then(|bytes| {
+        let limit = IMAGE_LIMIT.min(TOTAL_IMAGES_LIMIT - image_bytes);
+        let found = (|| {
+            let metadata = path.metadata().ok()?;
+            if !metadata.is_file() || metadata.len() > limit {
+                return None;
+            }
+            let mut bytes = Vec::new();
+            File::open(path).ok()?.take(limit + 1).read_to_end(&mut bytes).ok()?;
+            if bytes.len() as u64 > limit {
+                return None;
+            }
             let (media, ext) = match media_type(&ext) {
                 Some(media) => (media, ext),
                 None => sniff_image(&bytes)?,
             };
             Some((media, ext, bytes))
-        });
+        })();
         let Some((media, ext, bytes)) = found else {
             missing.push(src.to_owned());
             return None;
         };
         let name = format!("images/img{:04}.{ext}", images.len() + 1);
         image_names.insert(src.to_owned(), name.clone());
+        image_bytes += bytes.len() as u64;
         images.push((name.clone(), media, bytes));
         Some(name)
-    });
+    })?;
 
-    let file = File::create(out).with_context(|| format!("cannot create {}", out.display()))?;
-    let mut zip = ZipWriter::new(file);
+    anyhow::ensure!(
+        !blocked_upload_reference,
+        "This Markdown file refers to image files on this computer. The web app converts the text only; use the bookconv command line to include local images."
+    );
+    let mut file = crate::util::temporary_output(out)?;
+    let mut zip = ZipWriter::new(file.as_file_mut());
     let stored = SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
     let deflated = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
 
@@ -635,6 +674,7 @@ pub fn convert(
         zip.write_all(bytes)?;
     }
     zip.finish()?;
+    file.persist(out).with_context(|| format!("cannot write {}", out.display()))?;
 
     missing.sort();
     missing.dedup();

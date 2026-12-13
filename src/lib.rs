@@ -76,6 +76,22 @@ impl Format {
 
 /// Convert one file. Returns a short human-readable summary.
 pub fn convert_file(input: &Path, output: &Path, opts: &md2epub::Options) -> Result<String> {
+    convert_file_impl(input, output, opts, false)
+}
+
+/// Internal entry point for the browser's single-file Markdown uploads.
+#[doc(hidden)]
+pub fn convert_uploaded_markdown(input: &Path, output: &Path, opts: &md2epub::Options) -> Result<String> {
+    anyhow::ensure!(
+        Format::from_path(input) == Some(Format::Markdown) && Format::from_path(output) == Some(Format::Epub),
+        "the Markdown upload mode requires Markdown input and EPUB output"
+    );
+    convert_file_impl(input, output, opts, true)
+}
+
+fn convert_file_impl(
+    input: &Path, output: &Path, opts: &md2epub::Options, uploaded_markdown: bool,
+) -> Result<String> {
     let from = Format::from_path(input).with_context(|| {
         format!(
             "unsupported input type: {} (supported: .epub, .kepub.epub, .md, .txt, .docx, .fb2, .fb2.zip, .html, .htmlz, .cbz, .mobi, .azw, .azw3, .prc)",
@@ -115,7 +131,8 @@ pub fn convert_file(input: &Path, output: &Path, opts: &md2epub::Options) -> Res
             let mut book = epub::Book::open(input)?;
             let images_dir = format!("{stem}_images");
             let export = book.to_markdown(&images_dir)?;
-            std::fs::write(output, &export.markdown)
+            let markdown = util::temporary_output(output)?;
+            std::fs::write(markdown.path(), &export.markdown)
                 .with_context(|| format!("cannot write {}", output.display()))?;
             if !export.images.is_empty() {
                 let dir = output.with_file_name(&images_dir);
@@ -126,6 +143,7 @@ pub fn convert_file(input: &Path, output: &Path, opts: &md2epub::Options) -> Res
                         .with_context(|| format!("cannot write image {name}"))?;
                 }
             }
+            markdown.persist(output).with_context(|| format!("cannot write {}", output.display()))?;
             Ok(format!(
                 "{} chapters, {} images",
                 book.spine.len(),
@@ -140,7 +158,7 @@ pub fn convert_file(input: &Path, output: &Path, opts: &md2epub::Options) -> Res
                 .file_stem()
                 .and_then(|s| s.to_str())
                 .unwrap_or("Untitled");
-            let stats = md2epub::convert(&md, base, fallback, opts, output)?;
+            let stats = md2epub::convert_impl(&md, base, fallback, opts, output, uploaded_markdown)?;
             let mut s = format!("{} chapters, {} images", stats.chapters, stats.images);
             if !stats.missing_images.is_empty() {
                 s.push_str(&format!(
@@ -179,19 +197,10 @@ pub fn convert_file(input: &Path, output: &Path, opts: &md2epub::Options) -> Res
         (Format::Kindle, Format::Markdown) => {
             // Go through a temporary EPUB so both paths share one Markdown exporter.
             let book = mobi::read(input)?;
-            let nanos = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|d| d.subsec_nanos())
-                .unwrap_or(0);
-            let tmp = std::env::temp_dir().join(format!(
-                "bookconv-{}-{}.epub",
-                std::process::id(),
-                nanos
-            ));
+            let scratch = tempfile::tempdir().context("cannot create Kindle conversion scratch directory")?;
+            let tmp = scratch.path().join("book.epub");
             epubwrite::write(&book, &tmp)?;
-            let result = convert_file(&tmp, output, opts);
-            let _ = std::fs::remove_file(&tmp);
-            result
+            convert_file(&tmp, output, opts)
         }
         (Format::Text, Format::Markdown) => bail!("TXT input currently supports EPUB output"),
         (format, Format::Text) if format != Format::Text => {

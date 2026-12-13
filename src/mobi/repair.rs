@@ -182,11 +182,12 @@ fn presentation_self_link(node: roxmltree::Node<'_, '_>, filename: &str) -> bool
 }
 
 /// Repair one XHTML document. `exists` reports whether a file name is part of the book.
-pub(super) fn repair_document(document: &mut String, filename: &str, exists: &dyn Fn(&str) -> bool) {
-    let options = roxmltree::ParsingOptions { allow_dtd: true, ..Default::default() };
-    let Ok(tree) = roxmltree::Document::parse_with_options(document, options) else {
-        return;
-    };
+pub(super) fn repair_document(
+    document: &mut String,
+    filename: &str,
+    exists: &dyn Fn(&str) -> bool,
+) -> anyhow::Result<()> {
+    let tree = crate::epub::parse_xml(document)?;
     let source = document.as_str();
     let root = tree.root_element();
     // (range, replacement); a removal is an empty replacement.
@@ -373,13 +374,14 @@ pub(super) fn repair_document(document: &mut String, filename: &str, exists: &dy
     });
     edits.sort_by(|a, b| b.0.start.cmp(&a.0.start).then(b.0.end.cmp(&a.0.end)));
     if edits.is_empty() {
-        return;
+        return Ok(());
     }
     let mut repaired = document.clone();
     for (range, replacement) in edits {
         repaired.replace_range(range, &replacement);
     }
     *document = repaired;
+    Ok(())
 }
 
 /// Remove `@font-face` rules whose only source is an empty `url()`, left behind when a font is dropped.
@@ -400,7 +402,7 @@ mod tests {
 <base href=\"https://example.org/x\"/><link rel=\"stylesheet\" href=\"flow0001.css\"/>\
 <link rel=\"alternate stylesheet\" href=\"night.css\"/><script src=\"missing.js\"></script></head><body>{body}</body></html>"
         );
-        repair_document(&mut document, "part0001.xhtml", &|name| name == "flow0001.css" || name == "part0002.xhtml");
+        repair_document(&mut document, "part0001.xhtml", &|name| name == "flow0001.css" || name == "part0002.xhtml").unwrap();
         assert!(roxmltree::Document::parse_with_options(
             &document,
             roxmltree::ParsingOptions { allow_dtd: true, ..Default::default() }
@@ -463,7 +465,7 @@ mod tests {
         // A link that is not a style sheet, or that carries an ID, is left alone.
         let mut document = r#"<html xmlns="http://www.w3.org/1999/xhtml"><head><title>T</title><link rel="icon" href="cover.png" id="target"/><link rel="stylesheet" href="gone.css" id="css"/></head><body><p>x</p></body></html>"#.to_string();
         let original = document.clone();
-        repair_document(&mut document, "part0001.xhtml", &|_| false);
+        repair_document(&mut document, "part0001.xhtml", &|_| false).unwrap();
         assert_eq!(document, original);
         assert!(xhtml.contains(r#"<video poster="part0002.xhtml" controls="controls">fallback</video>"#));
         assert!(xhtml.contains("remote.js") && !xhtml.contains("<trigger"));

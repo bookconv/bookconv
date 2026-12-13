@@ -5,7 +5,7 @@ use super::index::{place_unlinked, read_index, toc_order};
 use super::{kf8_resources, metadata, raw_text, u32be, Container, Header, NONE};
 use crate::publication::{Part, Publication, Style, TocEntry};
 use crate::util::xml_escape;
-use anyhow::Result;
+use anyhow::{Context, Result};
 use regex::{bytes, Captures, Regex};
 use std::ops::Range;
 use std::sync::LazyLock;
@@ -15,7 +15,7 @@ use std::sync::LazyLock;
 fn raster_wrapper(svg: &str) -> Option<String> {
     const SVG: &str = "http://www.w3.org/2000/svg";
     const XLINK: &str = "http://www.w3.org/1999/xlink";
-    let doc = roxmltree::Document::parse(svg).ok()?;
+    let doc = crate::epub::parse_xml(svg).ok()?;
     let root = doc.root_element();
     let mut children = root.children().filter(|node| node.is_element());
     let image = children.next()?;
@@ -282,7 +282,7 @@ fn repair_structure(document: &mut String, start: usize) {
     {
         return;
     }
-    let Ok(tree) = roxmltree::Document::parse(source) else {
+    let Ok(tree) = crate::epub::parse_xml(source) else {
         return;
     };
     let is = |node: roxmltree::Node, name: &str| node.has_tag_name((XHTML, name));
@@ -904,7 +904,8 @@ pub(super) fn build(c: &Container, main: &Header, h: &Header) -> Result<Publicat
         .collect();
     let (mut out_parts, mut styles) = (out_parts, styles);
     for part in &mut out_parts {
-        super::repair::repair_document(&mut part.xhtml, &part.name, &|name| names.contains(name));
+        super::repair::repair_document(&mut part.xhtml, &part.name, &|name| names.contains(name))
+            .with_context(|| format!("invalid Kindle XHTML in {}", part.name))?;
     }
     for style in styles.iter_mut().filter(|style| style.media_type == "text/css") {
         if style.content.contains("url()") {

@@ -48,6 +48,8 @@ pub fn xml_escape(s: &str) -> String {
             '<' => out.push_str("&lt;"),
             '>' => out.push_str("&gt;"),
             '"' => out.push_str("&quot;"),
+            // These code points are forbidden even in an XML character reference.
+            '\u{0}'..='\u{8}' | '\u{b}' | '\u{c}' | '\u{e}'..='\u{1f}' | '\u{fffe}' | '\u{ffff}' => {},
             _ => out.push(c),
         }
     }
@@ -118,4 +120,12 @@ pub(crate) fn raster_type(bytes: &[u8]) -> Option<(&'static str, &'static str)> 
     } else {
         None
     }
+}
+
+pub(crate) fn temporary_output(path: &std::path::Path) -> anyhow::Result<tempfile::NamedTempFile> {
+    use anyhow::Context;
+    let parent = path.parent().filter(|directory| !directory.as_os_str().is_empty())
+        .unwrap_or_else(|| std::path::Path::new("."));
+    tempfile::NamedTempFile::new_in(parent)
+        .with_context(|| format!("cannot create output beside {}", path.display()))
 }

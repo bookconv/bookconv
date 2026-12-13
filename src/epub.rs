@@ -7,13 +7,43 @@ use crate::mdexport::{visibility, writing};
 use crate::mdexport::{converter, strip_non_content, yaml_string, Backgrounds, Prep, Styles};
 use crate::util::{page_progression, resolve, text_direction};
 use anyhow::{anyhow, bail, Context, Result};
-use percent_encoding::percent_decode_str;
+use percent_encoding::{percent_decode_str, utf8_percent_encode, AsciiSet, NON_ALPHANUMERIC};
 use std::collections::{HashMap, HashSet};
 use std::fs::File;
 use std::io::{Read, Write};
 use std::path::Path;
 use std::sync::{Arc, LazyLock};
 use zip::ZipArchive;
+
+const IMAGE_PATH_ESCAPE: &AsciiSet = &NON_ALPHANUMERIC
+    .remove(b'-').remove(b'_').remove(b'.').remove(b'~');
+
+fn markdown_image_path(directory: &str, name: &str) -> String {
+    format!(
+        "{}/{}",
+        directory.split('/').map(|part| utf8_percent_encode(part, IMAGE_PATH_ESCAPE).to_string())
+            .collect::<Vec<_>>().join("/"),
+        utf8_percent_encode(name, IMAGE_PATH_ESCAPE)
+    )
+}
+
+fn reserve_image_name(base: &str, start: usize, taken: &mut HashSet<String>) -> String {
+    if taken.insert(base.to_lowercase()) {
+        return base.to_owned();
+    }
+    for suffix in start.. {
+        let name = format!("{suffix}-{base}");
+        if taken.insert(name.to_lowercase()) {
+            return name;
+        }
+    }
+    unreachable!()
+}
+
+const BOOK_ENTRY_LIMIT: usize = 64 * 1024 * 1024;
+const XML_ENTRY_LIMIT: usize = 16 * 1024 * 1024;
+const BOOK_READ_LIMIT: usize = 512 * 1024 * 1024;
+const BOOK_MAX_ENTRIES: usize = 100_000;
 
 #[derive(Debug, Eq, Hash, PartialEq)]
 pub(crate) struct Destination {
@@ -103,6 +133,7 @@ pub struct Book {
     pub(crate) package_path: String,
     pub(crate) archive: ZipArchive<File>,
     font_obfuscation: fonts::Obfuscation,
+    remaining_read_bytes: usize,
 }
 
 pub struct MarkdownExport {
@@ -111,12 +142,30 @@ pub struct MarkdownExport {
     pub images: Vec<(String, Vec<u8>)>,
 }
 
-pub(crate) fn parse_xml(text: &str) -> std::result::Result<roxmltree::Document<'_>, roxmltree::Error> {
+pub(crate) fn parse_xml(text: &str) -> Result<roxmltree::Document<'_>> {
+    use xmlparser::{ElementEnd, Token, Tokenizer};
+
+    let text = text.trim_start_matches('\u{feff}');
+    // The tree parser uses a recursive tokenizer. Check depth with a streaming
+    // tokenizer before parsing and disallow internal entity definitions.
+    let mut depth: usize = 0;
+    for (index, token) in Tokenizer::from(text).enumerate() {
+        anyhow::ensure!(index < 2_000_000, "XML token limit exceeded");
+        match token? {
+            Token::DtdStart { .. } => bail!("XML internal DTD subsets are unsupported"),
+            Token::ElementEnd { end: ElementEnd::Open, .. } => {
+                depth += 1;
+                anyhow::ensure!(depth <= 256, "XML nesting limit exceeded");
+            }
+            Token::ElementEnd { end: ElementEnd::Close(..), .. } => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+    }
     let opts = roxmltree::ParsingOptions {
         allow_dtd: true,
-        ..Default::default()
+        nodes_limit: 1_000_000,
     };
-    roxmltree::Document::parse_with_options(text.trim_start_matches('\u{feff}'), opts)
+    Ok(roxmltree::Document::parse_with_options(text, opts)?)
 }
 
 #[derive(Default)]
@@ -192,6 +241,11 @@ impl Book {
             )
         })?;
 
+        anyhow::ensure!(archive.len() <= BOOK_MAX_ENTRIES, "EPUB has too many archive entries");
+        anyhow::ensure!(
+            archive.decompressed_size().is_none_or(|size| size <= BOOK_READ_LIMIT as u128),
+            "EPUB exceeds the total archive size limit"
+        );
         let encryption = read_text(&mut archive, "META-INF/encryption.xml").ok();
         if encryption.as_deref().is_some_and(|xml| xml.contains("xmlenc#aes")) {
             bail!(
@@ -281,6 +335,7 @@ impl Book {
             package_path: opf_path,
             archive,
             font_obfuscation: fonts::Obfuscation::read(encryption.as_deref(), &doc),
+            remaining_read_bytes: BOOK_READ_LIMIT,
         };
         Ok(book)
     }
@@ -293,14 +348,7 @@ impl Book {
     }
 
     pub(crate) fn read_bytes(&mut self, path: &str) -> Result<Vec<u8>> {
-        let mut f = self
-            .archive
-            .by_name(path)
-            .with_context(|| format!("file {path} is listed in the book but missing"))?;
-        let mut buf = Vec::with_capacity(f.size() as usize);
-        f.read_to_end(&mut buf)
-            .with_context(|| format!("file {path} is corrupt"))?;
-        Ok(buf)
+        self.read_bytes_limited(path, BOOK_ENTRY_LIMIT)
     }
 
     pub(crate) fn read_bytes_limited(&mut self, path: &str, limit: usize) -> Result<Vec<u8>> {
@@ -308,7 +356,9 @@ impl Book {
             .archive
             .by_name(path)
             .with_context(|| format!("EPUB entry is missing: {path}"))?;
-        read_member_limited(&mut entry, path, limit)
+        let data = read_member_limited(&mut entry, path, limit.min(self.remaining_read_bytes))?;
+        self.remaining_read_bytes -= data.len();
+        Ok(data)
     }
 
     pub(crate) fn restore_font(&self, path: &str, bytes: &mut [u8]) -> bool {
@@ -316,16 +366,17 @@ impl Book {
     }
 
     pub(crate) fn copy_member(&mut self, path: &str, mut output: impl Write) -> Result<()> {
-        let mut entry = self
-            .archive
-            .by_name(path)
+        let entry = self.archive.by_name(path)
             .with_context(|| format!("file {path} is listed in the book but missing"))?;
+        let limit = BOOK_ENTRY_LIMIT.min(self.remaining_read_bytes) as u64;
         anyhow::ensure!(
-            entry.is_file() && !entry.is_symlink() && entry.enclosed_name().is_some(),
-            "invalid EPUB file entry {path}"
+            entry.is_file() && !entry.is_symlink() && entry.enclosed_name().is_some() && entry.size() <= limit,
+            "invalid or oversized EPUB entry: {path}"
         );
-        std::io::copy(&mut entry, &mut output)
+        let written = std::io::copy(&mut entry.take(limit + 1), &mut output)
             .with_context(|| format!("cannot copy EPUB file {path}"))?;
+        anyhow::ensure!(written <= limit, "oversized EPUB entry: {path}");
+        self.remaining_read_bytes -= written as usize;
         Ok(())
     }
 
@@ -544,7 +595,7 @@ impl Book {
         }).collect();
         let embedded_resources: HashSet<_> = self.manifest.iter().map(|item| item.path.clone()).collect();
         let mut reserved_names: HashSet<_> = image_paths.iter()
-            .filter_map(|path| path.rsplit('/').next().map(str::to_owned))
+            .filter_map(|path| path.rsplit('/').next().map(str::to_lowercase))
             .collect();
         let mut inline_images = Vec::new();
         let mut next_svg = 0;
@@ -558,11 +609,11 @@ impl Book {
                 let name = loop {
                     next_svg += 1;
                     let name = format!("inline-figure-{next_svg:04}.svg");
-                    if reserved_names.insert(name.clone()) {
+                    if reserved_names.insert(name.to_lowercase()) {
                         break name;
                     }
                 };
-                let src = format!("{images_dir}/{name}");
+                let src = markdown_image_path(images_dir, &name);
                 inline_images.push((name, bytes));
                 src
             })
@@ -592,7 +643,7 @@ impl Book {
         let converter = converter(Arc::new(styles));
 
         let mut names: HashMap<String, String> = HashMap::new(); // zip path -> file name
-        let mut taken: HashSet<String> = HashSet::new();
+        let mut taken: HashSet<String> = inline_images.iter().map(|(name, _)| name.to_lowercase()).collect();
         let mut order: Vec<String> = Vec::new();
 
         let mut next_chapter = 0;
@@ -605,12 +656,7 @@ impl Book {
                 let name = match names.get(path) {
                     Some(n) => n.clone(),
                     None => {
-                        let n = if taken.contains(&base) {
-                            format!("{}-{}", names.len(), base)
-                        } else {
-                            base
-                        };
-                        taken.insert(n.clone());
+                        let n = reserve_image_name(&base, names.len(), &mut taken);
                         names.insert(path.clone(), n.clone());
                         order.push(path.clone());
                         n
@@ -622,7 +668,7 @@ impl Book {
                     out.push_str(&anchor);
                     out.push_str("\n\n");
                 }
-                out.push_str(&format!("![]({images_dir}/{name})\n\n"));
+                out.push_str(&format!("![]({})\n\n", markdown_image_path(images_dir, &name)));
                 continue;
             }
             let (html, body) = (&texts[next_chapter], &bodies[next_chapter]);
@@ -645,18 +691,13 @@ impl Book {
                     Some(n) => n.clone(),
                     None => {
                         let base = target.rsplit('/').next().unwrap_or("image").to_string();
-                        let n = if taken.contains(&base) {
-                            format!("{}-{}", names.len(), base)
-                        } else {
-                            base
-                        };
-                        taken.insert(n.clone());
+                        let n = reserve_image_name(&base, names.len(), &mut taken);
                         names.insert(target.to_string(), n.clone());
                         order.push(target.to_string());
                         n
                     }
                 };
-                Some(format!("{images_dir}/{name}"))
+                Some(markdown_image_path(images_dir, &name))
             };
             let prepared = prep.rewrite(body, path, &links, &backgrounds, &mut image);
             let md = converter
@@ -719,7 +760,7 @@ pub(crate) fn read_member_limited<R: Read>(
             && entry.size() <= limit as u64,
         "invalid or oversized EPUB entry: {path}"
     );
-    let mut bytes = Vec::with_capacity(entry.size() as usize);
+    let mut bytes = Vec::new();
     entry
         .by_ref()
         .take(limit as u64 + 1)
@@ -729,10 +770,9 @@ pub(crate) fn read_member_limited<R: Read>(
 }
 
 fn read_text(archive: &mut ZipArchive<File>, name: &str) -> Result<String> {
-    let mut f = archive.by_name(name)?;
-    let mut buf = Vec::new();
-    f.read_to_end(&mut buf)?;
-    Ok(String::from_utf8_lossy(&buf).into_owned())
+    let mut entry = archive.by_name(name)?;
+    let bytes = read_member_limited(&mut entry, name, XML_ENTRY_LIMIT)?;
+    Ok(String::from_utf8_lossy(&bytes).into_owned())
 }
 
 fn document_direction(html: &str) -> Option<&'static str> {
@@ -826,4 +866,40 @@ fn body_of(html: &str) -> &str {
         return html;
     }
     &html[content_start..end]
+}
+
+#[cfg(test)]
+mod limits_tests {
+    use super::*;
+
+    #[test]
+    fn admits_ordinary_doctype_and_bounds_xml_nesting() {
+        assert!(parse_xml("<!DOCTYPE html><html><body>Example</body></html>").is_ok());
+        let too_deep = "<section>".repeat(257) + &"</section>".repeat(257);
+        assert_eq!(parse_xml(&too_deep).unwrap_err().to_string(), "XML nesting limit exceeded");
+    }
+
+    #[test]
+    fn image_name_reservation_checks_candidates_without_case_sensitivity() {
+        let mut names = HashSet::new();
+        for (base, seq, expected) in [
+            ("Cover.png", 0, "Cover.png"),
+            ("2-cover.png", 1, "2-cover.png"),
+            ("cover.png", 2, "3-cover.png"),
+        ] {
+            assert_eq!(reserve_image_name(base, seq, &mut names), expected);
+        }
+    }
+
+    #[test]
+    fn normal_archive_members_obey_the_read_budget() {
+        use std::io::Cursor;
+        let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        zip.start_file("chapter.xhtml", zip::write::SimpleFileOptions::default()).unwrap();
+        zip.write_all(b"chapter").unwrap();
+        let mut zip = zip::ZipArchive::new(zip.finish().unwrap()).unwrap();
+        let mut chapter = zip.by_name("chapter.xhtml").unwrap();
+        assert!(read_member_limited(&mut chapter, "chapter.xhtml", 6).is_err());
+        assert_eq!(read_member_limited(&mut chapter, "chapter.xhtml", 7).unwrap(), b"chapter");
+    }
 }

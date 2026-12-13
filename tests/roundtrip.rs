@@ -229,3 +229,91 @@ fn markdown_repairs_legacy_table_attributes_and_duplicate_ids() {
         assert!(!table.contains(removed), "{table}");
     }
 }
+
+#[test]
+fn image_spine_roundtrips_with_special_characters_in_paths() {
+    use std::io::{Read, Write};
+    use zip::write::SimpleFileOptions;
+
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("source.epub");
+    let output = dir.path().join("My book (v2).md");
+    let rebuilt = dir.path().join("rebuilt.epub");
+    let mut archive = zip::ZipWriter::new(std::fs::File::create(&input).unwrap());
+    for (name, content) in [
+        ("META-INF/container.xml", b"<container><rootfiles><rootfile full-path='book.opf'/></rootfiles></container>".as_slice()),
+        ("book.opf", b"<package version='3.0'><metadata><title>Illustration</title></metadata><manifest><item id='cover' href='art%20%28cover%29.png' media-type='image/png'/></manifest><spine><itemref idref='cover'/></spine></package>".as_slice()),
+        ("art (cover).png", PNG),
+    ] {
+        archive.start_file(name, SimpleFileOptions::default()).unwrap();
+        archive.write_all(content).unwrap();
+    }
+    archive.finish().unwrap();
+
+    convert_file(&input, &output, &Options::default()).unwrap();
+    assert_eq!(
+        std::fs::read(dir.path().join("My book (v2)_images/art (cover).png")).unwrap(),
+        PNG
+    );
+    convert_file(&output, &rebuilt, &Options::default()).unwrap();
+    let mut archive = zip::ZipArchive::new(std::fs::File::open(rebuilt).unwrap()).unwrap();
+    let mut embedded = Vec::new();
+    archive.by_name("OEBPS/images/img0001.png").unwrap().read_to_end(&mut embedded).unwrap();
+    assert_eq!(embedded, PNG);
+}
+
+#[test]
+fn markdown_upload_mode_never_embeds_companion_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("upload.md");
+    std::fs::write(dir.path().join("companion.png"), PNG).unwrap();
+    std::fs::write(&input, "# Heading\n\n![Local](companion.png)\n").unwrap();
+    let upload = dir.path().join("upload.epub");
+    let normal = dir.path().join("normal.epub");
+
+    let result = std::process::Command::new(env!("CARGO_BIN_EXE_bookconv"))
+        .arg("convert")
+        .arg(&input)
+        .arg(&upload)
+        .arg("--markdown-upload")
+        .output()
+        .unwrap();
+    assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+    convert_file(&input, &normal, &Options::default()).unwrap();
+
+    assert_eq!(Book::open(&upload).unwrap().image_count(), 0);
+    assert_eq!(Book::open(&normal).unwrap().image_count(), 1);
+}
+
+#[test]
+fn generated_epub_metadata_omits_characters_forbidden_by_xml() {
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("draft.md");
+    let output = dir.path().join("draft.epub");
+    std::fs::write(&input, "# Heading\n\nBody.").unwrap();
+    let options = Options {
+        title: Some("One\u{000b} & Two".into()),
+        author: Some("A\u{0008}uthor".into()),
+        ..Options::default()
+    };
+    convert_file(&input, &output, &options).unwrap();
+    let book = Book::open(&output).unwrap();
+    assert_eq!(book.title.as_deref(), Some("One & Two"));
+    assert_eq!(book.authors, ["Author"]);
+}
+
+#[test]
+fn markdown_export_failure_does_not_publish_a_markdown_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("draft.md");
+    let ebook = dir.path().join("draft.epub");
+    let output = dir.path().join("export.md");
+    std::fs::write(dir.path().join("image.png"), PNG).unwrap();
+    std::fs::write(&input, "# Heading\n\n![Image](image.png)").unwrap();
+    convert_file(&input, &ebook, &Options::default()).unwrap();
+    std::fs::write(dir.path().join("export_images"), "keep this file").unwrap();
+
+    assert!(convert_file(&ebook, &output, &Options::default()).is_err());
+    assert!(!output.exists());
+    assert_eq!(std::fs::read_to_string(dir.path().join("export_images")).unwrap(), "keep this file");
+}

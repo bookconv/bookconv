@@ -1,9 +1,10 @@
 use anyhow::{bail, Context, Result};
 use bookconv::{
-    cbz, convert_file, docx, epub::Book, fb2, htmlbook, md2epub::Options, mobi, plain, Format,
+    cbz, convert_file, convert_uploaded_markdown, docx, epub::Book, fb2, htmlbook, md2epub::Options, mobi, plain, Format,
 };
 use clap::{Parser, Subcommand, ValueEnum};
 use rayon::prelude::*;
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
@@ -32,6 +33,8 @@ enum Cmd {
         /// Exclude image alternative text when converting EPUB or KEPUB to TXT
         #[arg(long)]
         omit_image_descriptions: bool,
+        #[arg(long, hide = true, conflicts_with = "omit_image_descriptions")]
+        markdown_upload: bool,
     },
     /// Convert every matching file under a folder, in parallel
     Batch {
@@ -82,6 +85,7 @@ fn run(cli: Cli) -> Result<()> {
             author,
             lang,
             omit_image_descriptions,
+            markdown_upload,
         } => {
             let start = Instant::now();
             let opts = Options {
@@ -97,6 +101,8 @@ fn run(cli: Cli) -> Result<()> {
                     bail!("--omit-image-descriptions requires EPUB or KEPUB input and TXT output");
                 }
                 plain::export(&input, &output, plain::ImageDescriptions::Omit)?
+            } else if markdown_upload {
+                convert_uploaded_markdown(&input, &output, &opts)?
             } else {
                 convert_file(&input, &output, &opts)?
             };
@@ -282,29 +288,54 @@ fn batch(
             dir.display()
         );
     }
-    if let Some(o) = out {
-        std::fs::create_dir_all(o).with_context(|| format!("cannot create {}", o.display()))?;
+    // Plan all destinations before workers run. A companion directory is part
+    // of the output and must not be shared by two conversions either.
+    let mut reserved = HashMap::new();
+    let mut jobs = Vec::with_capacity(files.len());
+    for input in &files {
+        let output = match out {
+            Some(root) => root.join(input.strip_prefix(dir)?).with_extension(target),
+            None => input.with_extension(target),
+        };
+        let images = if matches!(to, Target::Md) {
+            let stem = output.file_stem().and_then(|stem| stem.to_str()).unwrap_or("book");
+            Some(output.with_file_name(format!("{stem}_images")))
+        } else {
+            None
+        };
+        for path in std::iter::once(&output).chain(images.iter()) {
+            // Also detect collisions on case-insensitive destination volumes.
+            let key = path.to_string_lossy().to_lowercase();
+            if let Some(previous) = reserved.insert(key, input) {
+                bail!(
+                    "batch output collision at {} between {} and {}",
+                    path.display(), previous.display(), input.display()
+                );
+            }
+        }
+        jobs.push((input, output, images));
     }
 
     let start = Instant::now();
     let opts = Options::default();
     // 0 = converted, 1 = skipped, 2 = failed
-    let results: Vec<u8> = files
+    let results: Vec<u8> = jobs
         .par_iter()
-        .map(|input| {
-            let name = input.with_extension(target);
-            let output = match out {
-                Some(o) => o.join(name.file_name().unwrap_or_default()),
-                None => name,
-            };
-            if output.exists() && !force {
+        .map(|(input, output, images)| {
+            if !force && (output.exists() || images.as_ref().is_some_and(|dir| dir.exists())) {
                 println!("skip  {} (output exists; use --force)", input.display());
                 return 1;
             }
+            if let Some(parent) = output.parent().filter(|parent| !parent.as_os_str().is_empty()) {
+                if let Err(error) = std::fs::create_dir_all(parent) {
+                    eprintln!("FAIL  {}: cannot create {}: {error}", input.display(), parent.display());
+                    return 2;
+                }
+            }
             let result = if omit_image_descriptions {
-                plain::export(input, &output, plain::ImageDescriptions::Omit)
+                plain::export(input, output, plain::ImageDescriptions::Omit)
             } else {
-                convert_file(input, &output, &opts)
+                convert_file(input, output, &opts)
             };
             match result {
                 Ok(summary) => {

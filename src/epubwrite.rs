@@ -6,7 +6,6 @@ mod remote_fonts;
 use crate::publication::{Publication, TocEntry};
 use crate::util::{content_uuid, page_progression, utc_now_iso, xml_escape};
 use anyhow::{Context, Result};
-use std::fs::File;
 use std::io::Write;
 use std::collections::HashMap;
 use std::path::Path;
@@ -68,11 +67,13 @@ pub(crate) struct FixedLayout {
 
 pub fn write(book: &Publication, out: &Path) -> Result<()> {
     anyhow::ensure!(!book.parts.is_empty(), "the book has no readable content");
-    let file = File::create(out).with_context(|| format!("cannot create {}", out.display()))?;
-    write_package(book, file, None, |i, zip| {
+    let mut file = crate::util::temporary_output(out)?;
+    write_package(book, file.as_file_mut(), None, |i, zip| {
         zip.write_all(&book.resources[i].data)?;
         Ok(())
-    })
+    })?;
+    file.persist(out).with_context(|| format!("cannot write {}", out.display()))?;
+    Ok(())
 }
 
 pub(crate) fn write_package(
@@ -372,6 +373,7 @@ pub(crate) fn write_package(
 mod tests {
     use super::*;
     use crate::publication::{Part, TocEntry};
+    use std::fs::File;
     use std::io::Read;
 
     fn part(name: &str, body: &str) -> Part {

@@ -692,6 +692,8 @@ async function apiConvert(req, res, query, signal) {
     const outPath = path.join(outDir, outName);
     // Absolute paths never look like flags; option values follow their flag as separate argv entries.
     const args = ["convert", inPath, outPath];
+    // Fail closed with a converter that predates this local-file restriction.
+    if (upload.format === "markdown") args.push("--markdown-upload");
     if (omitImageDescriptions === "1") args.push("--omit-image-descriptions");
     if (["markdown", "txt", "docx", "fb2", "html", "cbz"].includes(upload.format)) {
       for (const [flag, value] of options) if (value !== null) args.push(flag, value);

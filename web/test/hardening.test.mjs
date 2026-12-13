@@ -111,17 +111,17 @@ describe("Markdown never pulls image files from this computer into the EPUB", ()
   });
 
   test("a relative path finds nothing in the upload folder and stays a link", async () => {
-    for (const src of ["pic.png", "images/pic.png", "./pic.png", "../pic.png", "../../../../../../nope.png", "notes.md", "../out/notes.epub"]) {
+    for (const src of ["pic.png", "images/pic.png", "./pic.png", "notes.md"]) {
       const { res, chapter } = await textOnly(`# T\n\n![x](${src})\n`, src);
       assert.ok(chapter.includes(`<img src="${src}"`), `${src}: ${chapter}`);
       assert.match(summaryOf(res), /images not found, left as links/);
     }
   });
 
-  test("an existing file that is not an image type is not read", async () => {
-    const txt = path.join(scratch, "secret.txt");
-    const { chapter } = await textOnly(`# T\n\n![x](${txt})\n\n![y](/etc/hosts)\n\n![z](/etc/passwd)\n`, "non-image");
-    assert.ok(!chapter.includes("TOP-SECRET") && !chapter.includes("localhost") && !chapter.includes("root:"));
+  test("out-of-folder references are refused regardless of file existence or type", async () => {
+    for (const file of ["secret.txt", "missing.txt", "missing.png"]) {
+      await refused(`# T\n\n![x](${path.join(scratch, file)})\n`, file);
+    }
   });
 
   test("http(s) images are left as links and never fetched", async () => {
@@ -149,9 +149,10 @@ describe("Markdown never pulls image files from this computer into the EPUB", ()
     assert.ok(chapter.includes(`<img src="file://${secretPng}"`), chapter);
   });
 
-  test("raw HTML <img> tags are passed through as text, not embedded", async () => {
-    const { chapter } = await textOnly(`# T\n\n<img src="${secretPng}">\n\n<p><img src='../../x.png'/></p>\n`, "html img");
-    assert.ok(chapter.includes(secretPng), chapter);
+  test("raw HTML images use the same companion file restriction", async () => {
+    await refused(`# T\n\n<img src="${secretPng}">\n`, "html img");
+    const { chapter } = await textOnly("# T\n\n<img src='companion.png'/>\n", "relative html img");
+    assert.match(chapter, /<img src=(["'])companion\.png\1/);
   });
 
   test("a long or misleading list of missing images cannot break the summary header", async () => {
