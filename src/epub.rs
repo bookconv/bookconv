@@ -415,10 +415,10 @@ impl Book {
             let hidden_sheet = prep.linked_css(html).any(|href| {
                 visibility_sheets.get(&resolve(path, &href)).is_some_and(visibility::Sheet::hides_content)
             });
-            if !hidden_sheet && !visibility::might_hide(html) {
+            if !hidden_sheet && !visibility::might_hide(html) && !crate::mdexport::verse::might_contain(html) {
                 return std::borrow::Cow::Borrowed(html.as_str());
             }
-            visibility::strip(html, &visibility_sheets, |href| resolve(path, href),
+            visibility::prepare(html, &visibility_sheets, |href| resolve(path, href),
                 |id| links.slug(path, id).is_some())
         }).collect();
         let embedded_resources: HashSet<_> = self.manifest.iter().map(|item| item.path.clone()).collect();
