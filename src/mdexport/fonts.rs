@@ -573,16 +573,66 @@ pub(crate) enum FontRule {
     Face(Face),
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) enum Media {
+    Screen,
+    Print,
+}
+
+impl Media {
+    pub(crate) fn matches(self, query: &str) -> bool {
+        let mut input = ParserInput::new(query);
+        let mut input = Parser::new(&mut input);
+        if input.is_exhausted() {
+            return true;
+        }
+        input
+            .parse_comma_separated_ignoring_errors(|clause| {
+                let negate = clause.try_parse(|p| p.expect_ident_matching("not")).is_ok();
+                if !negate {
+                    let _ = clause.try_parse(|p| p.expect_ident_matching("only"));
+                }
+                let medium = clause.expect_ident_cloned()?;
+                let matches = match medium.to_ascii_lowercase().as_str() {
+                    "all" => true,
+                    "screen" => self == Self::Screen,
+                    "print" => self == Self::Print,
+                    _ => false,
+                };
+                Ok::<_, ParseError<'_, ()>>(matches != negate)
+            })
+            .into_iter()
+            .any(|matches| matches)
+    }
+}
+
+pub(crate) fn has_media_at_rules(css: &str) -> bool {
+    let mut source = ParserInput::new(css);
+    let mut input = Parser::new(&mut source);
+    while let Ok(token) = input.next() {
+        if matches!(token, Token::AtKeyword(name)
+            if name.eq_ignore_ascii_case("media") || name.eq_ignore_ascii_case("import"))
+        {
+            return true;
+        }
+    }
+    false
+}
+
 enum Prelude {
     Import(String),
     Face,
+    Media,
 }
 
-struct Sheet;
+struct Sheet {
+    depth: u8,
+    media: Media,
+}
 
 impl<'i> AtRuleParser<'i> for Sheet {
     type Prelude = Prelude;
-    type AtRule = FontRule;
+    type AtRule = Vec<FontRule>;
     type Error = ();
 
     fn parse_prelude<'t>(
@@ -593,22 +643,30 @@ impl<'i> AtRuleParser<'i> for Sheet {
         if name.eq_ignore_ascii_case("font-face") {
             return Ok(Prelude::Face);
         }
-        if name.eq_ignore_ascii_case("import") {
-            let url = input.expect_url_or_string()?.to_string();
-            let start = input.position();
-            while input.next().is_ok() {}
-            let media = input.slice_from(start).trim();
-            if media.is_empty() || super::visibility::screen_media(media) {
-                return Ok(Prelude::Import(url));
-            }
+        let import = if self.depth == 0 && name.eq_ignore_ascii_case("import") {
+            Some(input.expect_url_or_string()?.to_string())
+        } else if self.depth < 8 && name.eq_ignore_ascii_case("media") {
+            None
+        } else {
+            return Err(input.new_custom_error(()));
+        };
+        let start = input.position();
+        while input.next().is_ok() {}
+        if self.media.matches(input.slice_from(start)) {
+            Ok(import.map_or(Prelude::Media, Prelude::Import))
+        } else {
+            Err(input.new_custom_error(()))
         }
-        Err(input.new_custom_error(()))
     }
 
-    fn rule_without_block(&mut self, prelude: Prelude, _: &ParserState) -> Result<FontRule, ()> {
+    fn rule_without_block(
+        &mut self,
+        prelude: Prelude,
+        _: &ParserState,
+    ) -> Result<Vec<FontRule>, ()> {
         match prelude {
-            Prelude::Import(url) => Ok(FontRule::Import(url)),
-            Prelude::Face => Err(()),
+            Prelude::Import(url) => Ok(vec![FontRule::Import(url)]),
+            _ => Err(()),
         }
     }
 
@@ -617,9 +675,20 @@ impl<'i> AtRuleParser<'i> for Sheet {
         prelude: Prelude,
         _: &ParserState,
         input: &mut Parser<'i, 't>,
-    ) -> Result<FontRule, ParseError<'i, ()>> {
-        if !matches!(prelude, Prelude::Face) {
-            return Err(input.new_custom_error(()));
+    ) -> Result<Vec<FontRule>, ParseError<'i, ()>> {
+        match prelude {
+            Prelude::Import(_) => return Err(input.new_custom_error(())),
+            Prelude::Media => {
+                let mut parser = Self {
+                    depth: self.depth + 1,
+                    media: self.media,
+                };
+                return Ok(StyleSheetParser::new(input, &mut parser)
+                    .flatten()
+                    .flatten()
+                    .collect());
+            }
+            Prelude::Face => {}
         }
         let mut face = Face::default();
         for declaration in RuleBodyParser::new(input, &mut Body::Face).flatten() {
@@ -635,19 +704,25 @@ impl<'i> AtRuleParser<'i> for Sheet {
         if face.family.is_none() || face.sources.is_empty() {
             return Err(input.new_custom_error(()));
         }
-        Ok(FontRule::Face(face))
+        Ok(vec![FontRule::Face(face)])
     }
 }
 
 impl<'i> QualifiedRuleParser<'i> for Sheet {
     type Prelude = ();
-    type QualifiedRule = FontRule;
+    type QualifiedRule = Vec<FontRule>;
     type Error = ();
 }
 
 pub(crate) fn rules(css: &str) -> Vec<FontRule> {
+    rules_for_media(css, Media::Screen)
+}
+
+pub(crate) fn rules_for_media(css: &str, media: Media) -> Vec<FontRule> {
     let mut input = ParserInput::new(css);
-    StyleSheetParser::new(&mut Parser::new(&mut input), &mut Sheet)
+    let mut sheet = Sheet { depth: 0, media };
+    StyleSheetParser::new(&mut Parser::new(&mut input), &mut sheet)
+        .flatten()
         .flatten()
         .collect()
 }

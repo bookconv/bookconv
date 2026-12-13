@@ -56,6 +56,7 @@ pub(super) fn restore(
     base: &Path,
     face_css: &[String],
     family_css: &[String],
+    print_css: &[String],
 ) -> (String, Vec<Font>) {
     let mut css = String::new();
     let mut files = Vec::new();
@@ -98,15 +99,34 @@ pub(super) fn restore(
         }
     }
     if !files.is_empty() {
+        let print: HashMap<usize, String> = print_css
+            .iter()
+            .filter_map(|entry| {
+                let (index, css) = entry.split_once(':')?;
+                let index = index.parse::<usize>().ok()?;
+                (1..=family_css.len()).contains(&index).then_some(())?;
+                Some((index, fonts::read_annotation(css)?))
+            })
+            .collect();
         for (index, family) in family_css.iter().enumerate() {
             if let Some(family) = fonts::read_annotation(family) {
-                writeln!(
-                    css,
-                    ".{}{}{{font-family:{family}}}",
-                    fonts::FAMILY_CLASS,
-                    index + 1
-                )
-                .unwrap();
+                let id = index + 1;
+                if let Some(print) = print.get(&id) {
+                    writeln!(
+                        css,
+                        "@media not print{{.{}{id}{{font-family:{family}}}}}",
+                        fonts::FAMILY_CLASS
+                    )
+                    .unwrap();
+                    writeln!(
+                        css,
+                        "@media print{{.{}{id}{{font-family:{print}}}}}",
+                        fonts::FAMILY_CLASS
+                    )
+                    .unwrap();
+                } else {
+                    writeln!(css, ".{}{id}{{font-family:{family}}}", fonts::FAMILY_CLASS).unwrap();
+                }
             }
         }
     }

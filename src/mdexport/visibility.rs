@@ -328,7 +328,7 @@ struct SheetParser {
     list_markers: bool,
     paginated: bool,
     capitalization: bool,
-    font: bool,
+    font: Option<fonts::Media>,
 }
 
 impl<'i> AtRuleParser<'i> for SheetParser {
@@ -346,10 +346,10 @@ impl<'i> AtRuleParser<'i> for SheetParser {
         let media = input.slice_from(start);
         if self.depth < 8
             && name.eq_ignore_ascii_case("media")
-            && if self.paginated {
-                print_media(media)
-            } else {
-                screen_media(media)
+            && match self.font {
+                Some(profile) => profile.matches(media),
+                None if self.paginated => print_media(media),
+                None => screen_media(media),
             }
         {
             Ok(())
@@ -394,9 +394,9 @@ impl<'i> QualifiedRuleParser<'i> for SheetParser {
         input: &mut Parser<'i, 't>,
     ) -> Result<Vec<Rule>, ParseError<'i, ()>> {
         let start = input.state();
-        let display = if self.font { None } else { display(input) };
+        let display = if self.font.is_some() { None } else { display(input) };
         input.reset(&start);
-        let verse_layout: Arc<str> = if self.paginated || self.font {
+        let verse_layout: Arc<str> = if self.paginated || self.font.is_some() {
             "".into()
         } else {
             verse::layout(input).into()
@@ -424,7 +424,7 @@ impl<'i> QualifiedRuleParser<'i> for SheetParser {
         } else {
             [None; 2]
         };
-        let font = if self.font {
+        let font = if self.font.is_some() {
             input.reset(&start);
             fonts::declarations(input).map(Arc::new)
         } else {
@@ -468,11 +468,11 @@ impl Sheet {
     }
 
     pub(crate) fn parse(css: &str) -> Self {
-        Self::parse_rules(css, false, false, false, false)
+        Self::parse_rules(css, false, false, false, None)
     }
 
     pub(crate) fn parse_word_styles(css: &str, list_markers: bool, capitalization: bool) -> Self {
-        Self::parse_rules(css, list_markers, false, capitalization, false)
+        Self::parse_rules(css, list_markers, false, capitalization, None)
     }
 
     pub(crate) fn sets_capitalization(&self) -> bool {
@@ -488,11 +488,11 @@ impl Sheet {
     }
 
     pub(crate) fn parse_pagination(css: &str) -> Self {
-        Self::parse_rules(css, false, true, false, false)
+        Self::parse_rules(css, false, true, false, None)
     }
 
-    pub(crate) fn parse_font_styles(css: &str) -> Self {
-        Self::parse_rules(css, false, false, false, true)
+    pub(crate) fn parse_font_styles(css: &str, media: fonts::Media) -> Self {
+        Self::parse_rules(css, false, false, false, Some(media))
     }
 
     fn parse_rules(
@@ -500,12 +500,12 @@ impl Sheet {
         list_markers: bool,
         paginated: bool,
         capitalization: bool,
-        font: bool,
+        font: Option<fonts::Media>,
     ) -> Self {
         let mut input = ParserInput::new(css);
         let mut parser = SheetParser {
             depth: 0,
-            writing: !paginated && !font && writing::might_contain(css),
+            writing: !paginated && font.is_none() && writing::might_contain(css),
             list_markers,
             paginated,
             capitalization,

@@ -1,0 +1,23 @@
+input,sample,expected_face,bookconv,calibre,previous,second_pass
+media-screen,body,OldStandardTT-Regular,1,0,0,1
+media-screen,nested,OldStandardTT-Bold,1,0,0,1
+media-screen,import,OldStandardTT-Regular,1,0,0,1
+media-screen,style,OldStandardTT-Bold,1,0,0,1
+media-screen,link,OldStandardTT-Bold,1,0,0,1
+media-screen,list,OldStandardTT-Bold,1,0,0,1
+media-screen,screen-code,OldStandardTT-Regular,1,0,0,1
+media-screen,print-code,reader default,1,1,1,1
+media-screen,width,OldStandardTT-Regular,1,0,0,1
+media-screen,weight,OldStandardTT-Bold,1,0,0,1
+media-screen,print-only,reader default,1,1,1,1
+media-print,body,OldStandardTT-Italic,1,0,0,1
+media-print,nested,OldStandardTT-Italic,1,0,0,1
+media-print,import,OldStandardTT-Bold,1,0,0,1
+media-print,style,OldStandardTT-Italic,1,0,0,1
+media-print,link,OldStandardTT-Italic,1,0,0,1
+media-print,list,OldStandardTT-Italic,1,0,0,1
+media-print,screen-code,reader default,1,1,1,1
+media-print,print-code,OldStandardTT-Italic,1,0,0,1
+media-print,width,OldStandardTT-Italic,1,0,0,1
+media-print,weight,OldStandardTT-Regular,1,0,1,1
+media-print,print-only,OldStandardTT-Bold,1,0,0,1

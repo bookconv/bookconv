@@ -46,6 +46,20 @@ SHORTHAND = {
     "important-longhand": ("ShorthandEarlierImportant", "OldStandardTT-Regular"),
 }
 MARKERS["shorthand"] = {name: marker for name, (marker, _) in SHORTHAND.items()}
+MEDIA = {
+    "body": ("MediaBody", "Regular", "Italic"),
+    "nested": ("MediaNested", "Bold", "Italic"),
+    "import": ("MediaImport", "Regular", "Bold"),
+    "style": ("MediaStyle", "Bold", "Italic"),
+    "link": ("MediaLink", "Bold", "Italic"),
+    "list": ("MediaList", "Bold", "Italic"),
+    "screen-code": ("MediaScreenCode", "Regular", None),
+    "print-code": ("MediaPrintCode", None, "Italic"),
+    "width": ("MediaWidth", "Regular", "Italic"),
+    "weight": ("MediaWeight", "Bold", "Regular"),
+    "print-only": ("MediaPrintOnly", None, "Bold"),
+}
+MARKERS["media"] = {key: marker for key, (marker, _, _) in MEDIA.items()}
 EXPECTED = {
     "body": ["OldStandardTT-Regular"],
     "span": ["OldStandardTT-Bold"],
@@ -85,7 +99,53 @@ h2{font:18pt "Proof Family",serif}
 </body></html>"""
 
 
-def fixture(seed, output, shorthand=False):
+MEDIA_FIRST = """<html xmlns="http://www.w3.org/1999/xhtml" lang="en">
+<head><title>One</title><link rel="stylesheet" href="styles/main.css"/>
+<link rel="stylesheet" href="styles/screen.css" media="only screen"/>
+<style media="not print">.tag-media{font-family:Accent}</style>
+</head><body><h1>One</h1>
+<p>MediaBody</p><p class="nested">MediaNested</p>
+<p class="imported">MediaImport</p><p class="tag-media">MediaStyle</p>
+<p class="linked">MediaLink</p><p class="list">MediaList</p>
+<p><code class="screen-code">MediaScreenCode</code></p>
+<p><code class="print-code">MediaPrintCode</code></p>
+<p class="width">MediaWidth</p><p class="weight">MediaWeight</p>
+</body></html>"""
+
+MEDIA_SECOND = """<html xmlns="http://www.w3.org/1999/xhtml" lang="en">
+<head><title>Two</title><link rel="stylesheet" href="styles/print.css" media="print"/>
+</head><body><h1>Two</h1><p class="print-only">MediaPrintOnly</p></body></html>"""
+
+MEDIA_SHEETS = {
+    "main": """
+@import "print.css" print;
+@font-face{font-family:Accent;src:url(../Bold.otf)}
+@font-face{font-family:Weight;src:url(../Regular.otf)}
+@font-face{font-family:Weight;src:url(../Bold.otf);font-weight:bold}
+@media not print {
+  @font-face{font-family:Shared;src:url(../Regular.otf)}
+  @media only screen {.nested{font-family:Accent}}
+  code.screen-code{font-family:inherit}
+  .weight{font-weight:bold}
+}
+@media print {
+  @font-face{font-family:Shared;src:url(../Italic.otf)}
+  code.print-code{font-family:inherit}
+}
+@media speech, only screen {.list{font-family:Accent}}
+@media screen and (min-width: 10000px) {.width{font-family:Accent}}
+body{font-family:Shared,serif}
+.weight{font-family:Weight}
+""",
+    "screen": ".linked{font-family:Accent}",
+    "print": """
+@font-face{font-family:Page;src:url(../Bold.otf)}
+.imported,.print-only{font-family:Page}
+""",
+}
+
+
+def fixture(seed, output, mode="authored"):
     assets = {}
     with ZipFile(seed) as archive:
         for name in ("Regular", "Bold", "Italic"):
@@ -94,6 +154,8 @@ def fixture(seed, output, shorthand=False):
     fonts = "".join(f'<item id="{name}" href="{name}.otf" media-type="font/otf"/>' for name in assets)
     pages = "".join(f'<item id="{name}" href="{name}.xhtml" media-type="application/xhtml+xml"/>'
                     for name in ("one", "two"))
+    sheets = "".join(f'<item id="{name}" href="styles/{name}.css" media-type="text/css"/>'
+                     for name in MEDIA_SHEETS) if mode == "media" else ""
     with ZipFile(output, "w") as archive:
         archive.writestr("mimetype", "application/epub+zip")
         archive.writestr("META-INF/container.xml", """<container version="1.0"
@@ -104,14 +166,14 @@ xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
 unique-identifier="id" xml:lang="en"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
 <dc:identifier id="id">urn:bookconv-font-overrides</dc:identifier><dc:title>Font overrides</dc:title>
 <dc:language>en</dc:language><meta property="dcterms:modified">2025-01-01T00:00:00Z</meta>
-</metadata><manifest>{fonts}{pages}<item id="nav" href="nav.xhtml" properties="nav"
+</metadata><manifest>{fonts}{pages}{sheets}<item id="nav" href="nav.xhtml" properties="nav"
 media-type="application/xhtml+xml"/></manifest><spine><itemref idref="one"/><itemref idref="two"/>
 </spine></package>""")
         archive.writestr("nav.xhtml", """<html xmlns="http://www.w3.org/1999/xhtml"
 xmlns:epub="http://www.idpf.org/2007/ops" lang="en"><head><title>Contents</title></head><body>
 <nav epub:type="toc"><h1>Contents</h1><ol><li><a href="one.xhtml">One</a></li>
 <li><a href="two.xhtml">Two</a></li></ol></nav></body></html>""")
-        archive.writestr("one.xhtml", SHORTHAND_FIRST if shorthand else """<html xmlns="http://www.w3.org/1999/xhtml" lang="en">
+        authored_first = """<html xmlns="http://www.w3.org/1999/xhtml" lang="en">
 <head><title>One</title><style>
 @font-face{font-family:Shared;src:url(Regular.otf)}
 @font-face{font-family:Distinct;src:url(Bold.otf)}
@@ -121,12 +183,18 @@ body{font-family:Shared,serif} .override, pre, h2{font-family:Distinct,serif}
 ResetFace</span></span> and <code style="font-family:Distinct">InlineFace</code>.</p>
 <pre><code style="font-family:inherit">  Preserved  Indentation</code></pre>
 <h2>HeadingFace</h2>
-</body></html>""")
-        archive.writestr("two.xhtml", """<html xmlns="http://www.w3.org/1999/xhtml" lang="en">
+</body></html>"""
+        authored_second = """<html xmlns="http://www.w3.org/1999/xhtml" lang="en">
 <head><title>Two</title><style>
 @font-face{font-family:Shared;src:url(Italic.otf)}
 body{font-family:Shared,serif}</style></head>
-<body><h1>Two</h1><p>SameFamilyOtherFace</p></body></html>""")
+<body><h1>Two</h1><p>SameFamilyOtherFace</p></body></html>"""
+        first = {"authored": authored_first, "shorthand": SHORTHAND_FIRST, "media": MEDIA_FIRST}
+        archive.writestr("one.xhtml", first[mode])
+        archive.writestr("two.xhtml", MEDIA_SECOND if mode == "media" else authored_second)
+        if mode == "media":
+            for name, css in MEDIA_SHEETS.items():
+                archive.writestr(f"styles/{name}.css", css)
         for name, data in assets.items():
             archive.writestr(f"{name}.otf", data)
 
@@ -152,6 +220,9 @@ def report(proof, corpus, names):
         failures = []
         for name in names:
             markers = MARKERS[name]
+            if name == "media":
+                audit_media(page, cdp, proof, writer, failures)
+                continue
             source = (proof if name in ("authored", "shorthand") else corpus) / f"{name}.epub"
             expected = body_fonts.render_faces(page, cdp, source, markers)
             if name == "authored":
@@ -175,19 +246,45 @@ def report(proof, corpus, names):
         assert not failures, failures
 
 
+def audit_media(page, cdp, proof, writer, failures):
+    markers = MARKERS["media"]
+    routes = ("candidate", "calibre", "baseline", "repeat")
+    original_fonts = body_fonts.hashes(proof / "media.epub")
+    assert sum(original_fonts.values()) == 3
+    for route in ("candidate", "repeat"):
+        assert body_fonts.hashes(proof / route / "media.epub") == original_fonts, route
+    for index, medium in enumerate(("screen", "print"), start=1):
+        page.emulate_media(media=medium)
+        expected = {key: [f"OldStandardTT-{row[index]}"] if row[index] else []
+                    for key, row in MEDIA.items()}
+        original = body_fonts.render_faces(page, cdp, proof / "media.epub", markers)
+        assert expected == original, (medium, original)
+        results = [body_fonts.render_faces(page, cdp, proof / route / "media.epub", markers)
+                   for route in routes]
+        for key, faces in expected.items():
+            actual = [result.get(key) for result in results]
+            matches = [value == faces for value in actual]
+            writer.writerow((f"media-{medium}", key, ", ".join(faces) or "reader default", *map(int, matches)))
+            if not matches[0] or not matches[-1]:
+                failures.append((medium, key, faces, actual))
+    page.emulate_media(media="screen")
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
     create = commands.add_parser("fixture")
     create.add_argument("seed", type=Path)
     create.add_argument("output", type=Path)
-    create.add_argument("--shorthand", action="store_true")
+    modes = create.add_mutually_exclusive_group()
+    modes.add_argument("--shorthand", action="store_const", dest="mode", const="shorthand")
+    modes.add_argument("--media", action="store_const", dest="mode", const="media")
     audit = commands.add_parser("report")
     audit.add_argument("proof", type=Path)
     audit.add_argument("corpus", type=Path)
     audit.add_argument("names", nargs="*", choices=list(MARKERS))
     args = parser.parse_args()
     if args.command == "fixture":
-        fixture(args.seed, args.output, args.shorthand)
+        fixture(args.seed, args.output, args.mode or "authored")
     else:
-        report(args.proof, args.corpus, args.names or [name for name in MARKERS if name != "shorthand"])
+        report(args.proof, args.corpus, args.names or [name for name in MARKERS if name not in ("shorthand", "media")])

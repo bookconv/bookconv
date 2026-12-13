@@ -2,12 +2,13 @@
 
 use super::{destination, parse_xml, Book};
 use crate::mdexport::{
-    fonts::{self, FamilyList, FontRule},
+    fonts::{self, FamilyList, FontRule, Media},
     visibility::{self, Sheet},
 };
 use cssparser::serialize_string;
 use roxmltree::Node;
 use std::collections::{HashMap, HashSet};
+use std::fmt::Write;
 use std::ops::Range;
 use std::sync::Arc;
 
@@ -15,22 +16,24 @@ struct Stylesheet {
     path: String,
     styles: Sheet,
     rules: Vec<FontRule>,
+    conditional: bool,
 }
 
 impl Stylesheet {
-    fn new(path: &str, css: &str) -> Self {
+    fn new(path: &str, css: &str, media: Media) -> Self {
         let css = css.trim_start_matches('\u{feff}');
         Self {
             path: path.to_owned(),
-            styles: Sheet::parse_font_styles(css),
-            rules: fonts::rules(css),
+            styles: Sheet::parse_font_styles(css, media),
+            rules: fonts::rules_for_media(css, media),
+            conditional: fonts::has_media_at_rules(css),
         }
     }
 }
 
 struct Stylesheets {
     declared: HashSet<String>,
-    cache: HashMap<String, Option<Arc<Stylesheet>>>,
+    cache: HashMap<(String, Media), Option<Arc<Stylesheet>>>,
 }
 
 impl Stylesheets {
@@ -41,6 +44,7 @@ impl Stylesheets {
         href: &str,
         active: &mut Vec<Arc<Stylesheet>>,
         ancestry: &mut HashSet<String>,
+        media: Media,
     ) {
         if ancestry.len() >= 8 || active.len() >= 128 {
             return;
@@ -53,17 +57,18 @@ impl Stylesheets {
         }
         let sheet = self
             .cache
-            .entry(target.path.clone())
-            .or_insert_with_key(|path| {
+            .entry((target.path.clone(), media))
+            .or_insert_with_key(|(path, _)| {
                 let bytes = book.read_bytes_limited(path, 1 << 20).ok()?;
                 Some(Arc::new(Stylesheet::new(
                     path,
                     std::str::from_utf8(&bytes).ok()?,
+                    media,
                 )))
             })
             .clone();
         if let Some(sheet) = sheet {
-            self.extend(book, sheet, active, ancestry);
+            self.extend(book, sheet, active, ancestry, media);
         }
         ancestry.remove(&target.path);
     }
@@ -74,10 +79,11 @@ impl Stylesheets {
         sheet: Arc<Stylesheet>,
         active: &mut Vec<Arc<Stylesheet>>,
         ancestry: &mut HashSet<String>,
+        media: Media,
     ) {
         for rule in &sheet.rules {
             if let FontRule::Import(href) = rule {
-                self.linked(book, &sheet.path, href, active, ancestry);
+                self.linked(book, &sheet.path, href, active, ancestry, media);
             }
         }
         if active.len() < 128 {
@@ -90,22 +96,29 @@ impl Stylesheets {
         book: &mut Book,
         path: &str,
         root: Node<'_, '_>,
-    ) -> Vec<Arc<Stylesheet>> {
+        media: Media,
+    ) -> (Vec<Arc<Stylesheet>>, bool) {
         let mut active = Vec::new();
         let Some(head) = root.children().find(|node| node.has_tag_name("head")) else {
-            return active;
+            return (active, false);
         };
+        let mut conditional = false;
         let mut ancestry = HashSet::new();
         for node in head.children().filter(Node::is_element) {
-            if node.has_attribute("disabled")
-                || !node.attribute("media").is_none_or(visibility::screen_media)
+            if node.has_attribute("disabled") || !matches!(node.tag_name().name(), "link" | "style")
             {
                 continue;
             }
+            if let Some(query) = node.attribute("media") {
+                conditional |= Media::Print.matches(query) != Media::Screen.matches(query);
+                if !media.matches(query) {
+                    continue;
+                }
+            }
             if node.has_tag_name("style") {
                 if let Some(css) = node.text() {
-                    let sheet = Arc::new(Stylesheet::new(path, css));
-                    self.extend(book, sheet, &mut active, &mut ancestry);
+                    let sheet = Arc::new(Stylesheet::new(path, css, media));
+                    self.extend(book, sheet, &mut active, &mut ancestry, media);
                 }
             } else if node.has_tag_name("link")
                 && node
@@ -113,11 +126,12 @@ impl Stylesheets {
                     .is_some_and(|rel| rel.eq_ignore_ascii_case("stylesheet"))
             {
                 if let Some(href) = node.attribute("href") {
-                    self.linked(book, path, href, &mut active, &mut ancestry);
+                    self.linked(book, path, href, &mut active, &mut ancestry, media);
                 }
             }
         }
-        active
+        conditional |= active.iter().any(|sheet| sheet.conditional);
+        (active, conditional)
     }
 }
 
@@ -168,9 +182,87 @@ fn applied_appearance(
     inherited
 }
 
+#[derive(Clone)]
+struct Run {
+    face: Option<Typeface>,
+    overrides_monospace: bool,
+    appearance: Appearance,
+}
+
+impl Run {
+    fn css(&self) -> String {
+        // Elements such as code and pre have their own reader-supplied family.
+        let mut css = self
+            .face
+            .as_ref()
+            .map_or("monospace", |face| &face.css)
+            .to_owned();
+        for (key, value) in fonts::APPEARANCE.into_iter().zip(&self.appearance) {
+            if let Some(value) = value {
+                write!(css, ";{key}:{value}").unwrap();
+            }
+        }
+        css
+    }
+
+    fn uses_font(&self) -> bool {
+        self.face.as_ref().is_some_and(|face| face.embedded)
+    }
+}
+
+struct ChapterStyle<'a> {
+    sheets: &'a [Arc<Stylesheet>],
+    base: Typeface,
+    cached: HashMap<String, Typeface>,
+}
+
+impl ChapterStyle<'_> {
+    fn explicit(&self, node: Node<'_, '_>) -> (Option<FamilyList>, Appearance) {
+        visibility::font_style(node, self.sheets.iter().map(|sheet| &sheet.styles))
+    }
+
+    fn apply(&mut self, assets: &mut Assets<'_>, node: Node<'_, '_>, run: Run) -> Run {
+        let (declared, local_appearance) = self.explicit(node);
+        let monospace = matches!(
+            node.tag_name().name(),
+            "code" | "kbd" | "samp" | "tt" | "pre"
+        );
+        let overrides_monospace = if monospace {
+            declared.is_some()
+        } else {
+            run.overrides_monospace
+        };
+        let face = match declared {
+            Some(FamilyList::Inherit) => run.face,
+            Some(family) => Some(
+                self.cached
+                    .entry(family.css())
+                    .or_insert_with(|| assets.typeface(&family, self.sheets))
+                    .clone(),
+            ),
+            None if monospace => None,
+            None => run.face,
+        };
+        Run {
+            face,
+            overrides_monospace,
+            appearance: applied_appearance(node, run.appearance, local_appearance),
+        }
+    }
+
+    fn needs_annotation(&self, run: &Run) -> bool {
+        run.face.as_ref().is_some_and(|face| {
+            *face != self.base
+                || run.overrides_monospace
+                || run.appearance.iter().any(Option::is_some)
+        })
+    }
+}
+
 #[derive(Default)]
 pub(super) struct MarkdownFonts {
     pub(super) families: Vec<String>,
+    pub(super) print_families: Vec<String>,
     pub(super) faces: Vec<String>,
     pub(super) files: Vec<(String, Vec<u8>)>,
     pub(super) chapters: Vec<Option<usize>>,
@@ -183,6 +275,7 @@ struct Assets<'a> {
     reserved: &'a mut HashSet<String>,
     sources: HashMap<String, Option<String>>,
     aliases: HashMap<Vec<String>, String>,
+    family_ids: HashMap<(String, Option<String>), usize>,
     remaining: usize,
     result: MarkdownFonts,
 }
@@ -266,16 +359,58 @@ impl Assets<'_> {
         }
     }
 
-    fn family_id(&mut self, css: &str) -> usize {
-        let families = &mut self.result.families;
-        families
-            .iter()
-            .position(|existing| *existing == css)
-            .unwrap_or_else(|| {
-                families.push(css.to_owned());
-                families.len() - 1
+    fn family_id(&mut self, screen: String, print: Option<String>) -> usize {
+        let print = print.filter(|print| *print != screen);
+        *self
+            .family_ids
+            .entry((screen, print))
+            .or_insert_with_key(|(screen, print)| {
+                self.result.families.push(screen.clone());
+                let id = self.result.families.len();
+                if let Some(print) = print {
+                    self.result.print_families.push(format!("{id}:{print}"));
+                }
+                id
             })
-            + 1
+    }
+
+    fn chapter_style<'a, 'doc, 'input: 'doc>(
+        &mut self,
+        sheets: &'a [Arc<Stylesheet>],
+        ancestors: impl Iterator<Item = Node<'doc, 'input>>,
+    ) -> (ChapterStyle<'a>, Run) {
+        let mut family = None;
+        let mut appearance = Appearance::default();
+        for ancestor in ancestors {
+            let (local_family, local_appearance) =
+                visibility::font_style(ancestor, sheets.iter().map(|sheet| &sheet.styles));
+            if let Some(local_family) =
+                local_family.filter(|value| !matches!(value, FamilyList::Inherit))
+            {
+                family = Some(local_family);
+            }
+            appearance = applied_appearance(ancestor, appearance, local_appearance);
+        }
+        let base = family.map_or(
+            Typeface {
+                css: Arc::from("initial"),
+                embedded: false,
+            },
+            |family| self.typeface(&family, sheets),
+        );
+        let run = Run {
+            face: Some(base.clone()),
+            overrides_monospace: false,
+            appearance,
+        };
+        (
+            ChapterStyle {
+                sheets,
+                base,
+                cached: HashMap::new(),
+            },
+            run,
+        )
     }
 
     fn chapter(
@@ -287,51 +422,51 @@ impl Assets<'_> {
         let doc = parse_xml(text).ok()?;
         let root = doc.root_element();
         let body = root.children().find(|node| node.has_tag_name("body"))?;
-        let sheets = stylesheets.for_chapter(self.book, path, root);
-        if !sheets.iter().any(|sheet| {
-            sheet
-                .rules
-                .iter()
-                .any(|rule| matches!(rule, FontRule::Face(_)))
-        }) {
+        let (sheets, conditional) = stylesheets.for_chapter(self.book, path, root, Media::Screen);
+        let print_sheets = conditional.then(|| {
+            stylesheets
+                .for_chapter(self.book, path, root, Media::Print)
+                .0
+        });
+        if !sheets
+            .iter()
+            .chain(print_sheets.iter().flatten())
+            .any(|sheet| {
+                sheet
+                    .rules
+                    .iter()
+                    .any(|rule| matches!(rule, FontRule::Face(_)))
+            })
+        {
             return None;
         }
-        let styles = || sheets.iter().map(|sheet| &sheet.styles);
         let scope = full_chapter_scope(body).unwrap_or(body);
-        let explicit = |node| visibility::font_style(node, styles());
-        let mut base_family = None;
-        let mut base_style = Appearance::default();
-        for ancestor in [Some(root), Some(body), (scope != body).then_some(scope)]
-            .into_iter()
-            .flatten()
-        {
-            let (family, style) = explicit(ancestor);
-            if let Some(family) = family.filter(|family| !matches!(family, FamilyList::Inherit)) {
-                base_family = Some(family);
-            }
-            base_style = applied_appearance(ancestor, base_style, style);
-        }
-        let base = base_family.map_or(
-            Typeface {
-                css: Arc::from("initial"),
-                embedded: false,
-            },
-            |family| self.typeface(&family, &sheets),
-        );
-        let mut packaged = base.embedded;
+        let ancestors = || {
+            [Some(root), Some(body), (scope != body).then_some(scope)]
+                .into_iter()
+                .flatten()
+        };
+        let (mut screen, initial) = self.chapter_style(&sheets, ancestors());
+        let (mut print, initial_print) = print_sheets
+            .as_ref()
+            .map(|sheets| self.chapter_style(sheets, ancestors()))
+            .unzip();
+        let mut packaged =
+            initial.uses_font() || initial_print.as_ref().is_some_and(Run::uses_font);
         let mut replacements = Vec::new();
         let mut shells = Vec::new();
-        let mut cached = HashMap::<String, Typeface>::new();
-        let mut stack = vec![(scope, Some(base.clone()), base_style)];
-        while let Some((node, inherited, appearance)) = stack.pop() {
+        let mut stack = vec![(scope, initial, initial_print)];
+        while let Some((node, run, print_run)) = stack.pop() {
             if node.is_text() {
-                if let Some(face) =
-                    inherited.filter(|face| *face != base || appearance.iter().any(Option::is_some))
+                let print_differs_from_base = print
+                    .as_ref()
+                    .zip(print_run.as_ref())
+                    .is_some_and(|(print, run)| print.needs_annotation(run));
+                if (screen.needs_annotation(&run) || print_differs_from_base)
+                    && node.text().is_some_and(|value| !value.trim().is_empty())
                 {
-                    if node.text().is_some_and(|value| !value.trim().is_empty()) {
-                        packaged |= face.embedded;
-                        replacements.push((node.range(), face.css, appearance));
-                    }
+                    packaged |= run.uses_font() || print_run.as_ref().is_some_and(Run::uses_font);
+                    replacements.push((node.range(), run.css(), print_run.map(|run| run.css())));
                 }
                 continue;
             }
@@ -360,48 +495,37 @@ impl Assets<'_> {
                     ]);
                 }
             }
-            let (declared, local_appearance) = if node == scope {
-                (Some(FamilyList::Inherit), Appearance::default())
+            let (run, print_run) = if node == scope {
+                (run, print_run)
             } else {
-                explicit(node)
-            };
-            let appearance = applied_appearance(node, appearance, local_appearance);
-            let applied = match declared {
-                Some(FamilyList::Inherit) => inherited,
-                Some(family) => Some(
-                    cached
-                        .entry(family.css())
-                        .or_insert_with(|| self.typeface(&family, &sheets))
-                        .clone(),
-                ),
-                // These elements have their own reader-supplied default
-                // when the publication does not set a font family.
-                None if matches!(
-                    node.tag_name().name(),
-                    "code" | "kbd" | "samp" | "tt" | "pre"
-                ) =>
-                {
-                    None
-                }
-                None => inherited,
+                (
+                    screen.apply(self, node, run),
+                    print
+                        .as_mut()
+                        .zip(print_run)
+                        .map(|(print, run)| print.apply(self, node, run)),
+                )
             };
             stack.extend(
                 node.children()
                     .rev()
-                    .map(|child| (child, applied.clone(), appearance.clone())),
+                    .map(|child| (child, run.clone(), print_run.clone())),
             );
         }
         if !packaged {
             return None;
         }
         self.annotate(text, replacements, shells);
-        (base.css.as_ref() != "initial").then(|| self.family_id(&base.css))
+        let print_base = print.map(|print| print.base.css.to_string());
+        (screen.base.css.as_ref() != "initial"
+            || print_base.as_deref().is_some_and(|base| base != "initial"))
+        .then(|| self.family_id(screen.base.css.to_string(), print_base))
     }
 
     fn annotate(
         &mut self,
         text: &mut String,
-        replacements: Vec<(Range<usize>, Arc<str>, Appearance)>,
+        replacements: Vec<(Range<usize>, String, Option<String>)>,
         shells: Vec<Range<usize>>,
     ) {
         if replacements.is_empty() && shells.is_empty() {
@@ -412,21 +536,14 @@ impl Assets<'_> {
             .into_iter()
             .map(|range| (range, String::new()))
             .collect();
-        for (range, css, appearance) in replacements {
+        for (range, screen, print) in replacements {
             let raw = &text[range.start + bom..range.end + bom];
             let content = raw.trim_ascii();
             if content.is_empty() || content.starts_with('<') {
                 continue;
             }
             let first = range.start + (raw.len() - raw.trim_ascii_start().len());
-            let mut declaration = css.to_string();
-            for (key, value) in fonts::APPEARANCE.into_iter().zip(appearance) {
-                if let Some(value) = value {
-                    use std::fmt::Write;
-                    write!(declaration, ";{key}:{value}").unwrap();
-                }
-            }
-            let id = self.family_id(&declaration);
+            let id = self.family_id(screen, print);
             edits.push((
                 first..first + content.len(),
                 format!(
@@ -493,6 +610,7 @@ impl MarkdownFonts {
             reserved,
             sources: HashMap::new(),
             aliases: HashMap::new(),
+            family_ids: HashMap::new(),
             remaining: fonts::TOTAL_LIMIT,
             result: Self::default(),
         };

@@ -550,6 +550,7 @@ pub(crate) fn convert_impl(
             base_dir,
             front_sequence("font-faces"),
             front_sequence("font-families"),
+            front_sequence("font-print-families"),
         )
     };
     let mut file = crate::util::temporary_output(out)?;

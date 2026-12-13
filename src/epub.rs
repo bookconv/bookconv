@@ -576,7 +576,11 @@ impl Book {
         let fonts = markdown_fonts::MarkdownFonts::collect(
             self, &chapters, &mut texts, images_dir, &mut reserved_names,
         );
-        for (key, values) in [("font-families", &fonts.families), ("font-faces", &fonts.faces)] {
+        for (key, values) in [
+            ("font-families", &fonts.families),
+            ("font-print-families", &fonts.print_families),
+            ("font-faces", &fonts.faces),
+        ] {
             if !values.is_empty() {
                 out.push_str(&format!("{key}:\n"));
                 for value in values {
