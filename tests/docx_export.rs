@@ -323,13 +323,8 @@ fn epub_notes_become_native_word_footnotes_and_endnotes() {
     assert!(imported.contains(r#"id="note-3-ref-1">a</a>"#));
 }
 
-#[test]
-fn epub_equations_are_editable_and_stay_in_the_reading_order() {
-    let dir = tempfile::tempdir().unwrap();
-    let epub = dir.path().join("equations.epub");
-    let output = dir.path().join("equations.docx");
-    let source = include_bytes!("fixtures/epub-equations/chapter.xhtml");
-    let mut zip = ZipWriter::new(File::create(&epub).unwrap());
+fn chapter_fixture(epub: &Path, source: &[u8]) {
+    let mut zip = ZipWriter::new(File::create(epub).unwrap());
     for (name, content) in [
         ("mimetype", b"application/epub+zip".as_slice()),
         (
@@ -340,12 +335,21 @@ fn epub_equations_are_editable_and_stay_in_the_reading_order() {
             "book.opf",
             br#"<package xmlns="http://www.idpf.org/2007/opf" version="3.0"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>Equations</dc:title></metadata><manifest><item id="main" href="chapter.xhtml" media-type="application/xhtml+xml" properties="mathml"/></manifest><spine><itemref idref="main"/></spine></package>"#.as_slice(),
         ),
-        ("chapter.xhtml", source.as_slice()),
+        ("chapter.xhtml", source),
     ] {
         zip.start_file(name, SimpleFileOptions::default()).unwrap();
         zip.write_all(content).unwrap();
     }
     zip.finish().unwrap();
+}
+
+#[test]
+fn epub_equations_are_editable_and_stay_in_the_reading_order() {
+    let dir = tempfile::tempdir().unwrap();
+    let epub = dir.path().join("equations.epub");
+    let output = dir.path().join("equations.docx");
+    let source = include_bytes!("fixtures/epub-equations/chapter.xhtml");
+    chapter_fixture(&epub, source);
     convert_file(&epub, &output, &Options::default()).unwrap();
 
     let xml = member(
@@ -398,4 +402,92 @@ fn epub_equations_are_editable_and_stay_in_the_reading_order() {
     assert!(equations[5]
         .descendants()
         .any(|node| node.attribute((math, "val")) == Some("noBar")));
+}
+
+#[test]
+fn ruby_guides_remain_paired_through_word_and_epub() {
+    let dir = tempfile::tempdir().unwrap();
+    let epub = dir.path().join("ruby.epub");
+    let docx = dir.path().join("ruby.docx");
+    let rebuilt = dir.path().join("rebuilt.epub");
+    chapter_fixture(
+        &epub,
+        r#"<html xmlns="http://www.w3.org/1999/xhtml" xml:lang="ja">
+        <head><title>Ruby test</title></head>
+        <body>
+          <h1>Reading <ruby><strong>日</strong><rp>(</rp><rt>に</rt><rp>)</rp>本<rt>ほん</rt></ruby> today</h1>
+          <p><a href="https://example.org/"><ruby><rb>東</rb> <rb>京</rb>
+            <rt xml:lang="en">Tō</rt> <rt>kyō</rt></ruby></a> then <ruby>空<rt/></ruby>.</p>
+        </body></html>"#.as_bytes(),
+    );
+    convert_file(&epub, &docx, &Options::default()).unwrap();
+    let xml = member(
+        &mut ZipArchive::new(File::open(&docx).unwrap()).unwrap(),
+        "word/document.xml",
+    );
+    let word = Document::parse(&xml).unwrap();
+    let ruby: Vec<_> = word
+        .descendants()
+        .filter(|node| node.has_tag_name((WORD, "ruby")))
+        .collect();
+    assert_eq!(ruby.len(), 4);
+    for (node, (base, reading, language)) in ruby.into_iter().zip([
+        ("日", "に", "ja"),
+        ("本", "ほん", "ja"),
+        ("東", "Tō", "en"),
+        ("京", "kyō", "ja"),
+    ]) {
+        for (child, expected) in [("rubyBase", base), ("rt", reading)] {
+            let part = node
+                .children()
+                .find(|node| node.has_tag_name((WORD, child)))
+                .unwrap();
+            let text: String = part
+                .descendants()
+                .filter(|node| node.is_text())
+                .filter_map(|node| node.text())
+                .collect();
+            assert_eq!(text, expected);
+        }
+        let lid = node
+            .descendants()
+            .find(|node| node.has_tag_name((WORD, "lid")))
+            .unwrap();
+        assert_eq!(lid.attribute((WORD, "val")), Some(language));
+    }
+
+    convert_file(&docx, &rebuilt, &Options::default()).unwrap();
+    let mut rebuilt = ZipArchive::new(File::open(&rebuilt).unwrap()).unwrap();
+    let xml = member(&mut rebuilt, "OEBPS/document.xhtml");
+    let html = Document::parse_with_options(
+        &xml,
+        roxmltree::ParsingOptions {
+            allow_dtd: true,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let ruby: Vec<_> = html
+        .descendants()
+        .filter(|node| node.has_tag_name("ruby"))
+        .collect();
+    assert_eq!(ruby.len(), 4);
+    assert_eq!(
+        ruby[0].first_element_child().unwrap().tag_name().name(),
+        "strong"
+    );
+    let guide = ruby[2]
+        .children()
+        .find(|node| node.has_tag_name("rt"))
+        .unwrap();
+    assert_eq!(
+        guide.attribute(("http://www.w3.org/XML/1998/namespace", "lang")),
+        Some("en")
+    );
+    assert!(ruby[2]
+        .ancestors()
+        .any(|node| node.attribute("href") == Some("https://example.org/")));
+    assert!(xml.contains(" then 空."));
+    let nav = member(&mut rebuilt, "OEBPS/nav.xhtml");
+    assert!(nav.contains(">Reading 日本 today</a>"));
 }

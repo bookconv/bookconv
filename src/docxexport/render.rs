@@ -146,6 +146,14 @@ impl Paragraph {
         self.runs.push_str("</w:t></w:r>");
     }
 
+    fn write_pending_space(&mut self, font: Font) {
+        if std::mem::take(&mut self.pending_space) {
+            font.run(&mut self.runs);
+            self.runs
+                .push_str(r#"<w:t xml:space="preserve"> </w:t></w:r>"#);
+        }
+    }
+
     fn line(&mut self) {
         self.runs.push_str("<w:r><w:br/></w:r>");
         self.pending_space = false;
@@ -526,15 +534,19 @@ impl Renderer<'_, '_> {
                     font,
                 )?;
             }
+            "ruby" if is_ruby_tag(node, "ruby") => {
+                self.anchor(node, p);
+                let language = self.export.book.language.as_deref().unwrap_or("und");
+                render_ruby(node, p, font, language);
+            }
             "math" if super::math::is_equation(node) => {
                 self.anchor(node, p);
                 let block = node.attribute("display") == Some("block") && !p.inside_link;
-                if !block && p.pending_space {
-                    font.run(&mut p.runs);
-                    p.runs
-                        .push_str(r#"<w:t xml:space="preserve"> </w:t></w:r>"#);
+                if block {
+                    p.pending_space = false;
+                } else {
+                    p.write_pending_space(font);
                 }
-                p.pending_space = false;
                 super::math::write(node, &mut p.runs, block);
                 p.started = true;
             }
@@ -810,6 +822,120 @@ impl Renderer<'_, '_> {
         out.push_str(&xml);
         out.push_str("</w:tbl>");
         Ok(())
+    }
+}
+
+fn is_ruby_tag(node: Node<'_, '_>, name: &str) -> bool {
+    node.has_tag_name(("http://www.w3.org/1999/xhtml", name))
+}
+
+fn render_ruby(node: Node<'_, '_>, paragraph: &mut Paragraph, font: Font, fallback_lang: &str) {
+    let nodes = node.children().filter(|node| {
+        (node.is_text() || node.is_element()) && !hidden(*node) && !is_ruby_tag(*node, "rp")
+    });
+    let mut children = nodes.peekable();
+    while children.peek().is_some() {
+        let mut bases = Vec::new();
+        let mut guides = Vec::new();
+        while let Some(base) = children.next_if(|child| !is_ruby_tag(*child, "rt")) {
+            bases.push(base);
+        }
+        while let Some(guide) = children.next_if(|child| {
+            is_ruby_tag(*child, "rt")
+                || (child.is_text() && child.text().is_some_and(|text| text.trim().is_empty()))
+        }) {
+            if guide.is_element() {
+                guides.push(guide);
+            }
+        }
+        // Older XHTML can group explicit rb elements before their corresponding rt elements.
+        let explicit: Vec<_> = bases
+            .iter()
+            .copied()
+            .filter(|base| base.is_element())
+            .collect();
+        if explicit.len() > 1
+            && explicit.len() == guides.len()
+            && explicit.iter().all(|base| is_ruby_tag(*base, "rb"))
+            && bases.iter().all(|base| {
+                base.is_element() || base.text().is_none_or(|text| text.trim().is_empty())
+            })
+        {
+            for (base, guide) in explicit.into_iter().zip(guides) {
+                ruby_pair(&[base], &[guide], paragraph, font, fallback_lang);
+            }
+        } else {
+            ruby_pair(&bases, &guides, paragraph, font, fallback_lang);
+        }
+    }
+}
+
+fn ruby_pair(
+    bases: &[Node<'_, '_>],
+    guides: &[Node<'_, '_>],
+    paragraph: &mut Paragraph,
+    font: Font,
+    fallback_lang: &str,
+) {
+    if guides.is_empty() {
+        for &base in bases {
+            ruby_runs(base, paragraph, font, 0);
+        }
+        return;
+    }
+    let mut base = Paragraph::default();
+    let mut guide = Paragraph::default();
+    for &node in bases {
+        ruby_runs(node, &mut base, font, 0);
+    }
+    for &node in guides {
+        guide.pending_space |= guide.started;
+        ruby_runs(node, &mut guide, font, 0);
+    }
+    if base.runs.is_empty() || guide.runs.is_empty() {
+        if base.started || guide.started {
+            paragraph.write_pending_space(font);
+            paragraph.runs.push_str(&base.runs);
+            paragraph.runs.push_str(&guide.runs);
+            paragraph.started = true;
+        }
+        return;
+    }
+    let language = guides[0]
+        .ancestors()
+        .find_map(|node| {
+            node.attribute(("http://www.w3.org/XML/1998/namespace", "lang"))
+                .or_else(|| node.attribute("lang"))
+        })
+        .filter(|language| !language.is_empty())
+        .unwrap_or(fallback_lang);
+    paragraph.write_pending_space(font);
+    font.run(&mut paragraph.runs);
+    write!(
+        paragraph.runs,
+        concat!(
+            r#"<w:ruby><w:rubyPr><w:rubyAlign w:val="center"/>"#,
+            r#"<w:hps w:val="12"/><w:hpsRaise w:val="20"/><w:hpsBaseText w:val="22"/>"#,
+            r#"<w:lid w:val="{}"/></w:rubyPr><w:rt>{}</w:rt><w:rubyBase>{}</w:rubyBase></w:ruby></w:r>"#
+        ),
+        xml_escape(language), guide.runs, base.runs
+    ).unwrap();
+    paragraph.started = true;
+}
+
+fn ruby_runs(node: Node<'_, '_>, paragraph: &mut Paragraph, font: Font, depth: usize) {
+    if depth >= 96 || hidden(node) || is_ruby_tag(node, "rp") {
+        return;
+    }
+    if let Some(text) = node.text().filter(|_| node.is_text()) {
+        paragraph.text(text, font);
+    } else if tag(node) == "img" {
+        paragraph.text(node.attribute("alt").unwrap_or_default(), font);
+    } else {
+        let font = font.with_tag(tag(node));
+        for child in node.children() {
+            ruby_runs(child, paragraph, font, depth + 1);
+        }
     }
 }
 

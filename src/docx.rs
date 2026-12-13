@@ -561,9 +561,9 @@ impl Writer<'_> {
                 .descendants()
                 .filter(|node| {
                     word(*node, "t")
-                        && !node
-                            .ancestors()
-                            .any(|parent| word(parent, "del") || word(parent, "moveFrom"))
+                        && !node.ancestors().any(|parent| {
+                            word(parent, "del") || word(parent, "moveFrom") || word(parent, "rt")
+                        })
                 })
                 .filter_map(|node| node.text())
                 .collect::<String>();
@@ -635,6 +635,29 @@ impl Writer<'_> {
                 }
             } else if math::is_equation(node) {
                 math::write(node, out, false, self.math_limits);
+            } else if word(node, "ruby") {
+                let base = child(node, "rubyBase");
+                let guide = child(node, "rt");
+                match (base, guide) {
+                    (Some(base), Some(guide)) => {
+                        out.push_str("<ruby>");
+                        self.inline(base, out, style, depth + 1)?;
+                        out.push_str("<rt");
+                        if let Some(language) = child(node, "rubyPr")
+                            .and_then(|properties| value(properties, "lid"))
+                            .filter(|language| !language.is_empty())
+                        {
+                            let language = xml_escape(language);
+                            write!(out, r#" lang="{language}" xml:lang="{language}""#).unwrap();
+                        }
+                        out.push('>');
+                        self.inline(guide, out, style, depth + 1)?;
+                        out.push_str("</rt></ruby>");
+                    }
+                    (Some(base), None) => self.inline(base, out, style, depth + 1)?,
+                    (None, Some(guide)) => self.inline(guide, out, style, depth + 1)?,
+                    (None, None) => {}
+                }
             } else if word(node, "t") {
                 out.push_str(&xml_escape(node.text().unwrap_or_default()));
             } else if word(node, "tab") {
