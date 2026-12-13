@@ -127,7 +127,7 @@ test.describe("failure paths", () => {
     await addFiles(page, tmp.unsupported);
     const note = page.locator("#notes li.note-row");
     await expect(note).toHaveCount(1);
-    await expect(note).toContainText("readme.log was not added. Files ending in .log cannot be converted. Supported: EPUB, Markdown, TXT, DOCX, FB2, FB2.ZIP, HTML, HTMLZ, CBZ, MOBI, AZW, AZW3, PRC.");
+    await expect(note).toContainText("readme.log was not added. Files ending in .log cannot be converted. Supported: EPUB, KEPUB, Markdown, TXT, DOCX, FB2, FB2.ZIP, HTML, HTMLZ, CBZ, MOBI, AZW, AZW3, PRC.");
     await expect(note).toBeFocused();
     await expect(page.locator("#queue")).toBeVisible();
     await expect(rows(page)).toHaveCount(0);
