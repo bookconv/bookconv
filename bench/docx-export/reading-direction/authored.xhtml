@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<html xmlns="http://www.w3.org/1999/xhtml" lang="en" xml:lang="en">
+<head><title>Mixed reading directions</title></head>
+<body><div dir="rtl">
+  <h1>עברית</h1>
+  <section dir="ltr">
+    <p>Before <span dir="rtl">שלום <strong>עולם</strong></span> after.</p>
+    <p>Ref <bdi>123 القاهرة</bdi> then <bdo dir="rtl">ABC</bdo>.</p>
+    <p>Link <a dir="rtl" href="https://example.org/">وجهة</a>.</p>
+    <p dir="auto"><bdi>Ignore</bdi> 123 العربية</p>
+    <p dir="auto">... 456 English</p>
+  </section>
+  <ol><li>ראשון</li><li dir="ltr">Second</li></ol>
+  <table>
+    <caption>الجدول</caption>
+    <tbody>
+      <tr><td>يمين</td><td dir="ltr">Left</td></tr>
+      <tr dir="ltr"><td>Row override</td><td dir="rtl">خلية</td></tr>
+    </tbody>
+  </table>
+</div></body>
+</html>

@@ -2,12 +2,13 @@ use super::notes::{self, Kind, Reference};
 use super::styles::{PageStyles, Stylesheets};
 use super::{anchor, body, Content, Export, Page, SVG};
 use crate::epub::{destination, parse_xml, Destination};
-use crate::mdexport::list_style::Marker;
-use crate::util::xml_escape;
+use crate::mdexport::{capitalization::Capitalization, list_style::Marker, pagination::Break};
+use crate::util::{text_direction, xml_escape};
 use anyhow::{ensure, Context, Result};
 use roxmltree::Node;
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write;
+use unicode_bidi::{bidi_class, BidiClass};
 
 const WORD: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
 pub(super) const DRAW: &str = "http://schemas.openxmlformats.org/drawingml/2006/main";
@@ -38,6 +39,41 @@ pub(super) fn visible(node: Node<'_, '_>) -> bool {
     !node.ancestors().any(hidden)
 }
 
+fn authored_direction(node: Node<'_, '_>) -> Option<&'static str> {
+    node.attribute("dir")
+        .and_then(text_direction)
+        .or_else(|| node.has_tag_name("bdi").then_some("auto"))
+}
+
+fn first_strong(node: Node<'_, '_>) -> Option<bool> {
+    if node.is_text() {
+        return node.text()?.chars().find_map(|ch| match bidi_class(ch) {
+            BidiClass::L => Some(false),
+            BidiClass::R | BidiClass::AL => Some(true),
+            _ => None,
+        });
+    }
+    if !node.is_element()
+        || authored_direction(node).is_some()
+        || matches!(tag(node), "script" | "style" | "textarea")
+    {
+        return None;
+    }
+    node.children().find_map(first_strong)
+}
+
+fn direction(node: Node<'_, '_>) -> Option<bool> {
+    match authored_direction(node)? {
+        "rtl" => Some(true),
+        "auto" => Some(node.children().find_map(first_strong).unwrap_or(false)),
+        _ => Some(false),
+    }
+}
+
+fn inherited_direction(node: Node<'_, '_>) -> bool {
+    node.ancestors().find_map(direction).unwrap_or(false)
+}
+
 #[derive(Clone, Copy, Default)]
 struct Font {
     bold: bool,
@@ -47,6 +83,8 @@ struct Font {
     mono: bool,
     hidden: bool,
     vertical: Option<&'static str>,
+    right_to_left: bool,
+    capitalization: Capitalization,
 }
 
 impl Font {
@@ -74,6 +112,11 @@ impl Font {
         }
         if self.italic {
             out.push_str("<w:i/>");
+        }
+        if self.capitalization.uppercase {
+            out.push_str("<w:caps/>");
+        } else if self.capitalization.small_caps {
+            out.push_str("<w:smallCaps/>");
         }
         if self.strike {
             out.push_str("<w:strike/>");
@@ -156,6 +199,12 @@ impl Paragraph {
 
     fn line(&mut self) {
         self.runs.push_str("<w:r><w:br/></w:r>");
+        self.pending_space = false;
+        self.started = false;
+    }
+
+    fn page_break(&mut self) {
+        self.runs.push_str(r#"<w:r><w:br w:type="page"/></w:r>"#);
         self.pending_space = false;
         self.started = false;
     }
@@ -243,11 +292,77 @@ struct Renderer<'a, 'b> {
     path: &'a str,
     styles: PageStyles,
     in_note: bool,
+    table_depth: usize,
+    pending_break: Option<Break>,
+    section_start: Option<&'static str>,
+    has_content: bool,
+    right_to_left_pages: bool,
     references: HashMap<Destination, Vec<Reference>>,
     next_note_id: usize,
 }
 
+fn section_properties(out: &mut String, start: Option<&str>) {
+    out.push_str("<w:sectPr>");
+    if let Some(start) = start {
+        write!(out, r#"<w:type w:val="{start}"/>"#).unwrap();
+    }
+    out.push_str(r#"<w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720" w:gutter="0"/></w:sectPr>"#);
+}
+
 impl Renderer<'_, '_> {
+    fn queue_break(&mut self, kind: Option<Break>) {
+        let Some(kind) = kind else { return };
+        // At adjoining boundaries a side-specific break takes precedence.
+        if kind == Break::Page && self.pending_break.is_some() {
+            return;
+        }
+        self.pending_break = Some(match kind {
+            Break::Left if self.right_to_left_pages => Break::Recto,
+            Break::Right if self.right_to_left_pages => Break::Verso,
+            Break::Left => Break::Verso,
+            Break::Right => Break::Recto,
+            other => other,
+        });
+    }
+
+    fn start_section(&mut self, out: &mut String) {
+        let start = match self.pending_break {
+            Some(Break::Recto) => "oddPage",
+            Some(Break::Verso) => "evenPage",
+            _ => return,
+        };
+        self.pending_break = None;
+        if !self.has_content && start == "oddPage" {
+            return;
+        }
+        out.push_str("<w:p><w:pPr>");
+        section_properties(out, self.section_start.replace(start));
+        out.push_str("</w:pPr></w:p>");
+    }
+
+    fn flush(&mut self, p: &mut Paragraph, out: &mut String, empty: bool) {
+        let content = empty || p.started || p.number.is_some() || p.runs.contains("<w:r");
+        if !self.in_note && content {
+            if self.table_depth == 0 {
+                self.start_section(out);
+            }
+            let page = self.pending_break.take().is_some();
+            p.page_break_before |= page && self.has_content;
+            self.has_content = true;
+        }
+        p.flush(out, empty);
+    }
+
+    fn inherited_capitalization(&self, node: Node<'_, '_>) -> Capitalization {
+        let ancestors: Vec<_> = node.ancestors().filter(Node::is_element).collect();
+        ancestors
+            .into_iter()
+            .rev()
+            .fold(Capitalization::default(), |inherited, ancestor| {
+                self.styles.capitalization(ancestor, inherited)
+            })
+    }
+
     fn mark(&mut self, fragment: &str, p: &mut Paragraph) {
         let key = Destination {
             path: self.path.to_owned(),
@@ -327,9 +442,17 @@ impl Renderer<'_, '_> {
         }
 
         let mut text = String::new();
-        let mut paragraph = Paragraph::default();
+        let font = Font {
+            right_to_left: inherited_direction(node),
+            capitalization: self.inherited_capitalization(node),
+            ..Font::default()
+        };
+        let mut paragraph = Paragraph {
+            right_to_left: font.right_to_left,
+            ..Paragraph::default()
+        };
         for child in node.children() {
-            self.walk(child, &mut paragraph, &mut text, Font::default(), 0)?;
+            self.walk(child, &mut paragraph, &mut text, font, 0)?;
         }
         paragraph.flush(&mut text, false);
         if let Some(end) = text
@@ -542,7 +665,34 @@ impl Renderer<'_, '_> {
             return Ok(());
         }
         let name = tag(node);
-        let font = font.with_tag(name);
+        let block =
+            is_block(name) || matches!(name, "html" | "body" | "ul" | "ol" | "table" | "dl");
+        let pagination = if self.in_note {
+            [None; 2]
+        } else {
+            self.styles.page_breaks(node, block)
+        };
+        if pagination[0].is_some() {
+            if block {
+                self.flush(p, out, false);
+                self.queue_break(pagination[0]);
+            } else {
+                p.page_break();
+            }
+        }
+        let explicit_direction = direction(node);
+        let parent_font = font;
+        let mut font = parent_font.with_tag(name);
+        font.right_to_left = explicit_direction.unwrap_or(font.right_to_left);
+        font.capitalization = self.styles.capitalization(node, font.capitalization);
+        let inline_direction = explicit_direction.filter(|_| {
+            !is_block(name) && !matches!(name, "html" | "body" | "ul" | "ol" | "table")
+        });
+        let serial = p.serial;
+        if inline_direction.is_some() {
+            p.write_pending_space(parent_font);
+        }
+        let from = p.runs.len();
         if self.drop_cap(node, p, font)? {
             return Ok(());
         }
@@ -564,7 +714,7 @@ impl Renderer<'_, '_> {
             "ruby" if is_ruby_tag(node, "ruby") => {
                 self.anchor(node, p);
                 let language = self.export.book.language.as_deref().unwrap_or("und");
-                render_ruby(node, p, font, language);
+                render_ruby(node, p, font, language, &self.styles);
             }
             "math" if super::math::is_equation(node) => {
                 self.anchor(node, p);
@@ -606,26 +756,24 @@ impl Renderer<'_, '_> {
                 }
             }
             "ul" | "ol" => {
-                p.flush(out, false);
+                self.flush(p, out, false);
                 self.anchor(node, p);
-                p.flush(out, false);
+                self.flush(p, out, false);
                 self.list(node, out, font, depth)?;
             }
             "table" => {
-                p.flush(out, false);
+                self.flush(p, out, false);
                 self.anchor(node, p);
-                p.flush(out, false);
+                self.flush(p, out, false);
                 self.table(node, out, font, depth)?;
             }
             _ if is_block(name) => {
                 let number = if p.started { None } else { p.number.take() };
-                p.flush(out, false);
+                self.flush(p, out, false);
                 let mut block = Paragraph {
                     style: paragraph_style(name),
                     number,
-                    right_to_left: node
-                        .attribute("dir")
-                        .map_or(p.right_to_left, |value| value.eq_ignore_ascii_case("rtl")),
+                    right_to_left: font.right_to_left,
                     alignment: alignment(node),
                     pre: p.pre || name == "pre",
                     inside_link: p.inside_link,
@@ -635,13 +783,28 @@ impl Renderer<'_, '_> {
                 for child in node.children() {
                     self.walk(child, &mut block, out, font, depth)?;
                 }
-                block.flush(out, name == "hr");
+                self.flush(&mut block, out, name == "hr");
             }
             _ => {
                 self.anchor(node, p);
                 for child in node.children() {
                     self.walk(child, p, out, font, depth)?;
                 }
+            }
+        }
+        if let Some(rtl) = inline_direction.filter(|_| p.serial == serial && p.runs.len() > from) {
+            let element = if name == "bdo" { "bdo" } else { "dir" };
+            let value = if rtl { "rtl" } else { "ltr" };
+            p.runs
+                .insert_str(from, &format!(r#"<w:{element} w:val="{value}">"#));
+            write!(p.runs, "</w:{element}>").unwrap();
+        }
+        if pagination[1].is_some() {
+            if block {
+                self.flush(p, out, false);
+                self.queue_break(pagination[1]);
+            } else {
+                p.page_break();
             }
         }
         Ok(())
@@ -678,6 +841,12 @@ impl Renderer<'_, '_> {
         let mut previous = marker;
         let mut number = None;
         for child in items {
+            let breaks = if self.in_note {
+                [None; 2]
+            } else {
+                self.styles.page_breaks(child, true)
+            };
+            self.queue_break(breaks[0]);
             if let Some(value) = ordered
                 .then(|| child.attribute("value")?.trim().parse::<i32>().ok())
                 .flatten()
@@ -707,15 +876,22 @@ impl Renderer<'_, '_> {
             }
             previous = item_marker;
             start = start.saturating_add(if reversed { -1 } else { 1 });
+            let font = Font {
+                right_to_left: direction(child).unwrap_or(font.right_to_left),
+                capitalization: self.styles.capitalization(child, font.capitalization),
+                ..font
+            };
             let mut paragraph = Paragraph {
                 number: Some(id),
+                right_to_left: font.right_to_left,
                 ..Paragraph::default()
             };
             self.anchor(child, &mut paragraph);
             for desc in child.children() {
                 self.walk(desc, &mut paragraph, out, font, depth + 1)?;
             }
-            paragraph.flush(out, false);
+            self.flush(&mut paragraph, out, false);
+            self.queue_break(breaks[1]);
         }
         Ok(())
     }
@@ -731,15 +907,21 @@ impl Renderer<'_, '_> {
             .children()
             .find(|n| n.has_tag_name("caption") && !hidden(*n))
         {
+            let font = Font {
+                right_to_left: direction(caption).unwrap_or(font.right_to_left),
+                capitalization: self.styles.capitalization(caption, font.capitalization),
+                ..font
+            };
             let mut paragraph = Paragraph {
                 style: Some("Caption"),
+                right_to_left: font.right_to_left,
                 ..Paragraph::default()
             };
             self.anchor(caption, &mut paragraph);
             for child in caption.children() {
                 self.walk(child, &mut paragraph, out, font, depth)?;
             }
-            paragraph.flush(out, false);
+            self.flush(&mut paragraph, out, false);
         }
         let rows: Vec<_> = node
             .descendants()
@@ -752,12 +934,31 @@ impl Renderer<'_, '_> {
         if rows.is_empty() {
             return Ok(());
         }
+        if self.table_depth == 0 && !self.in_note {
+            self.start_section(out);
+        }
+        self.table_depth += 1;
         let mut xml = String::new();
         let mut columns = 0;
         // Track each continuing merge by its first grid column.
         let mut merges: Vec<Option<(usize, usize)>> = vec![None; 256];
         for (row_index, row) in rows.iter().copied().enumerate() {
             let group = row.parent().unwrap();
+            let breaks = if self.in_note {
+                [None; 2]
+            } else {
+                self.styles.page_breaks(row, true)
+            };
+            self.queue_break(breaks[0]);
+            let group_caps = if group == node {
+                font.capitalization
+            } else {
+                self.styles.capitalization(group, font.capitalization)
+            };
+            let row_caps = self.styles.capitalization(row, group_caps);
+            let row_rtl = direction(row)
+                .or_else(|| (group != node).then(|| direction(group)).flatten())
+                .unwrap_or(font.right_to_left);
             let remaining = || {
                 rows[row_index..]
                     .iter()
@@ -782,7 +983,7 @@ impl Renderer<'_, '_> {
             while column < merges.len() {
                 if let Some((width, count)) = merges[column] {
                     cell_start(&mut xml, width, Some("continue"));
-                    row_marks.flush(&mut xml, true);
+                    self.flush(&mut row_marks, &mut xml, true);
                     xml.push_str("</w:tc>");
                     merges[column] = (count > 1).then(|| (width, count - 1));
                     column += width;
@@ -799,8 +1000,14 @@ impl Renderer<'_, '_> {
                     };
                     cell_start(&mut xml, free, (height > 1).then_some("restart"));
                     merges[column] = (height > 1).then(|| (free, height - 1));
+                    let cell_font = Font {
+                        right_to_left: direction(cell).unwrap_or(row_rtl),
+                        capitalization: self.styles.capitalization(cell, row_caps),
+                        ..font
+                    };
                     let mut paragraph = Paragraph {
                         alignment: alignment(cell),
+                        right_to_left: cell_font.right_to_left,
                         ..Paragraph::default()
                     };
                     if first {
@@ -809,15 +1016,15 @@ impl Renderer<'_, '_> {
                     self.anchor(cell, &mut paragraph);
                     let from = xml.len();
                     let cell_font = if cell.has_tag_name("th") {
-                        font.with_tag("strong")
+                        cell_font.with_tag("strong")
                     } else {
-                        font
+                        cell_font
                     };
                     for child in cell.children() {
                         self.walk(child, &mut paragraph, &mut xml, cell_font, depth)?;
                     }
                     let need_paragraph = xml.len() == from || xml.ends_with("</w:tbl>");
-                    paragraph.flush(&mut xml, need_paragraph);
+                    self.flush(&mut paragraph, &mut xml, need_paragraph);
                     xml.push_str("</w:tc>");
                     column += free;
                 } else if merges[column..].iter().any(Option::is_some) {
@@ -834,14 +1041,20 @@ impl Renderer<'_, '_> {
             );
             if first {
                 xml.push_str("<w:tc>");
-                row_marks.flush(&mut xml, true);
+                self.flush(&mut row_marks, &mut xml, true);
                 xml.push_str("</w:tc>");
                 column = 1;
             }
             columns = columns.max(column);
             xml.push_str("</w:tr>");
+            self.queue_break(breaks[1]);
         }
-        out.push_str(r#"<w:tbl><w:tblPr><w:tblStyle w:val="TableGrid"/><w:tblW w:w="0" w:type="auto"/></w:tblPr><w:tblGrid>"#);
+        self.table_depth -= 1;
+        out.push_str(r#"<w:tbl><w:tblPr><w:tblStyle w:val="TableGrid"/>"#);
+        if font.right_to_left {
+            out.push_str("<w:bidiVisual/>");
+        }
+        out.push_str(r#"<w:tblW w:w="0" w:type="auto"/></w:tblPr><w:tblGrid>"#);
         for _ in 0..columns {
             write!(out, r#"<w:gridCol w:w="{}"/>"#, 9360 / columns).unwrap();
         }
@@ -856,7 +1069,13 @@ fn is_ruby_tag(node: Node<'_, '_>, name: &str) -> bool {
     node.has_tag_name(("http://www.w3.org/1999/xhtml", name))
 }
 
-fn render_ruby(node: Node<'_, '_>, paragraph: &mut Paragraph, font: Font, fallback_lang: &str) {
+fn render_ruby(
+    node: Node<'_, '_>,
+    paragraph: &mut Paragraph,
+    font: Font,
+    fallback_lang: &str,
+    styles: &PageStyles,
+) {
     let nodes = node.children().filter(|node| {
         (node.is_text() || node.is_element()) && !hidden(*node) && !is_ruby_tag(*node, "rp")
     });
@@ -889,10 +1108,10 @@ fn render_ruby(node: Node<'_, '_>, paragraph: &mut Paragraph, font: Font, fallba
             })
         {
             for (base, guide) in explicit.into_iter().zip(guides) {
-                ruby_pair(&[base], &[guide], paragraph, font, fallback_lang);
+                ruby_pair(&[base], &[guide], paragraph, font, fallback_lang, styles);
             }
         } else {
-            ruby_pair(&bases, &guides, paragraph, font, fallback_lang);
+            ruby_pair(&bases, &guides, paragraph, font, fallback_lang, styles);
         }
     }
 }
@@ -903,21 +1122,22 @@ fn ruby_pair(
     paragraph: &mut Paragraph,
     font: Font,
     fallback_lang: &str,
+    styles: &PageStyles,
 ) {
     if guides.is_empty() {
         for &base in bases {
-            ruby_runs(base, paragraph, font, 0);
+            ruby_runs(base, paragraph, font, styles, 0);
         }
         return;
     }
     let mut base = Paragraph::default();
     let mut guide = Paragraph::default();
     for &node in bases {
-        ruby_runs(node, &mut base, font, 0);
+        ruby_runs(node, &mut base, font, styles, 0);
     }
     for &node in guides {
         guide.pending_space |= guide.started;
-        ruby_runs(node, &mut guide, font, 0);
+        ruby_runs(node, &mut guide, font, styles, 0);
     }
     if base.runs.is_empty() || guide.runs.is_empty() {
         if base.started || guide.started {
@@ -950,7 +1170,13 @@ fn ruby_pair(
     paragraph.started = true;
 }
 
-fn ruby_runs(node: Node<'_, '_>, paragraph: &mut Paragraph, font: Font, depth: usize) {
+fn ruby_runs(
+    node: Node<'_, '_>,
+    paragraph: &mut Paragraph,
+    font: Font,
+    styles: &PageStyles,
+    depth: usize,
+) {
     if depth >= 96 || hidden(node) || is_ruby_tag(node, "rp") {
         return;
     }
@@ -959,9 +1185,10 @@ fn ruby_runs(node: Node<'_, '_>, paragraph: &mut Paragraph, font: Font, depth: u
     } else if tag(node) == "img" {
         paragraph.text(node.attribute("alt").unwrap_or_default(), font);
     } else {
-        let font = font.with_tag(tag(node));
+        let mut font = font.with_tag(tag(node));
+        font.capitalization = styles.capitalization(node, font.capitalization);
         for child in node.children() {
-            ruby_runs(child, paragraph, font, depth + 1);
+            ruby_runs(child, paragraph, font, styles, depth + 1);
         }
     }
 }
@@ -1073,6 +1300,11 @@ pub(super) fn document(pages: &[Page], export: &mut Export<'_>) -> Result<Docume
         path: "",
         styles: PageStyles::default(),
         in_note: false,
+        table_depth: 0,
+        pending_break: None,
+        section_start: None,
+        has_content: false,
+        right_to_left_pages: false,
         references: HashMap::new(),
         next_note_id: 1,
     };
@@ -1090,16 +1322,26 @@ pub(super) fn document(pages: &[Page], export: &mut Export<'_>) -> Result<Docume
                 let root = body(&tree).context("missing chapter body")?;
                 renderer.styles =
                     sheets.page(tree.root_element(), &page.path, renderer.export.book);
-                paragraph.right_to_left = root
-                    .ancestors()
-                    .find_map(|node| node.attribute("dir"))
-                    .is_some_and(|dir| dir.eq_ignore_ascii_case("rtl"));
+                let font = Font {
+                    right_to_left: inherited_direction(root),
+                    capitalization: root
+                        .parent_element()
+                        .map(|parent| renderer.inherited_capitalization(parent))
+                        .unwrap_or_default(),
+                    ..Font::default()
+                };
+                paragraph.right_to_left = font.right_to_left;
+                renderer.right_to_left_pages = renderer
+                    .export
+                    .book
+                    .page_progression
+                    .map_or(font.right_to_left, |direction| direction == "rtl");
                 let svg_page = root.has_tag_name((SVG, "svg"));
                 if svg_page {
                     paragraph.page_break_before = index > 0;
                     paragraph.alignment = Some("center");
                 }
-                renderer.walk(root, &mut paragraph, &mut out, Font::default(), 0)?;
+                renderer.walk(root, &mut paragraph, &mut out, font, 0)?;
                 previous_image = svg_page;
             }
             Content::Raster => {
@@ -1114,13 +1356,14 @@ pub(super) fn document(pages: &[Page], export: &mut Export<'_>) -> Result<Docume
                 previous_image = true;
             }
         }
-        paragraph.flush(&mut out, false);
+        renderer.flush(&mut paragraph, &mut out, false);
         ensure!(
             out.len() <= 256 << 20,
             "DOCX document markup exceeds the size limit"
         );
     }
-    out.push_str(r#"<w:sectPr><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720" w:gutter="0"/></w:sectPr></w:body></w:document>"#);
+    section_properties(&mut out, renderer.section_start);
+    out.push_str("</w:body></w:document>");
     let mut notes = Vec::new();
     let mut note_bytes = 0usize;
     let mut paths: HashSet<_> = renderer

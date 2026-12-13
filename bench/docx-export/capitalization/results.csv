@@ -1,0 +1,22 @@
+route,input,check,expected,bookconv,calibre,baseline
+epub_to_docx,childrens-literature,caps,0,0,0,0
+epub_to_docx,childrens-literature,smallCaps,16,16,16,0
+epub_to_docx,moby-dick,caps,568,568,568,0
+epub_to_docx,moby-dick,smallCaps,563,563,563,0
+epub_to_docx,pg26639,caps,0,0,0,0
+epub_to_docx,pg26639,smallCaps,195,195,195,0
+epub_to_docx,authored,cases,5,5,4,1
+epub_to_docx,authored,Small One (smallCaps),1,1,1,0
+epub_to_docx,authored,Upper Two (caps),1,1,1,0
+epub_to_docx,authored,Inherited Three (smallCaps),1,1,1,0
+epub_to_docx,authored,Normal Four (normal),1,1,0,1
+epub_to_docx,authored,Inline Five (smallCaps),1,1,1,0
+docx_to_epub,authored,cases,8,8,7,3
+docx_to_epub,authored,DirectSmall (smallCaps),1,1,1,0
+docx_to_epub,authored,DirectUpper (caps),1,1,1,0
+docx_to_epub,authored,ParagraphSmall (smallCaps),1,1,1,0
+docx_to_epub,authored,ParagraphToggle (normal),1,1,0,1
+docx_to_epub,authored,DirectReset (normal),1,1,1,1
+docx_to_epub,authored,CharacterToggle (normal),1,1,1,1
+docx_to_epub,authored,FalseStyle (smallCaps),1,1,1,0
+docx_to_epub,authored,LinkedSmall (smallCaps),1,1,1,0

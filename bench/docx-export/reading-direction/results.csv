@@ -1,0 +1,10 @@
+book,converter,source_rtl_blocks,exact_text_blocks_in_word,exact_rtl_blocks_in_word,native_inline_scopes,native_overrides,native_rtl_tables,exact_rtl_blocks_after_same_docx_import,matching_inline_scopes_after_same_docx_import,matching_overrides_after_same_docx_import
+authored,bookconv,6,6,6,4,1,1,6,4,1
+authored,calibre,6,5,0,0,0,0,6,0,0
+authored,baseline,6,6,1,0,0,0,0,0,0
+israelsailing,bookconv,120,120,120,0,0,0,120,,
+israelsailing,calibre,120,120,0,0,0,0,120,,
+israelsailing,baseline,120,120,120,0,0,0,0,,
+regime-anticancer-arabic,bookconv,146,146,146,0,0,0,146,,
+regime-anticancer-arabic,calibre,146,146,0,0,0,0,146,,
+regime-anticancer-arabic,baseline,146,146,146,0,0,0,0,,

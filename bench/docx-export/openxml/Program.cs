@@ -1,9 +1,15 @@
 using System;
 using System.Linq;
+using DocumentFormat.OpenXml;
 using DocumentFormat.OpenXml.Packaging;
 using DocumentFormat.OpenXml.Validation;
 
-var validator = new OpenXmlValidator();
+var office2010 = args.FirstOrDefault() == "--office2010";
+if (office2010)
+    args = args.Skip(1).ToArray();
+var validator = office2010
+    ? new OpenXmlValidator(FileFormatVersions.Office2010)
+    : new OpenXmlValidator();
 int Validate(string path)
 {
     try
