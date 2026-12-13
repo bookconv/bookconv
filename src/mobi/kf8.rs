@@ -904,11 +904,28 @@ pub(super) fn build(c: &Container, main: &Header, h: &Header) -> Result<Publicat
         .collect();
     let (mut out_parts, mut styles) = (out_parts, styles);
     for part in &mut out_parts {
+        if super::repair::nested_beyond(&part.xhtml, super::repair::MAX_NESTING) {
+            anyhow::bail!(
+                "{} nests elements more than {} deep, which no real book does; refusing to convert it",
+                part.name,
+                super::repair::MAX_NESTING
+            );
+        }
         super::repair::repair_document(&mut part.xhtml, &part.name, &|name| names.contains(name));
+    }
+    // Standalone SVG flows get the same treatment as pages: no scripts, no outside loads.
+    for style in styles.iter_mut().filter(|style| style.media_type == "image/svg+xml") {
+        if super::repair::nested_beyond(&style.content, super::repair::MAX_NESTING) {
+            anyhow::bail!("{} nests elements more than {} deep; refusing to convert it", style.name, super::repair::MAX_NESTING);
+        }
+        super::repair::repair_document(&mut style.content, &style.name, &|name| names.contains(name));
     }
     for style in styles.iter_mut().filter(|style| style.media_type == "text/css") {
         if style.content.contains("url()") {
             style.content = super::repair::repair_css(&style.content);
+        }
+        if let Some(safe) = super::repair::css_without_loads(&style.content) {
+            style.content = safe;
         }
     }
 

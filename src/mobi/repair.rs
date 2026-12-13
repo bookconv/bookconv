@@ -29,6 +29,126 @@ const VOCABULARIES: &[(&str, &str)] = &[
 ];
 
 /// The file a local reference points to, or `None` for remote, empty and same-document references.
+/// Deepest element nesting a page may have and still be repaired.
+pub(super) const MAX_NESTING: usize = 256;
+
+/// Elements that run code or bring another document into the page.
+const ACTIVE: &[&str] = &["script", "iframe", "frame", "frameset", "embed", "applet", "portal", "fencedframe"];
+/// Attributes that fetch something, or send something, when a page is opened or used.
+const FETCHED: &[&str] = &[
+    "src", "srcset", "poster", "data", "background", "lowsrc", "dynsrc", "manifest", "codebase",
+    "archive", "classid", "ping", "action", "formaction", "longdesc", "usemap", "profile", "cite",
+];
+/// SVG elements whose `href` is loaded rather than followed by the reader.
+const HREF_LOADS: &[&str] = &["image", "use", "feimage", "tref", "mpath", "script", "link", "pattern", "filter", "textpath"];
+
+/// A reference that leaves the book: any scheme, or a `//host` address.
+/// A converted book must not fetch from, or report to, anywhere outside itself.
+fn outside(value: &str) -> bool {
+    let value: String = value.chars().filter(|c| !c.is_whitespace() && !c.is_control()).collect();
+    if value.is_empty() || value.starts_with('#') {
+        return false;
+    }
+    let path = value.split(['#', '?']).next().unwrap_or("");
+    let scheme_end = path.find(':');
+    let first_slash = path.find('/');
+    scheme_end.is_some_and(|colon| first_slash.is_none_or(|slash| colon < slash))
+        || value.starts_with("//")
+        || value.starts_with("\\\\")
+        || value.starts_with("/\\")
+}
+
+/// A link that runs code or opens an inline document when followed.
+fn runs_code(value: &str) -> bool {
+    let value: String = value
+        .chars()
+        .filter(|c| !c.is_whitespace() && !c.is_control())
+        .flat_map(char::to_lowercase)
+        .collect();
+    ["javascript:", "vbscript:", "data:", "livescript:", "mocha:"].iter().any(|scheme| value.starts_with(scheme))
+}
+
+/// CSS with every outside load taken out. Returns `None` when there is
+/// nothing to take out, so ordinary style sheets stay byte for byte as written.
+pub(super) fn css_without_loads(css: &str) -> Option<String> {
+    let lower = css.to_ascii_lowercase();
+    // An escape can spell any of the words below, so its presence means: check properly.
+    let escaped = css.contains('\\');
+    let suspicious = ["expression", "image-set", "src(", "paint(", "behavior", "-moz-binding"]
+        .iter()
+        .any(|word| lower.contains(word))
+        || (escaped && (lower.contains('(') || lower.contains('@')));
+    let mut hit = false;
+    let rewritten = crate::htmlbook::css::rewrite_keeping_imports(css, &mut |url| {
+        if outside(url) && !url.trim_start().to_ascii_lowercase().starts_with("data:image/") {
+            hit = true;
+            None
+        } else {
+            Some(url.to_string())
+        }
+    });
+    (hit || suspicious).then_some(rewritten)
+}
+
+/// True when the markup nests deeper than `limit` elements. The XML parser
+/// used for repairs recurses once per level, so a page nested tens of
+/// thousands deep would otherwise overflow the stack.
+pub(super) fn nested_beyond(markup: &str, limit: usize) -> bool {
+    let bytes = markup.as_bytes();
+    let (mut depth, mut i) = (0usize, 0usize);
+    while let Some(at) = bytes[i..].iter().position(|&b| b == b'<') {
+        i += at + 1;
+        match bytes.get(i) {
+            Some(b'/') => depth = depth.saturating_sub(1),
+            Some(b'!') => {
+                // Comments and CDATA can hold a bare '<'.
+                let rest = &markup[i..];
+                let end = if rest.starts_with("!--") {
+                    rest.find("-->").map(|e| e + 3)
+                } else if rest.starts_with("![CDATA[") {
+                    rest.find("]]>").map(|e| e + 3)
+                } else {
+                    rest.find('>').map(|e| e + 1)
+                };
+                match end {
+                    Some(end) => i += end,
+                    None => break,
+                }
+            }
+            Some(b'?') => {}
+            Some(_) => {
+                // Find the end of the tag, stepping over quoted attribute values.
+                let (mut quote, mut j) = (0u8, i);
+                while j < bytes.len() {
+                    let b = bytes[j];
+                    if quote != 0 {
+                        if b == quote {
+                            quote = 0;
+                        }
+                    } else if b == b'"' || b == b'\'' {
+                        quote = b;
+                    } else if b == b'>' {
+                        break;
+                    }
+                    j += 1;
+                }
+                if j >= bytes.len() {
+                    break;
+                }
+                if bytes[j - 1] != b'/' {
+                    depth += 1;
+                    if depth > limit {
+                        return true;
+                    }
+                }
+                i = j + 1;
+            }
+            None => break,
+        }
+    }
+    false
+}
+
 fn local_target(reference: &str) -> Option<String> {
     let path = reference.split(['#', '?']).next().unwrap_or("").trim();
     if path.is_empty() {
@@ -201,6 +321,81 @@ pub(super) fn repair_document(document: &mut String, filename: &str, exists: &dy
         .and_then(|node| node.attribute("href"))
         .and_then(|href| Url::parse(href.trim()).ok())
         .filter(|url| matches!(url.scheme(), "http" | "https"));
+
+    // Nothing in the converted book may run code or reach outside the book.
+    // This pass covers every namespace: SVG and MathML carry scripts and
+    // links of their own.
+    for node in tree.descendants().filter(|node| node.is_element()) {
+        let local = node.tag_name().name().to_ascii_lowercase();
+        let local = local.as_str();
+        let attribute_named = |wanted: &str| {
+            node.attributes().find(|attribute| attribute.name().eq_ignore_ascii_case(wanted)).map(|attribute| attribute.value())
+        };
+        let gone = ACTIVE.contains(&local)
+            || (local == "meta" && attribute_named("http-equiv").is_some())
+            || (local == "link" && attribute_named("href").is_some_and(outside))
+            || (matches!(local, "source" | "track") && attribute_named("src").is_some_and(outside))
+            || (matches!(local, "animate" | "set" | "animatetransform" | "animatemotion")
+                && attribute_named("attributename").is_some_and(|target| {
+                    let target = target.trim().to_ascii_lowercase();
+                    target.ends_with("href") || target.starts_with("on")
+                }));
+        if gone {
+            removed.push(node.range());
+            continue;
+        }
+        // A picture that would be fetched from elsewhere is replaced by its description.
+        if local == "img"
+            && attribute_named("src").is_some_and(|src| {
+                outside(src) && !src.trim_start().to_ascii_lowercase().starts_with("data:image/")
+            })
+        {
+            let description = attribute_named("alt").unwrap_or("").trim();
+            edits.push((node.range(), crate::util::xml_escape(description)));
+            removed.push(node.range());
+            continue;
+        }
+        // An object that would be fetched from elsewhere gives way to its fallback content.
+        if local == "object" && attribute_named("data").is_some_and(outside) {
+            let fallback: String = node
+                .children()
+                .filter(|child| !child.tag_name().name().eq_ignore_ascii_case("param"))
+                .map(|child| &source[child.range()])
+                .collect();
+            edits.push((node.range(), fallback));
+            removed.push(node.range());
+            continue;
+        }
+        for attribute in node.attributes() {
+            let key = attribute.name().to_ascii_lowercase();
+            let value = attribute.value();
+            let drop = if key.starts_with("on") {
+                true
+            } else if key == "href" {
+                runs_code(value) || (HREF_LOADS.contains(&local) && outside(value))
+            } else if FETCHED.contains(&key.as_str()) {
+                let inline_picture = matches!(local, "img" | "image" | "input")
+                    && value.trim_start().to_ascii_lowercase().starts_with("data:image/");
+                (outside(value) || key == "srcset" && value.contains("//")) && !inline_picture
+            } else {
+                false
+            };
+            if drop {
+                edits.push((with_leading_space(source, attribute.range()), String::new()));
+            } else if key == "style" {
+                if let Some(safe) = css_without_loads(value) {
+                    edits.push((attribute.range_value(), crate::util::xml_escape(&safe).replace('\'', "&apos;")));
+                }
+            }
+        }
+        if local == "style" {
+            let css: String = node.children().filter_map(|child| child.text()).collect();
+            if let (Some(safe), Some(first), Some(last)) = (css_without_loads(&css), node.first_child(), node.last_child()) {
+                let safe = safe.replace('&', "&amp;").replace('<', "&lt;");
+                edits.push((first.range().start..last.range().end, safe));
+            }
+        }
+    }
 
     for node in tree.descendants().filter(|node| node.is_element()) {
         let tag = node.tag_name();
@@ -376,7 +571,15 @@ pub(super) fn repair_document(document: &mut String, filename: &str, exists: &dy
         return;
     }
     let mut repaired = document.clone();
+    // Applied from the end. Two repairs can ask for the same change, or for
+    // changes that overlap; the later one in the document wins and anything
+    // reaching into text already rewritten is skipped, so no edit is applied twice.
+    let mut rewritten_from = repaired.len();
     for (range, replacement) in edits {
+        if range.end > rewritten_from {
+            continue;
+        }
+        rewritten_from = range.start;
         repaired.replace_range(range, &replacement);
     }
     *document = repaired;
@@ -466,7 +669,8 @@ mod tests {
         repair_document(&mut document, "part0001.xhtml", &|_| false);
         assert_eq!(document, original);
         assert!(xhtml.contains(r#"<video poster="part0002.xhtml" controls="controls">fallback</video>"#));
-        assert!(xhtml.contains("remote.js") && !xhtml.contains("<trigger"));
+        // A script is removed wherever it comes from: a converted book runs no code.
+        assert!(!xhtml.contains("remote.js") && !xhtml.contains("<trigger"));
         // The test document has a remote base, so the dead relative link resolves against it.
         assert!(xhtml.contains(r#"<a href="https://example.org/gone.xhtml">kept link</a>"#));
     }
@@ -521,5 +725,77 @@ mod tests {
     fn drops_font_faces_without_a_source() {
         let css = "p{margin:0}\n@font-face {\n  font-family: \"X\";\n  src: url();\n}\n@font-face{font-family:Y;src:url(res0001.ttf)}\nq{}";
         assert_eq!(repair_css(css), "p{margin:0}\n@font-face{font-family:Y;src:url(res0001.ttf)}\nq{}");
+    }
+
+    #[test]
+    fn nothing_in_a_page_runs_code_or_loads_from_outside() {
+        let page = repaired(
+            "<h1 onclick=\"x()\">Chapter</h1>\
+<p ONLOAD='y()'>Kept <a href=\" java&#9;script:alert(1)\">words</a> and <a href=\"https://example.org/\">a real link</a>.</p>\
+<script>alert('gone')</script><iframe src=\"https://evil.example/\">frame</iframe>\
+<img src=\"https://evil.example/t.png\" alt=\"A &amp; B\"/><img src=\"//evil.example/u.png\"/>\
+<img src=\"cover.jpg\" alt=\"local\"/><img src=\"data:image/png;base64,AAAA\" alt=\"inline\"/>\
+<p style=\"color:red;background:url(https://evil.example/bg.png)\">styled</p>\
+<p style=\"background:url(local.png)\">local style</p>\
+<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" onload=\"z()\">\
+<script>alert(5)</script><image xlink:href=\"https://evil.example/i.png\"/><a xlink:href=\"javascript:q()\"><text>svg words</text></a>\
+<set attributeName=\"xlink:href\" to=\"javascript:r()\"/></svg>\
+<form action=\"https://evil.example/\"><input name=\"q\"/></form>\
+<video src=\"https://evil.example/v.mp4\" poster=\"//evil.example/p.png\"><source src=\"https://evil.example/w.webm\"/></video>\
+<object data=\"https://evil.example/o.swf\"><param name=\"a\" value=\"b\"/>fallback <b>words</b></object>",
+            "",
+        );
+        for gone in ["onclick", "ONLOAD", "onload", "script", "alert", "iframe", "evil.example", "attributeName", "action="] {
+            assert!(!page.contains(gone), "{gone} survived: {page}");
+        }
+        // Every word a reader would have seen is still there.
+        for kept in [
+            ">Chapter</h1>", "Kept <a>words</a>", "<a href=\"https://example.org/\">a real link</a>", "A &amp; B",
+            "<img src=\"cover.jpg\" alt=\"local\"/>", "data:image/png;base64,AAAA", "color:red", ">styled</p>",
+            "<p style=\"background:url(local.png)\">local style</p>", "svg words", "</video>fallback <b>words</b></body>",
+        ] {
+            assert!(page.contains(kept), "{kept} was lost: {page}");
+        }
+    }
+
+    #[test]
+    fn style_sheets_lose_outside_loads_and_nothing_else() {
+        use super::css_without_loads;
+        // Ordinary sheets, including local files and escapes in strings, are left exactly as written.
+        for plain in [
+            "p { margin: 0 } q:before { content: \"\\201C\" }",
+            "@font-face { font-family: f; src: url(fonts/f.otf) } body { background: url(\"paper.png\") }",
+            "@media print { p { color: #000 } }",
+            "@import url(\"flow0002.css\"); @import 'other.css' screen; p { color: red }",
+        ] {
+            assert_eq!(css_without_loads(plain), None, "{plain}");
+        }
+        let cleaned = css_without_loads(
+            "@import url(https://evil.example/i.css); @import '//evil.example/j.css';\
+ p { color: red; background: url(https://evil.example/x.png) }\
+ q { background: u\\72l(https://evil.example/y.png) } r { background: url(\\68ttps://evil.example/z.png) }\
+ s { background: url(local.png) }",
+        )
+        .unwrap();
+        assert!(!cleaned.contains("evil.example") && !cleaned.contains("@import"), "{cleaned}");
+        assert!(cleaned.contains("color: red") && cleaned.contains("url(\"local.png\")"), "{cleaned}");
+        // A sheet's import of another sheet in the book survives when something else is removed.
+        let mixed = css_without_loads("@import url(\"flow0002.css\"); @import url(//evil.example/k.css); p { top: 0 }").unwrap();
+        assert_eq!(mixed, "@import url(\"flow0002.css\");  p { top: 0 }");
+    }
+
+    #[test]
+    fn nesting_depth_is_measured_without_parsing() {
+        use super::nested_beyond;
+        let deep = format!("<html><body>{}text{}</body></html>", "<i>".repeat(300), "</i>".repeat(300));
+        assert!(nested_beyond(&deep, 256));
+        assert!(!nested_beyond(&deep, 400));
+        // Siblings, empty elements, comments, CDATA and quoted '>' do not count as depth.
+        let wide = format!(
+            "<html><body>{}<!-- <i><i><i> --><![CDATA[<i><i>]]><p title=\"a > b <i>\">x</p></body></html>",
+            "<p>x</p><br/>".repeat(5000)
+        );
+        assert!(!nested_beyond(&wide, 4));
+        assert!(nested_beyond(&wide, 2));
     }
 }
