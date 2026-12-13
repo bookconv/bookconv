@@ -103,6 +103,8 @@ The [audit of the timed builds](FIDELITY.md#performance-build-baseline) found 99
 
 After integrating the Kindle reader changes, all 600 corpus outputs again passed EPUBCheck 5.4.0 without warnings. The audit found **1,820 legacy MOBI body links** and **30 contents links** now pointing to the next page. Across both editions, all reading-order body text matched after whitespace normalization, all packaged assets matched byte for byte, and every internal content or contents link resolved. [Kindle integration audit](KINDLE.md#kindle-reader-integration)
 
+After repairing legacy MOBI markup, **73/73 EPUB → MOBI → EPUB round trips** passed EPUBCheck with zero errors or warnings, up from 50/73. Calibre 9.20.0 produced 21/73 clean EPUBs from the same MOBI files. Bookconv preserved the labels, order, and resolving targets of all **15,691** print-page links. [Legacy MOBI reimport audit](mobi-export/#legacy-mobi-reimport-conformance)
+
 ## What has been verified
 
 | Work | Evidence |
