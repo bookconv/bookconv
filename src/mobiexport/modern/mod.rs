@@ -1,6 +1,7 @@
 //! Preserve EPUB documents and local resource relationships in standalone KF8.
 
 mod css;
+mod woff;
 
 use super::{container::Metadata, destination, index::Heading, kf8, metadata, Destination};
 use crate::epub::{insert_page_anchors, parse_xml, Book};
@@ -23,6 +24,7 @@ struct Assets {
     flows: Vec<(String, String, Vec<u8>)>,
     resources: Vec<Vec<u8>>,
     urls: HashMap<String, String>,
+    font_formats: HashMap<String, &'static str>,
     cover: Option<u32>,
 }
 
@@ -42,6 +44,7 @@ impl Assets {
             flows: Vec::new(),
             resources: Vec::new(),
             urls: HashMap::new(),
+            font_formats: HashMap::new(),
             cover: None,
         };
         let mut total = 0;
@@ -59,11 +62,12 @@ impl Assets {
                     "application/vnd.ms-opentype"
                         | "application/x-font-ttf"
                         | "application/font-sfnt"
+                        | "application/font-woff"
                 );
             if !(flow || font || mime.starts_with("image/")) || out.urls.contains_key(&path) {
                 continue;
             }
-            let bytes = book.read_bytes_limited(&path, MEMBER_LIMIT)?;
+            let mut bytes = book.read_bytes_limited(&path, MEMBER_LIMIT)?;
             total += bytes.len();
             ensure!(total <= TOTAL_LIMIT, "AZW3 resources exceed the size limit");
             if flow {
@@ -73,7 +77,20 @@ impl Assets {
                 out.flows.push((path, media_type, bytes));
                 continue;
             }
+            let mut rewritten_font = false;
             let (record, media) = if font {
+                if !book.restore_font(&path, &mut bytes) {
+                    continue;
+                }
+                if bytes.starts_with(b"wOFF") {
+                    let limit = MEMBER_LIMIT.min(TOTAL_LIMIT - total + bytes.len());
+                    let Some(sfnt) = woff::unpack(&bytes, limit) else {
+                        continue;
+                    };
+                    total += sfnt.len().saturating_sub(bytes.len());
+                    bytes = sfnt;
+                    rewritten_font = true;
+                }
                 match bytes.get(..4) {
                     Some(b"OTTO") => (font_record(&bytes)?, "application/x-font-otf"),
                     Some(b"\0\x01\0\0" | b"true") => {
@@ -92,8 +109,12 @@ impl Assets {
                 out.cover = Some(out.resources.len() as u32);
             }
             let number = kf8::base32(out.resources.len() + 1, 4);
-            out.urls
-                .insert(path, format!("kindle:embed:{number}?mime={media}"));
+            let url = format!("kindle:embed:{number}?mime={media}");
+            if rewritten_font {
+                let format = if media == "application/x-font-otf" { "opentype" } else { "truetype" };
+                out.font_formats.insert(url.clone(), format);
+            }
+            out.urls.insert(path, url);
             out.resources.push(record);
         }
         Ok(out)
@@ -105,6 +126,12 @@ impl Assets {
         }
         let target = destination(base, href)?;
         self.urls.get(&target.path).cloned()
+    }
+
+    fn css_url(&self, base: &str, href: &str) -> Option<(String, Option<&'static str>)> {
+        let url = self.url(base, href)?;
+        let format = self.font_formats.get(&url).copied();
+        Some((url, format))
     }
 }
 
@@ -197,7 +224,7 @@ fn patches(
                     .filter(Node::is_text)
                     .filter_map(|node| node.text())
                     .collect::<String>();
-                let rewritten = css::rewrite(&value, &|href| assets.url(path, href));
+                let rewritten = css::rewrite(&value, &|href| assets.css_url(path, href));
                 if rewritten != value {
                     patches.push(Patch::text(range, xml_escape(&rewritten)));
                 }
@@ -229,7 +256,7 @@ fn patches(
                 | "marker-mid" | "marker-end"
                     if value.contains('(') =>
                 {
-                    Some(css::rewrite(value, &|href| assets.url(path, href)))
+                    Some(css::rewrite(value, &|href| assets.css_url(path, href)))
                 }
                 _ => None,
             };
@@ -497,7 +524,7 @@ pub(super) fn export(input: &Path, output: &Path) -> Result<String> {
         if media == "text/css" {
             packed
                 .text
-                .push_str(&css::rewrite(&source, &|href| assets.url(path, href)));
+                .push_str(&css::rewrite(&source, &|href| assets.css_url(path, href)));
         } else {
             let document =
                 parse_xml(&source).with_context(|| format!("invalid EPUB SVG {path}"))?;
