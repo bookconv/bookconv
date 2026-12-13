@@ -140,7 +140,212 @@ fn family_list<'i>(input: &mut Parser<'i, '_>) -> Result<FamilyList, ParseError<
     Ok(FamilyList::Names(names))
 }
 
-pub(crate) const APPEARANCE: [&str; 2] = ["font-weight", "font-style"];
+pub(crate) const APPEARANCE: [&str; 3] = ["font-weight", "font-style", "font-stretch"];
+pub(crate) type Appearance<T> = [Option<T>; APPEARANCE.len()];
+type AppearanceParser<'i> = fn(&mut Parser<'i, '_>) -> Result<String, ParseError<'i, ()>>;
+
+fn weight<'i>(input: &mut Parser<'i, '_>) -> Result<String, ParseError<'i, ()>> {
+    match input.next()? {
+        Token::Ident(value) if value.eq_ignore_ascii_case("bold") => Ok("bold".to_owned()),
+        Token::Number { value, .. } if (1.0..=1000.0).contains(value) => Ok(value.to_string()),
+        _ => Err(input.new_custom_error(())),
+    }
+}
+
+fn style<'i>(input: &mut Parser<'i, '_>) -> Result<String, ParseError<'i, ()>> {
+    let value = input.expect_ident_cloned()?.to_ascii_lowercase();
+    match value.as_str() {
+        "italic" => Ok(value),
+        "oblique" => {
+            let angle = input
+                .try_parse(|input| -> Result<_, ParseError<'i, ()>> {
+                    let Token::Dimension { value, unit, .. } = input.next()? else {
+                        return Err(input.new_custom_error(()));
+                    };
+                    let degrees = match unit.to_ascii_lowercase().as_str() {
+                        "deg" => *value,
+                        "grad" => value * 0.9,
+                        "turn" => value * 360.0,
+                        "rad" => value.to_degrees(),
+                        _ => return Err(input.new_custom_error(())),
+                    };
+                    if !(-90.0..=90.0).contains(&degrees) {
+                        return Err(input.new_custom_error(()));
+                    }
+                    Ok(format!("{value}{}", unit.to_ascii_lowercase()))
+                })
+                .ok();
+            Ok(angle.map_or(value, |angle| format!("oblique {angle}")))
+        }
+        _ => Err(input.new_custom_error(())),
+    }
+}
+
+fn stretch<'i>(input: &mut Parser<'i, '_>) -> Result<String, ParseError<'i, ()>> {
+    let value = input.expect_ident_cloned()?.to_ascii_lowercase();
+    match value.as_str() {
+        "ultra-condensed" | "extra-condensed" | "condensed" | "semi-condensed"
+        | "semi-expanded" | "expanded" | "extra-expanded" | "ultra-expanded" => Ok(value),
+        _ => Err(input.new_custom_error(())),
+    }
+}
+
+fn length(unit: &str) -> bool {
+    matches!(
+        unit.to_ascii_lowercase().as_str(),
+        "cm" | "mm"
+            | "q"
+            | "in"
+            | "pc"
+            | "pt"
+            | "px"
+            | "em"
+            | "rem"
+            | "ex"
+            | "rex"
+            | "cap"
+            | "rcap"
+            | "ch"
+            | "rch"
+            | "ic"
+            | "ric"
+            | "lh"
+            | "rlh"
+            | "vw"
+            | "vh"
+            | "vmin"
+            | "vmax"
+            | "vi"
+            | "vb"
+            | "svw"
+            | "svh"
+            | "svmin"
+            | "svmax"
+            | "svi"
+            | "svb"
+            | "lvw"
+            | "lvh"
+            | "lvmin"
+            | "lvmax"
+            | "lvi"
+            | "lvb"
+            | "dvw"
+            | "dvh"
+            | "dvmin"
+            | "dvmax"
+            | "dvi"
+            | "dvb"
+            | "cqw"
+            | "cqh"
+            | "cqi"
+            | "cqb"
+            | "cqmin"
+            | "cqmax"
+    )
+}
+
+fn font_metric<'i>(
+    input: &mut Parser<'i, '_>,
+    line_height: bool,
+) -> Result<(), ParseError<'i, ()>> {
+    let valid = match input.next()? {
+        Token::Dimension { value, unit, .. } => *value >= 0.0 && length(unit),
+        Token::Percentage { unit_value, .. } => *unit_value >= 0.0,
+        Token::Number { value, .. } => *value == 0.0 || (line_height && *value >= 0.0),
+        Token::Ident(value) if line_height => value.eq_ignore_ascii_case("normal"),
+        Token::Ident(value) => matches!(
+            value.to_ascii_lowercase().as_str(),
+            "xx-small"
+                | "x-small"
+                | "small"
+                | "medium"
+                | "large"
+                | "x-large"
+                | "xx-large"
+                | "xxx-large"
+                | "smaller"
+                | "larger"
+                | "math"
+        ),
+        _ => false,
+    };
+    valid
+        .then_some(())
+        .ok_or_else(|| input.new_custom_error(()))
+}
+
+fn shorthand<'i>(input: &mut Parser<'i, '_>) -> Result<Declaration, ParseError<'i, ()>> {
+    let global = input.try_parse(|input| -> Result<_, ParseError<'i, ()>> {
+        let keyword = input.expect_ident_cloned()?.to_ascii_lowercase();
+        let (family, appearance) = match keyword.as_str() {
+            "inherit" | "unset" => (FamilyList::Inherit, "inherit"),
+            "initial" => (FamilyList::Default, "normal"),
+            _ => return Err(input.new_custom_error(())),
+        };
+        Ok((family, appearance))
+    });
+    if let Ok((family, appearance)) = global {
+        return Ok(Declaration::Shorthand(
+            family,
+            APPEARANCE.map(|_| appearance.to_owned()),
+            input.try_parse(parse_important).is_ok(),
+        ));
+    }
+
+    let mut appearance = [None, None, None];
+    let mut caps = false;
+    let mut normal = 0;
+    loop {
+        if input.try_parse(|input| font_metric(input, false)).is_ok() {
+            if input.try_parse(|input| input.expect_delim('/')).is_ok() {
+                font_metric(input, true)?;
+            }
+            let families = family_list(input)?;
+            if !matches!(families, FamilyList::Names(_)) {
+                return Err(input.new_custom_error(()));
+            }
+            return Ok(Declaration::Shorthand(
+                families,
+                appearance.map(|value| value.unwrap_or_else(|| "normal".to_owned())),
+                input.try_parse(parse_important).is_ok(),
+            ));
+        }
+        if normal + usize::from(caps) + appearance.iter().flatten().count() == 4 {
+            return Err(input.new_custom_error(()));
+        }
+        if input
+            .try_parse(|input| input.expect_ident_matching("normal"))
+            .is_ok()
+        {
+            normal += 1;
+        } else if !caps
+            && input
+                .try_parse(|input| input.expect_ident_matching("small-caps"))
+                .is_ok()
+        {
+            caps = true;
+        } else {
+            let mut matched = false;
+            let parsers: [AppearanceParser<'i>; 3] = [
+                |input| weight(input),
+                |input| style(input),
+                |input| stretch(input),
+            ];
+            for (slot, parse) in appearance.iter_mut().zip(parsers) {
+                if slot.is_none() {
+                    if let Ok(value) = input.try_parse(parse) {
+                        *slot = Some(value);
+                        matched = true;
+                        break;
+                    }
+                }
+            }
+            if !matched {
+                return Err(input.new_custom_error(()));
+            }
+        }
+    }
+}
 
 pub(crate) fn read_annotation(css: &str) -> Option<String> {
     let css = format!("font-family:{css}");
@@ -206,6 +411,7 @@ impl Face {
 enum Declaration {
     Family(FamilyList, bool),
     Appearance(usize, String, bool),
+    Shorthand(FamilyList, [String; APPEARANCE.len()], bool),
     FaceFamily(Family),
     Sources(Vec<String>),
     Descriptor(String, String),
@@ -234,23 +440,30 @@ impl<'i> DeclarationParser<'i> for Body {
                     input.try_parse(parse_important).is_ok(),
                 ))
             }
-            (Self::Style, "font-weight" | "font-style") => {
-                let index = usize::from(name == "font-style");
-                let value = match input.next()?.clone() {
-                    Token::Ident(value) => match (index, value.to_ascii_lowercase().as_str()) {
-                        (_, "inherit" | "unset") => "inherit".to_owned(),
-                        (_, "normal" | "initial") => "normal".to_owned(),
-                        (0, "bold") => "bold".to_owned(),
-                        (1, "italic") => "italic".to_owned(),
-                        (1, "oblique") => "oblique".to_owned(),
-                        _ => return Err(input.new_custom_error(())),
-                    },
-                    Token::Number { value, .. }
-                        if index == 0 && (1.0..=1000.0).contains(&value) =>
-                    {
-                        value.to_string()
+            (Self::Style, "font") => shorthand(input),
+            (Self::Style, "font-weight" | "font-style" | "font-stretch" | "font-width") => {
+                let (index, parser): (_, AppearanceParser<'i>) = match name.as_str() {
+                    "font-weight" => (0, weight),
+                    "font-style" => (1, style),
+                    _ => (2, stretch),
+                };
+                let value = match input.try_parse(|input| {
+                    let keyword = input.expect_ident_cloned()?.to_ascii_lowercase();
+                    match keyword.as_str() {
+                        "inherit" | "unset" => Ok("inherit".to_owned()),
+                        "normal" | "initial" => Ok("normal".to_owned()),
+                        _ => Err(input.new_custom_error::<_, ()>(())),
                     }
-                    _ => return Err(input.new_custom_error(())),
+                }) {
+                    Ok(value) => value,
+                    Err(_) if index == 2 => match input.try_parse(Parser::expect_percentage) {
+                        Ok(value) if value >= 0.0 && value.is_finite() => {
+                            format!("{}%", value * 100.0)
+                        }
+                        Ok(_) => return Err(input.new_custom_error(())),
+                        Err(_) => parser(input)?,
+                    },
+                    Err(_) => parser(input)?,
                 };
                 Ok(Declaration::Appearance(
                     index,
@@ -272,8 +485,9 @@ impl<'i> DeclarationParser<'i> for Body {
             )),
             (
                 Self::Face,
-                "font-style" | "font-weight" | "font-stretch" | "unicode-range" | "font-display"
-                | "size-adjust" | "ascent-override" | "descent-override" | "line-gap-override",
+                "font-style" | "font-weight" | "font-stretch" | "font-width" | "unicode-range"
+                | "font-display" | "size-adjust" | "ascent-override" | "descent-override"
+                | "line-gap-override",
             ) => {
                 let start = input.position();
                 while let Ok(token) = input.next() {
@@ -325,7 +539,7 @@ impl<'i> RuleBodyItemParser<'i, Declaration, ()> for Body {
 #[derive(Default)]
 pub(crate) struct Declarations {
     pub(crate) family: Option<(FamilyList, bool)>,
-    pub(crate) appearance: [Option<(String, bool)>; 2],
+    pub(crate) appearance: Appearance<(String, bool)>,
 }
 
 pub(crate) fn declarations(input: &mut Parser<'_, '_>) -> Option<Declarations> {
@@ -338,6 +552,12 @@ pub(crate) fn declarations(input: &mut Parser<'_, '_>) -> Option<Declarations> {
     for declaration in RuleBodyParser::new(input, &mut Body::Style).flatten() {
         match declaration {
             Declaration::Family(list, important) => set(&mut declarations.family, list, important),
+            Declaration::Shorthand(list, values, important) => {
+                set(&mut declarations.family, list, important);
+                for (slot, value) in declarations.appearance.iter_mut().zip(values) {
+                    set(slot, value, important);
+                }
+            }
             Declaration::Appearance(index, value, important) => {
                 set(&mut declarations.appearance[index], value, important);
             }
@@ -407,7 +627,9 @@ impl<'i> AtRuleParser<'i> for Sheet {
                 Declaration::FaceFamily(family) => face.family = Some(family),
                 Declaration::Sources(sources) => face.sources = sources,
                 Declaration::Descriptor(name, value) => face.descriptors.push((name, value)),
-                Declaration::Family(..) | Declaration::Appearance(..) => unreachable!(),
+                Declaration::Family(..)
+                | Declaration::Appearance(..)
+                | Declaration::Shorthand(..) => unreachable!(),
             }
         }
         if face.family.is_none() || face.sources.is_empty() {

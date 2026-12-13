@@ -142,7 +142,7 @@ struct Typeface {
     embedded: bool,
 }
 
-type Appearance = [Option<String>; 2];
+type Appearance = fonts::Appearance<String>;
 
 fn applied_appearance(
     node: Node<'_, '_>,
@@ -156,6 +156,7 @@ fn applied_appearance(
             "b" | "strong" | "th" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6"
         ),
         matches!(tag, "i" | "em" | "cite" | "dfn" | "var" | "address"),
+        false,
     ];
     for ((inherited, value), native) in inherited.iter_mut().zip(values).zip(native) {
         match value {
@@ -299,7 +300,7 @@ impl Assets<'_> {
         let scope = full_chapter_scope(body).unwrap_or(body);
         let explicit = |node| visibility::font_style(node, styles());
         let mut base_family = None;
-        let mut base_style = [None, None];
+        let mut base_style = Appearance::default();
         for ancestor in [Some(root), Some(body), (scope != body).then_some(scope)]
             .into_iter()
             .flatten()
@@ -360,7 +361,7 @@ impl Assets<'_> {
                 }
             }
             let (declared, local_appearance) = if node == scope {
-                (Some(FamilyList::Inherit), [None, None])
+                (Some(FamilyList::Inherit), Appearance::default())
             } else {
                 explicit(node)
             };

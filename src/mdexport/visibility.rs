@@ -567,9 +567,9 @@ pub(crate) fn capitalization<'a>(
 pub(crate) fn font_style<'a>(
     node: Node<'_, '_>,
     sheets: impl Iterator<Item = &'a Sheet>,
-) -> (Option<fonts::FamilyList>, [Option<String>; 2]) {
+) -> (Option<fonts::FamilyList>, fonts::Appearance<String>) {
     let mut family = None;
-    let mut appearance = [None, None];
+    let mut appearance = [const { None }; fonts::APPEARANCE.len()];
     let mut apply = |style: &fonts::Declarations, inline, specificity| {
         if let Some((value, important)) = &style.family {
             cascade(&mut family, value.clone(), *important, inline, specificity);
