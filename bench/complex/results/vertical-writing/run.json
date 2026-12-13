@@ -1,0 +1,9 @@
+{
+  "candidate_build_commit": "a89de99dd2bb0e79970f5512890ab373e8aa98eb",
+  "candidate_sha256": "ba29d45910eb0e4a91cb0562947e18d7b2fdd995de3f42dd7031bc9b24bb1407",
+  "comparison_main": "7d8c8f5e569472440a62dd7b212da50af68b56fb",
+  "calibre_run_directory": "../reading-direction/",
+  "calibre_version": "9.20.0",
+  "epubcheck": "5.4.0",
+  "browser": "Chrome 158.0.8127.108"
+}
