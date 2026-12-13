@@ -174,6 +174,8 @@ Bookconv preserved **12/12 inline SVG illustrations** and **17/17 SVG text eleme
 
 Across four editions of *The Waste Land*, Bookconv preserved **12/12 embedded body fonts** through EPUB → Markdown → EPUB. Calibre 9.20.0 preserved **0/12**. Chromium matched the source’s regular, bold, and italic fonts at all 12 checked text samples. [Markdown body font comparison](bench/complex/markdown-fonts/)
 
+Bookconv matched the source typeface at **6/6 heading and code samples** across three published EPUBs after EPUB → Markdown → EPUB. Calibre 9.20.0 matched **0/6**. Bookconv also passed **7/7** authored cases, including two chapters that define the same font family differently. All eight Bookconv outputs across the first and second passes validated cleanly with EPUBCheck 5.4.0. [Per-element font audit](bench/complex/markdown-inline-fonts/)
+
 Bookconv and Calibre both passed all **23 static visibility cases** in a browser-checked EPUB → Markdown fixture. Bookconv also preserved the linked on-demand note. The Calibre export omitted its text and target. [Visibility audit](bench/complex/README.md#hidden-text-and-linked-notes-through-markdown)
 
 Bookconv preserved **97/97 definition lists** through EPUB → Markdown → EPUB. Calibre 9.20.0 preserved **0/97** on the same 12 books with its definition-list import extension enabled. [Definition-list fidelity audit](bench/complex/README.md#definition-lists-through-markdown)

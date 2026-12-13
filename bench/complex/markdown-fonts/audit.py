@@ -53,7 +53,9 @@ def render_faces(page, cdp, path, markers=MARKERS):
                 const found = [];
                 const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
                 for (let node; (node = walker.nextNode());) {
-                    for (const [kind, marker] of Object.entries(markers)) {
+                    for (const [kind, value] of Object.entries(markers)) {
+                        const [marker, selector] = Array.isArray(value) ? value : [value, null];
+                        if (selector && !node.parentElement.closest(selector)) continue;
                         if (normalize(node.nodeValue) === marker && !found.includes(kind)) {
                             node.parentElement.setAttribute('data-font-proof', kind);
                             found.push(kind);

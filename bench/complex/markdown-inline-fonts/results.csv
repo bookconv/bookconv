@@ -1,0 +1,14 @@
+input,sample,expected_face,bookconv,calibre,previous,second_pass
+progit,code,mplus1mn-regular,1,0,0,1
+progit,heading,mplus-1p-regular,1,0,0,1
+eloquent-javascript,heading,Cinzel-Bold,1,0,0,1
+eloquent-javascript,code,PTMono-Regular,1,0,0,1
+accessible_epub_3,heading,FreeSansBold,1,0,0,1
+accessible_epub_3,code,UbuntuMono-Regular,1,0,0,1
+authored,body,OldStandardTT-Regular,1,,,1
+authored,span,OldStandardTT-Bold,1,,,1
+authored,reset,reader default,1,,,1
+authored,code,OldStandardTT-Bold,1,,,1
+authored,pre,OldStandardTT-Bold,1,,,1
+authored,heading,OldStandardTT-Bold,1,,,1
+authored,redefined,OldStandardTT-Italic,1,,,1

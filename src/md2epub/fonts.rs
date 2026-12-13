@@ -1,7 +1,7 @@
 //! Restore the companion fonts referenced in Bookconv Markdown front matter.
 
 use crate::mdexport::fonts::{self, FontRule};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::fmt::Write;
 use std::io::Read;
 use std::path::{Component, Path};
@@ -71,7 +71,6 @@ pub(super) fn restore(
         return (css, files);
     };
     let mut names = HashMap::<String, Option<String>>::new();
-    let mut installed = HashSet::new();
     let mut remaining = fonts::TOTAL_LIMIT;
     for face in face_css.iter().flat_map(|rule| fonts::rules(rule)) {
         let FontRule::Face(face) = face else { continue };
@@ -95,21 +94,17 @@ pub(super) fn restore(
             path
         });
         if let Some(rule) = rebuilt {
-            installed.insert(face.name().to_lowercase());
             writeln!(css, "{rule}").unwrap();
         }
     }
-    for (index, family) in family_css.iter().enumerate() {
-        if let Some(family) = fonts::read_list(family) {
-            if family
-                .names()
-                .any(|name| installed.contains(&name.to_lowercase()))
-            {
+    if !files.is_empty() {
+        for (index, family) in family_css.iter().enumerate() {
+            if let Some(family) = fonts::read_annotation(family) {
                 writeln!(
                     css,
-                    ".bookconv-font-{}{{font-family:{}}}",
-                    index + 1,
-                    family.css()
+                    ".{}{}{{font-family:{family}}}",
+                    fonts::FAMILY_CLASS,
+                    index + 1
                 )
                 .unwrap();
             }

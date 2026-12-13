@@ -7,6 +7,8 @@ use cssparser::{
 };
 use std::fmt::Write;
 
+pub(crate) const FAMILY_CLASS: &str = "bookconv-font-";
+
 pub(crate) const FONT_LIMIT: usize = 16 * 1024 * 1024;
 pub(crate) const TOTAL_LIMIT: usize = 64 * 1024 * 1024;
 
@@ -93,13 +95,24 @@ impl FamilyList {
     }
 
     pub(crate) fn css(&self) -> String {
+        self.css_with_aliases(|_| None)
+    }
+
+    pub(crate) fn css_with_aliases<'a>(&self, alias: impl Fn(&str) -> Option<&'a str>) -> String {
         let mut css = String::new();
+        if matches!(self, Self::Default) {
+            css.push_str("initial");
+        }
         if let Self::Names(list) = self {
             for (index, name) in list.iter().enumerate() {
                 if index != 0 {
                     css.push(',');
                 }
-                name.css(&mut css);
+                if let Some(alias) = (!name.generic).then(|| alias(&name.name)).flatten() {
+                    serialize_string(alias, &mut css).unwrap();
+                } else {
+                    name.css(&mut css);
+                }
             }
         }
         css
@@ -127,10 +140,21 @@ fn family_list<'i>(input: &mut Parser<'i, '_>) -> Result<FamilyList, ParseError<
     Ok(FamilyList::Names(names))
 }
 
-pub(crate) fn read_list(css: &str) -> Option<FamilyList> {
-    Parser::new(&mut ParserInput::new(css))
-        .parse_entirely(family_list)
-        .ok()
+pub(crate) const APPEARANCE: [&str; 2] = ["font-weight", "font-style"];
+
+pub(crate) fn read_annotation(css: &str) -> Option<String> {
+    let css = format!("font-family:{css}");
+    let declarations = declarations(&mut Parser::new(&mut ParserInput::new(&css)))?;
+    let mut result = declarations.family?.0.css();
+    if result.is_empty() {
+        return None;
+    }
+    for (key, value) in APPEARANCE.into_iter().zip(declarations.appearance) {
+        if let Some((value, _)) = value {
+            write!(result, ";{key}:{value}").unwrap();
+        }
+    }
+    Some(result)
 }
 
 #[derive(Default)]
@@ -147,14 +171,22 @@ impl Face {
             .map_or("", |family| family.name.as_str())
     }
 
-    pub(crate) fn css(&self, mut map: impl FnMut(&str) -> Option<String>) -> Option<String> {
+    pub(crate) fn css(&self, map: impl FnMut(&str) -> Option<String>) -> Option<String> {
+        let mut out = String::from("@font-face{font-family:");
+        self.family.as_ref()?.css(&mut out);
+        out.push_str(&self.sources_css(map)?);
+        Some(out)
+    }
+
+    pub(crate) fn sources_css(
+        &self,
+        mut map: impl FnMut(&str) -> Option<String>,
+    ) -> Option<String> {
         let sources: Vec<_> = self.sources.iter().filter_map(|url| map(url)).collect();
         if sources.is_empty() {
             return None;
         }
-        let mut out = String::from("@font-face{font-family:");
-        self.family.as_ref()?.css(&mut out);
-        out.push_str(";src:");
+        let mut out = String::from(";src:");
         for (index, src) in sources.iter().enumerate() {
             if index != 0 {
                 out.push(',');
@@ -173,6 +205,7 @@ impl Face {
 
 enum Declaration {
     Family(FamilyList, bool),
+    Appearance(usize, String, bool),
     FaceFamily(Family),
     Sources(Vec<String>),
     Descriptor(String, String),
@@ -198,6 +231,30 @@ impl<'i> DeclarationParser<'i> for Body {
                 let families = family_list(input)?;
                 Ok(Declaration::Family(
                     families,
+                    input.try_parse(parse_important).is_ok(),
+                ))
+            }
+            (Self::Style, "font-weight" | "font-style") => {
+                let index = usize::from(name == "font-style");
+                let value = match input.next()?.clone() {
+                    Token::Ident(value) => match (index, value.to_ascii_lowercase().as_str()) {
+                        (_, "inherit" | "unset") => "inherit".to_owned(),
+                        (_, "normal" | "initial") => "normal".to_owned(),
+                        (0, "bold") => "bold".to_owned(),
+                        (1, "italic") => "italic".to_owned(),
+                        (1, "oblique") => "oblique".to_owned(),
+                        _ => return Err(input.new_custom_error(())),
+                    },
+                    Token::Number { value, .. }
+                        if index == 0 && (1.0..=1000.0).contains(&value) =>
+                    {
+                        value.to_string()
+                    }
+                    _ => return Err(input.new_custom_error(())),
+                };
+                Ok(Declaration::Appearance(
+                    index,
+                    value,
                     input.try_parse(parse_important).is_ok(),
                 ))
             }
@@ -265,16 +322,30 @@ impl<'i> RuleBodyItemParser<'i, Declaration, ()> for Body {
     }
 }
 
-pub(crate) fn declarations(input: &mut Parser<'_, '_>) -> Option<(FamilyList, bool)> {
-    let mut family = None::<(_, bool)>;
-    for declaration in RuleBodyParser::new(input, &mut Body::Style).flatten() {
-        if let Declaration::Family(list, important) = declaration {
-            if important || family.as_ref().is_none_or(|(_, previous)| !previous) {
-                family = Some((list, important));
-            }
+#[derive(Default)]
+pub(crate) struct Declarations {
+    pub(crate) family: Option<(FamilyList, bool)>,
+    pub(crate) appearance: [Option<(String, bool)>; 2],
+}
+
+pub(crate) fn declarations(input: &mut Parser<'_, '_>) -> Option<Declarations> {
+    fn set<T>(slot: &mut Option<(T, bool)>, value: T, important: bool) {
+        if important || slot.as_ref().is_none_or(|(_, previous)| !previous) {
+            *slot = Some((value, important));
         }
     }
-    family
+    let mut declarations = Declarations::default();
+    for declaration in RuleBodyParser::new(input, &mut Body::Style).flatten() {
+        match declaration {
+            Declaration::Family(list, important) => set(&mut declarations.family, list, important),
+            Declaration::Appearance(index, value, important) => {
+                set(&mut declarations.appearance[index], value, important);
+            }
+            _ => {}
+        }
+    }
+    (declarations.family.is_some() || declarations.appearance.iter().any(Option::is_some))
+        .then_some(declarations)
 }
 
 pub(crate) enum FontRule {
@@ -336,7 +407,7 @@ impl<'i> AtRuleParser<'i> for Sheet {
                 Declaration::FaceFamily(family) => face.family = Some(family),
                 Declaration::Sources(sources) => face.sources = sources,
                 Declaration::Descriptor(name, value) => face.descriptors.push((name, value)),
-                Declaration::Family(..) => unreachable!(),
+                Declaration::Family(..) | Declaration::Appearance(..) => unreachable!(),
             }
         }
         if face.family.is_none() || face.sources.is_empty() {

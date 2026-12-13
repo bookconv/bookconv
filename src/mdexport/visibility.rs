@@ -301,7 +301,7 @@ struct Rule {
     list_marker: Option<(list_style::Marker, bool)>,
     pagination: pagination::Declarations,
     capitalization: capitalization::Declarations,
-    font: Option<Arc<(fonts::FamilyList, bool)>>,
+    font: Option<Arc<fonts::Declarations>>,
 }
 
 pub(crate) struct Sheet(Vec<Rule>);
@@ -564,25 +564,36 @@ pub(crate) fn capitalization<'a>(
     settings.map(|setting| setting.map(|(_, value)| value))
 }
 
-pub(crate) fn font_family<'a>(
+pub(crate) fn font_style<'a>(
     node: Node<'_, '_>,
     sheets: impl Iterator<Item = &'a Sheet>,
-) -> Option<fonts::FamilyList> {
+) -> (Option<fonts::FamilyList>, [Option<String>; 2]) {
     let mut family = None;
+    let mut appearance = [None, None];
+    let mut apply = |style: &fonts::Declarations, inline, specificity| {
+        if let Some((value, important)) = &style.family {
+            cascade(&mut family, value.clone(), *important, inline, specificity);
+        }
+        for (slot, value) in appearance.iter_mut().zip(&style.appearance) {
+            if let Some((value, important)) = value {
+                cascade(slot, value.clone(), *important, inline, specificity);
+            }
+        }
+    };
     for rule in sheets.flat_map(|sheet| &sheet.0) {
-        if let Some((value, important)) = rule.font.as_deref() {
+        if let Some(style) = rule.font.as_deref() {
             if rule.selector.matches(node, rule.selector.compounds.len() - 1, &mut 256) {
-                cascade(&mut family, value.clone(), *important, false, rule.selector.specificity);
+                apply(style, false, rule.selector.specificity);
             }
         }
     }
     if let Some(css) = node.attribute("style") {
         let mut input = ParserInput::new(css);
-        if let Some((value, important)) = fonts::declarations(&mut Parser::new(&mut input)) {
-            cascade(&mut family, value, important, true, [0; 3]);
+        if let Some(style) = fonts::declarations(&mut Parser::new(&mut input)) {
+            apply(&style, true, [0; 3]);
         }
     }
-    family.map(|(_, value)| value)
+    (family.map(|(_, value)| value), appearance.map(|value| value.map(|(_, value)| value)))
 }
 
 pub(crate) fn page_breaks<'a>(
