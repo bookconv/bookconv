@@ -1,0 +1,34 @@
+{
+  "baseline_commit": "83c0a5f67c1958b5f60f04c84e30037515da2377",
+  "baseline_build_commit": "6a7d9e02d20e10bf2cc2884340a47e130a08c306",
+  "candidate_commit": "20fbac4c1170d4274ce9d6a0eaffab3d3e922a71",
+  "baseline_binary_sha256": "5c349fa3e4b398bc1630387f84efa0f835aaf9540c9de3207382c5c48767fb6f",
+  "candidate_binary_sha256": "271939369c5d62c96e2746b624d2c784a4e93fa7565f460ba2793b23d1b02ba5",
+  "authored_epub_sha256": "a1988334a45f11f824150585651cc8f463d8206121ae21d67fd0849be7415e15",
+  "manifest_sha256": {
+    "corpus/manifest.csv": "0430d8e9cc769ca541b400b50d48bbc0379765087e64a532bb8370d37bc30870",
+    "bench/complex/manifest.csv": "92dc99d5ef6fed4696d2c42dd7884b53da0e9db2981f2d9e1d4620c12caf8b69"
+  },
+  "browser": "Chrome 158.0.8127.108",
+  "browser_viewport": [
+    1200,
+    800
+  ],
+  "calibre": "ebook-convert (calibre 9.20.0)",
+  "calibre_markdown_args": [
+    "--txt-output-formatting",
+    "markdown",
+    "--keep-image-references"
+  ],
+  "calibre_epub_args": [
+    "--epub-version",
+    "3",
+    "--formatting-type",
+    "markdown",
+    "--paragraph-type",
+    "off",
+    "--markdown-extensions",
+    "footnotes,tables,toc,fenced_code,attr_list,def_list"
+  ],
+  "epubcheck": "5.4.0"
+}

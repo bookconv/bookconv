@@ -1,0 +1,4 @@
+converter,visible_total,visible_kept,hidden_total,hidden_leaked,linked_note_text,linked_note_target
+baseline,12,12,11,11,true,true
+candidate,12,12,11,0,true,true
+calibre,12,12,11,0,false,false

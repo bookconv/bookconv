@@ -225,7 +225,7 @@ fn starts_with_lowercase(node: &Handle, styles: &Styles) -> bool {
     }
 }
 
-fn isolated_initial(text: &str) -> Option<char> {
+pub(crate) fn isolated_initial(text: &str) -> Option<char> {
     let mut letters = text
         .trim_start_matches(['“', '‘', '„', '‚', '«', '‹', '"', '\''])
         .chars();
