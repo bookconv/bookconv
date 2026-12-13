@@ -1,0 +1,39 @@
+{
+  "browser": "158.0.8127.108",
+  "viewport": [
+    1200,
+    800
+  ],
+  "reference": "creative commons",
+  "target": "a shared culture",
+  "readings": [
+    {
+      "file": "target/proof-kf8-conformance/baseline/cc-shared-culture.epub",
+      "member": "OEBPS/part0001.xhtml",
+      "reference": {
+        "x": 406.1875,
+        "y": 68
+      },
+      "target": {
+        "x": 574.53125,
+        "y": 114.984375
+      },
+      "offset_px": 168.34375,
+      "vertical_order": 1
+    },
+    {
+      "file": "target/proof-kf8-conformance/complex/after/cc-shared-culture.azw3.epub",
+      "member": "OEBPS/part0001.xhtml",
+      "reference": {
+        "x": 406.1875,
+        "y": 68
+      },
+      "target": {
+        "x": 574.53125,
+        "y": 114.984375
+      },
+      "offset_px": 168.34375,
+      "vertical_order": 1
+    }
+  ]
+}
