@@ -1,6 +1,7 @@
 //! Unwrap web fonts into the sfnt format used by KF8 FONT records.
 
 use flate2::{Decompress, FlushDecompress, Status};
+use std::io;
 
 const HEADER: usize = 44;
 const WOFF2_HEADER: usize = 48;
@@ -28,6 +29,45 @@ fn checksum(bytes: &[u8]) -> u32 {
     })
 }
 
+fn decompress_brotli(bytes: &[u8], size: usize, limit: usize) -> io::Result<Vec<u8>> {
+    use brotli_decompressor::{BrotliDecompressStream, BrotliResult, BrotliState, StandardAlloc};
+
+    if size > limit {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "WOFF2 tables exceed the size limit",
+        ));
+    }
+    let mut output = vec![0; size];
+    let mut available_in = bytes.len();
+    let mut input_offset = 0;
+    let mut available_out = output.len();
+    let mut output_offset = 0;
+    let mut total_out = 0;
+    let mut state = BrotliState::new(
+        StandardAlloc::default(),
+        StandardAlloc::default(),
+        StandardAlloc::default(),
+    );
+    let status = BrotliDecompressStream(
+        &mut available_in,
+        &mut input_offset,
+        bytes,
+        &mut available_out,
+        &mut output_offset,
+        &mut output,
+        &mut total_out,
+        &mut state,
+    );
+    if !matches!(status, BrotliResult::ResultSuccess) || output_offset != size {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "invalid WOFF2 table data",
+        ));
+    }
+    Ok(output)
+}
+
 pub(super) fn unpack(bytes: &[u8], limit: usize) -> Option<Vec<u8>> {
     let flavor = bytes.get(4..8)?;
     if !matches!(flavor, b"OTTO" | b"\0\x01\0\0" | b"true")
@@ -46,7 +86,10 @@ pub(super) fn unpack(bytes: &[u8], limit: usize) -> Option<Vec<u8>> {
         b"wOF2" if bytes.len() >= WOFF2_HEADER => {
             // The header size is advisory for transformed glyph tables. Check the
             // reconstructed size as well before charging it to the resource budget.
-            let sfnt = wuff::decompress_woff2(bytes).ok()?;
+            let sfnt = wuff::decompress_woff2_with_custom_brotli(bytes, &mut |data, size| {
+                Ok(decompress_brotli(data, size, limit)?)
+            })
+            .ok()?;
             return (sfnt.starts_with(flavor) && (directory_end..=limit).contains(&sfnt.len()))
                 .then_some(sfnt);
         }
@@ -129,7 +172,18 @@ pub(super) fn unpack(bytes: &[u8], limit: usize) -> Option<Vec<u8>> {
 
 #[cfg(test)]
 mod tests {
-    use super::{checksum, unpack};
+    use super::{checksum, decompress_brotli, unpack};
+
+    #[test]
+    fn brotli_output_obeys_the_callers_size_limit() {
+        // Brotli encoding of the ASCII text "font table".
+        let data = [
+            139, 4, 128, 102, 111, 110, 116, 32, 116, 97, 98, 108, 101, 3,
+        ];
+        assert_eq!(decompress_brotli(&data, 10, 10).unwrap(), b"font table");
+        assert!(decompress_brotli(&data, 10, 9).is_err());
+        assert!(decompress_brotli(&data, 9, 10).is_err());
+    }
 
     #[test]
     fn validates_font_size_and_recalculates_sfnt_checksum() {
