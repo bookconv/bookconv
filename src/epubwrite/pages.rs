@@ -30,6 +30,14 @@ fn marked(node: Node<'_, '_>) -> bool {
             || has_token(node.attribute("role"), "doc-pagebreak"))
 }
 
+pub(crate) fn marker_label(node: Node<'_, '_>) -> Option<String> {
+    if !marked(node) {
+        return None;
+    }
+    let label = label(node);
+    (!label.is_empty()).then_some(label)
+}
+
 fn body<'a, 'input>(tree: &'a roxmltree::Document<'input>) -> Option<Node<'a, 'input>> {
     tree.root_element()
         .children()
@@ -164,13 +172,9 @@ pub(super) fn collect(part: &Part) -> Pages<'_> {
     for node in body.descendants().filter(Node::is_element) {
         let id = node.attribute("id");
         let first_target = id.is_none_or(|id| !id.trim().is_empty() && visited.insert(id));
-        if !marked(node) || !first_target {
+        let Some(label) = first_target.then(|| marker_label(node)).flatten() else {
             continue;
-        }
-        let label = label(node);
-        if label.is_empty() {
-            continue;
-        }
+        };
         let fragment = match id {
             Some(id) => Cow::Borrowed(id),
             None => {

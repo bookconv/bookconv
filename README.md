@@ -125,6 +125,8 @@ Across six KF8 editions, Bookconv restored **524/524 page navigation links** wit
 
 Across three KindleGen fixtures and their standalone MOBI and AZW3 editions, Bookconv recovered **9/9 links** from binary page maps. Calibre 9.20.0 converted all nine inputs and emitted **0/9**. EPUBCheck 5.4.0 reported zero errors and warnings on all nine Bookconv outputs. [Kindle binary page map benchmark](bench/complex/README.md#kindle-binary-page-maps)
 
+On **73 EPUB → AZW3** conversions with source page lists, Bookconv wrote **15,691/15,691** print-page labels and destinations into binary PAGE records. Calibre 9.20.0 converted all 73 inputs and wrote **0** PAGE records. All 73 Bookconv files retained the ordered, resolving page links through an EPUB round trip. [AZW3 print-page benchmark](bench/azw3-export/#print-page-navigation)
+
 On the EPUBs both tools converted in the list-marker audit, Bookconv matched **7,901/7,901** Roman, alphabetic, and intentionally unmarked list items against the source. Calibre 9.20.0 matched **6,600/7,901**. Bookconv also converted the EPUB 3 specification, where Calibre exited with an error. [DOCX list numbering benchmark](bench/docx-export/#list-numbering)
 
 On nine EPUBs with typed notes, Bookconv preserved **300/300** native Word note references with matching text, type, and marker. Calibre 9.20.0 matched **32/300**. All nine Bookconv documents passed Microsoft Open XML SDK validation with zero errors. [DOCX notes comparison](bench/docx-export/#native-footnotes-and-endnotes)

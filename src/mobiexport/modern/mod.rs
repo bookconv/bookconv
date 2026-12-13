@@ -3,7 +3,8 @@
 mod css;
 
 use super::{container::Metadata, destination, index::Heading, kf8, metadata, Destination};
-use crate::epub::{parse_xml, Book};
+use crate::epub::{insert_page_anchors, parse_xml, Book};
+use crate::epubwrite::pages::marker_label;
 use crate::htmlz::{cover_id, navigation};
 use crate::util::{raster_type, xml_escape};
 use anyhow::{ensure, Context, Result};
@@ -248,15 +249,17 @@ struct Packed {
     chapters: Vec<kf8::Chapter>,
     targets: HashMap<Destination, (usize, usize)>,
     links: Vec<(usize, Destination)>,
+    page_markers: Option<Vec<(usize, String)>>,
 }
 
 impl Packed {
-    fn new() -> Self {
+    fn new(collect_page_markers: bool) -> Self {
         Self {
             text: String::new(),
             chapters: Vec::new(),
             targets: HashMap::new(),
             links: Vec::new(),
+            page_markers: collect_page_markers.then(Vec::new),
         }
     }
 
@@ -293,6 +296,12 @@ impl Packed {
         let rewritten = Rewritten::apply(source, edits);
         let start = rewritten.offset(bounds.start);
         let end = rewritten.offset(bounds.end);
+        let svg_head = svg.then(|| format!("<html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title>Illustration</title></head><body aid=\"{aid}\">"));
+        let content_start = self.text.len() + svg_head.as_ref().map_or(start, String::len);
+        let mut markers = self
+            .page_markers
+            .as_mut()
+            .filter(|_| source.contains("pagebreak"));
         self.targets
             .entry(Destination {
                 path: path.to_owned(),
@@ -302,8 +311,13 @@ impl Packed {
         for node in document.descendants().filter(Node::is_element) {
             let original = node.range().start;
             if bounds.contains(&original) {
+                let offset = rewritten.offset(original).saturating_sub(start);
+                if let Some(markers) = &mut markers {
+                    if let Some(label) = marker_label(node) {
+                        markers.push((content_start + offset, label));
+                    }
+                }
                 if let Some(id) = node.attribute("id").or_else(|| node.attribute("name")) {
-                    let offset = rewritten.offset(original).saturating_sub(start);
                     self.targets
                         .entry(Destination {
                             path: path.to_owned(),
@@ -314,8 +328,8 @@ impl Packed {
             }
         }
         let chapter_start = self.text.len();
-        if svg {
-            self.text.push_str(&format!("<html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title>Illustration</title></head><body aid=\"{aid}\">"));
+        if let Some(head) = svg_head {
+            self.text.push_str(&head);
         } else {
             self.text.push_str(&rewritten.text[..start]);
         }
@@ -417,14 +431,33 @@ pub(super) fn export(input: &Path, output: &Path) -> Result<String> {
         metadata.push((201, number.to_be_bytes().to_vec()));
         metadata.push((203, 0u32.to_be_bytes().to_vec()));
     }
-    let mut packed = Packed::new();
+    let mut print_pages = book.print_pages();
+    let text_points = book.page_text_points(&print_pages);
+    let mut packed = Packed::new(print_pages.is_empty());
     for path in &paths {
         let bytes = book.read_bytes_limited(path, MEMBER_LIMIT)?;
+        let source = crate::plain::decode(&bytes)?;
+        let source = match text_points.get(path) {
+            Some(points) => insert_page_anchors(&source, path, points, &mut print_pages),
+            None => source,
+        };
         packed
-            .add(&crate::plain::decode(&bytes)?, path, &assets, &pages)
+            .add(&source, path, &assets, &pages)
             .with_context(|| format!("cannot convert EPUB chapter {path}"))?;
     }
     packed.finish_links();
+
+    let mut native_pages = packed.page_markers.take().unwrap_or_else(|| {
+        print_pages
+            .into_iter()
+            .filter_map(|page| {
+                // A missing fragment must not redirect a print page to the chapter start.
+                let &(chapter, offset) = packed.targets.get(&page.target)?;
+                Some((packed.chapters[chapter].insert + offset, page.label))
+            })
+            .collect()
+    });
+    native_pages.sort_by_key(|(offset, _)| *offset);
 
     let mut headings = Vec::new();
     let mut destinations = Vec::new();
@@ -484,6 +517,7 @@ pub(super) fn export(input: &Path, output: &Path) -> Result<String> {
             flow_starts: &starts,
             headings: &headings,
             destinations: &destinations,
+            pages: &native_pages,
             resources: &assets.resources,
         },
         Metadata {
