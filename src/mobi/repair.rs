@@ -544,8 +544,12 @@ mod tests {
         );
         let tree = crate::epub::parse_xml(&xhtml).unwrap();
         for id in ["alternate", "default", "diagram"] {
-            let mut targets = tree.descendants().filter(|node| node.attribute("id") == Some(id));
-            assert!(targets.next().is_some_and(|node| node.has_tag_name((super::XHTML, "span"))));
+            let mut targets = tree
+                .descendants()
+                .filter(|node| node.attribute("id") == Some(id));
+            assert!(targets
+                .next()
+                .is_some_and(|node| node.has_tag_name((super::XHTML, "span"))));
             assert!(targets.next().is_none());
         }
         assert!(xhtml.contains(r#"<p id="caption">Fallback caption</p>"#));
