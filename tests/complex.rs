@@ -600,3 +600,39 @@ fn reading_direction_roundtrips_across_markdown_heading_splits() {
         );
     }
 }
+
+#[test]
+fn vertical_writing_follows_the_active_stylesheet_and_keeps_local_exceptions() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("vertical.epub");
+    let markdown = dir.path().join("vertical.md");
+    let output = dir.path().join("rebuilt.epub");
+    let vertical = page(
+        r#"<h1>第一章</h1><p>縦に読む<span class="number">42</span>行です。</p><h1>第二章</h1><p class="horizontal" style="writing-mode:vertical-lr">Horizontal exception.</p>"#,
+    ).replace(
+        "</head>",
+        r#"<link rel="stylesheet" href="img/vertical.css"/><link rel="alternate stylesheet" title="horizontal" href="img/alternate.css"/></head>"#,
+    );
+    let styles = b"html { -epub-writing-mode: vertical-rl; text-orientation: upright }
+        .number { -epub-text-combine: horizontal }
+        p.horizontal { writing-mode: horizontal-tb !important }";
+    write_epub(
+        &source,
+        &[
+            ("sample.xhtml", "application/xhtml+xml", vertical.as_bytes()),
+            ("img/vertical.css", "text/css", styles),
+            ("img/alternate.css", "text/css", b"html { writing-mode: horizontal-tb !important }"),
+        ],
+    );
+    convert_file(&source, &markdown, &Options::default()).unwrap();
+    let md = std::fs::read_to_string(&markdown).unwrap();
+    assert!(md.contains("bookconv:writing=writing-mode:vertical-rl;text-orientation:upright;"));
+    assert!(md.contains("# 第一章") && md.contains("# 第二章"));
+    convert_file(&markdown, &output, &Options::default()).unwrap();
+    let (chapters, _) = read_epub(&output);
+    assert_sound(&chapters);
+    assert_eq!(chapters.len(), 2);
+    assert!(chapters.iter().all(|(_, html)| html.contains("writing-mode:vertical-rl;text-orientation:upright;")));
+    assert!(chapters[0].1.contains("text-combine-upright:all!important;"));
+    assert!(chapters[1].1.contains("writing-mode:horizontal-tb!important;"));
+}

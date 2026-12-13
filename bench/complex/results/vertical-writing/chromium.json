@@ -1,0 +1,107 @@
+[
+  {
+    "browser": "158.0.8127.108",
+    "source": "horizontally-scrollable-emakimono.epub",
+    "matched_text_blocks": 7,
+    "source_combined_groups": 1,
+    "outputs": [
+      {
+        "file": "horizontally-scrollable-emakimono.epub",
+        "same_direction": 7,
+        "matched_combined_groups": 1,
+        "tool": "bookconv"
+      },
+      {
+        "file": "horizontally-scrollable-emakimono.epub",
+        "same_direction": 0,
+        "matched_combined_groups": 0,
+        "tool": "calibre"
+      }
+    ],
+    "source_sha256": "579e951eb3354c3ce3af83a9ed2768cd4e2c63d424b5749a7bfb7173fe2bd849"
+  },
+  {
+    "browser": "158.0.8127.108",
+    "source": "kusamakura-japanese-vertical-writing.epub",
+    "matched_text_blocks": 934,
+    "source_combined_groups": 25,
+    "outputs": [
+      {
+        "file": "kusamakura-japanese-vertical-writing.epub",
+        "same_direction": 934,
+        "matched_combined_groups": 25,
+        "tool": "bookconv"
+      },
+      {
+        "file": "kusamakura-japanese-vertical-writing.epub",
+        "same_direction": 0,
+        "matched_combined_groups": 0,
+        "tool": "calibre"
+      }
+    ],
+    "source_sha256": "6d4d4ed5eda3f612e3263c54fa0f74ccfa87260f43e81bb58ea658636e52eeb7"
+  },
+  {
+    "browser": "158.0.8127.108",
+    "source": "kusamakura-preview-embedded.epub",
+    "matched_text_blocks": 934,
+    "source_combined_groups": 25,
+    "outputs": [
+      {
+        "file": "kusamakura-preview-embedded.epub",
+        "same_direction": 934,
+        "matched_combined_groups": 25,
+        "tool": "bookconv"
+      },
+      {
+        "file": "kusamakura-preview-embedded.epub",
+        "same_direction": 0,
+        "matched_combined_groups": 0,
+        "tool": "calibre"
+      }
+    ],
+    "source_sha256": "3264675235acced8188969b55ba419f7355c4db61725a3cf2bf1470d2eb99dbe"
+  },
+  {
+    "browser": "158.0.8127.108",
+    "source": "kusamakura-preview.epub",
+    "matched_text_blocks": 36,
+    "source_combined_groups": 6,
+    "outputs": [
+      {
+        "file": "kusamakura-preview.epub",
+        "same_direction": 36,
+        "matched_combined_groups": 6,
+        "tool": "bookconv"
+      },
+      {
+        "file": "kusamakura-preview.epub",
+        "same_direction": 0,
+        "matched_combined_groups": 0,
+        "tool": "calibre"
+      }
+    ],
+    "source_sha256": "805582bc9680a92deef0bcfef218f5ed91b93c9a686db68c8b7431d97fc37a3b"
+  },
+  {
+    "browser": "158.0.8127.108",
+    "source": "mymedia_lite.epub",
+    "matched_text_blocks": 60,
+    "source_combined_groups": 4,
+    "outputs": [
+      {
+        "file": "mymedia_lite.epub",
+        "same_direction": 60,
+        "matched_combined_groups": 4,
+        "tool": "bookconv"
+      },
+      {
+        "file": "mymedia_lite.epub",
+        "same_direction": 0,
+        "matched_combined_groups": 0,
+        "tool": "calibre"
+      }
+    ],
+    "source_sha256": "6623732b1aa7cefed26e2db95f7ac14c80360b99d328ed927b93548a96990c62"
+  }
+]

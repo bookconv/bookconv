@@ -1,6 +1,6 @@
 //! EPUB reading: container, package document, spine, and Markdown export.
 
-use crate::mdexport::visibility;
+use crate::mdexport::{visibility, writing};
 use crate::mdexport::{converter, strip_non_content, yaml_string, Backgrounds, Prep, Styles};
 use crate::util::{page_progression, resolve, text_direction};
 use anyhow::{anyhow, bail, Context, Result};
@@ -422,11 +422,13 @@ impl Book {
                 .map(|(p, body)| (p.as_str(), body.as_ref())),
         );
         let visible: Vec<_> = chapters.iter().zip(&texts).map(|(path, html)| {
-            let hidden_sheet = prep.linked_css(html).any(|href| {
-                visibility_sheets.get(&resolve(path, &href)).is_some_and(visibility::Sheet::hides_content)
+            let relevant_sheet = prep.linked_css(html).any(|href| {
+                visibility_sheets.get(&resolve(path, &href)).is_some_and(|sheet| sheet.hides_content() || sheet.sets_writing())
             });
-            if !hidden_sheet && !visibility::might_hide(html) && !crate::mdexport::verse::might_contain(html) {
-                return std::borrow::Cow::Borrowed(html.as_str());
+            if !relevant_sheet && !visibility::might_hide(html) && !crate::mdexport::verse::might_contain(html)
+                && !writing::might_contain(html)
+            {
+                return (std::borrow::Cow::Borrowed(html.as_str()), writing::Layout::default());
             }
             visibility::prepare(html, &visibility_sheets, |href| resolve(path, href),
                 |id| links.slug(path, id).is_some())
@@ -437,7 +439,7 @@ impl Book {
             .collect();
         let mut inline_images = Vec::new();
         let mut next_svg = 0;
-        let illustrated: Vec<_> = chapters.iter().zip(&visible).map(|(path, html)| {
+        let illustrated: Vec<_> = chapters.iter().zip(&visible).map(|(path, (html, _))| {
             crate::svg_bundle::extract_inline(html, path, |asset, limit| {
                 if !embedded_resources.contains(asset) {
                     return None;
@@ -457,7 +459,7 @@ impl Book {
             })
         }).collect();
         let changed = |chapter: &std::borrow::Cow<'_, str>| matches!(chapter, std::borrow::Cow::Owned(_));
-        let bodies = if visible.iter().any(changed) || illustrated.iter().any(changed) {
+        let bodies = if visible.iter().any(|(html, _)| changed(html)) || illustrated.iter().any(changed) {
             let bodies: Vec<_> = illustrated.iter().map(|html| strip_non_content(body_of(html))).collect();
             links = prep.links(chapters.iter().zip(&bodies).map(|(path, body)| (path.as_str(), body.as_ref())));
             bodies
@@ -475,6 +477,7 @@ impl Book {
 
         let mut next_chapter = 0;
         let mut direction = None;
+        let mut writing = writing::Layout::default();
         for (path, is_chapter) in &reading_order {
             if !*is_chapter {
                 // A page that is only an image keeps its place in the book.
@@ -494,10 +497,12 @@ impl Book {
                     }
                 };
                 write_direction_change(&mut out, &mut direction, None);
+                write_writing_change(&mut out, &mut writing, writing::Layout::default());
                 out.push_str(&format!("![]({images_dir}/{name})\n\n"));
                 continue;
             }
             let (html, body) = (&texts[next_chapter], &bodies[next_chapter]);
+            let layout = visible[next_chapter].1;
             next_chapter += 1;
             let mut backgrounds = Backgrounds::default();
             for href in prep.linked_css(html) {
@@ -540,6 +545,7 @@ impl Book {
                 continue;
             }
             write_direction_change(&mut out, &mut direction, document_direction(html));
+            write_writing_change(&mut out, &mut writing, layout);
             if let Some(a) = anchor {
                 out.push_str(&a);
                 out.push_str("\n\n");
@@ -625,6 +631,13 @@ fn write_direction_change(out: &mut String, active: &mut Option<&str>, next: Opt
     if *active != next {
         *active = next;
         out.push_str(&format!("<!-- bookconv:dir={} -->\n\n", next.unwrap_or("default")));
+    }
+}
+
+fn write_writing_change(out: &mut String, active: &mut writing::Layout, next: writing::Layout) {
+    if *active != next {
+        *active = next;
+        out.push_str(&format!("<!-- bookconv:writing={} -->\n\n", next.css()));
     }
 }
 

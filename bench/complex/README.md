@@ -130,11 +130,27 @@ Bookconv records EPUB spine progression in the Markdown `page-progression-direct
 | Paired Hebrew and Arabic text blocks with the source's computed Chromium direction | 255/255 | 0/255 |
 | Converted books with zero EPUBCheck errors and warnings | 10/10 | 0/9 |
 
-The ten inputs are the complex-corpus books with explicit spine progression. The word audit compares occurrences under inherited XHTML direction in the Hebrew and Arabic books. Both converters retained all the scored words. Chromium paired text blocks with identical whitespace-normalized text in both outputs and checked their computed CSS direction. The browser run covers text direction in those two books. CSS vertical writing and device page-turn behavior remain untested through Markdown. [Chromium measurements](results/reading-direction/chromium.json) · [EPUBCheck results](results/reading-direction/epubcheck.csv)
+The ten inputs are the complex-corpus books with explicit spine progression. The word audit compares occurrences under inherited XHTML direction in the Hebrew and Arabic books. Both converters retained all the scored words. Chromium paired text blocks with identical whitespace-normalized text in both outputs and checked their computed CSS direction. The browser run covers text direction in those two books. The separate [vertical-writing comparison](#vertical-japanese-through-markdown) covers CSS writing modes. Device page turns remain untested. [Chromium measurements](results/reading-direction/chromium.json) · [EPUBCheck results](results/reading-direction/epubcheck.csv)
 
 The JPEG-spine *Haruko* edition failed in Calibre's Markdown export with an empty-spine error. Bookconv completed all 347 available corpus round trips, and the other 337 matched the previous Markdown bytes and every rebuilt EPUB entry after normalization of the OPF modification timestamp. [Input coverage and package comparisons](results/reading-direction/corpus.csv) · [Versions and Calibre options](results/reading-direction/run.json)
 
 To reproduce, use the same round-trip commands as in [Tables through Markdown](#tables-through-markdown). Run `python3 -B bench/complex/audit_direction.py SOURCE_DIR BOOKCONV_DIR CALIBRE_DIR` on the ten inputs. For either Hebrew or Arabic sample, run `node bench/complex/render_direction.mjs SOURCE.epub BOOKCONV.epub CALIBRE.epub` after installing Chrome and running `npm --prefix web ci`.
+
+### Vertical Japanese through Markdown
+
+Bookconv reads the default screen stylesheet and inline declarations for CSS writing mode, text orientation, and upright text combination. It resolves matching rules in cascade order, including important declarations and legacy EPUB aliases. It records the document settings in a Markdown layout comment and preserves scoped values on supported local HTML blocks and spans. The EPUB writer opens the layout scope again at heading-based splits. An authored regression fixture checks an alternate stylesheet, a horizontal paragraph inside a vertical chapter, and upright inline digits. [CSS Writing Modes](https://www.w3.org/TR/css-writing-modes/) · [EPUB prefixed CSS properties](https://www.w3.org/TR/epub-33/#sec-css-prefixed-writing-modes)
+
+| Chromium measurement on five Japanese EPUBs | Bookconv | Calibre 9.20.0 |
+| --- | ---: | ---: |
+| Paired text blocks with the original vertical writing mode | 1,971/1,971 | 0/1,971 |
+| Inline groups with the source's upright text combination | 61/61 | 0/61 |
+| Completed Markdown round trips | 5/5 | 5/5 |
+
+The sample includes three *Kusamakura* editions, the horizontally scrollable emaki, and *My Media Lite*. Chromium paired paragraphs and headings whose whitespace-normalized text occurred in both outputs, then compared their computed writing modes. It compared upright inline groups by text and occurrence count. The audit uses a temporary copy of each source with the EPUB aliases translated to the CSS names supported by Chromium. The comparison measures CSS writing behavior and leaves exact pagination and typography unverified. [Per-book Chromium results and hashes](results/vertical-writing/chromium.json) · [Run metadata](results/vertical-writing/run.json)
+
+All five changed Bookconv EPUBs passed EPUBCheck 5.4.0 with zero errors or warnings. All 347 available books completed the round trip. The other 342 matched the previous Markdown and every EPUB archive entry after normalizing the OPF modification timestamp. [Corpus comparison](results/vertical-writing/corpus.csv) · [EPUBCheck results](results/vertical-writing/epubcheck.csv)
+
+To reproduce, use the [Markdown round-trip procedure](#tables-through-markdown) with the five books listed in the Chromium results. After installing Chrome and running `npm --prefix web ci`, invoke `node bench/complex/render_direction.mjs --writing-mode SOURCE.epub BOOKCONV.epub CALIBRE.epub` for each book.
 
 ### MathML and ruby through Markdown
 
@@ -371,6 +387,6 @@ The two pinned Wikisource exports were unavailable in the latest run. The earlie
 
 The [known-answer fixture](fixtures/known-answer.md) records what Bookconv produces today. Unlabelled layout tables can be flattened into reading-order blocks. The table audit measures data tables, captions, cell spans and table images.
 
-The standalone SVG comparison covers three pages. The inline illustration comparison covers twelve figures in one book. The Markdown corpus still has open rendering gaps for full fixed-layout books, embedded fonts outside the tested SVG pages, CSS vertical writing, narrated playback, and scripted interactivity.
+The standalone SVG comparison covers three pages. The inline illustration comparison covers twelve figures in one book. The Markdown corpus still has open rendering gaps for full fixed-layout books, embedded fonts outside the tested SVG pages, alternate writing-mode themes, narrated playback, and scripted interactivity.
 
 The retention figures count letters and words without regard to order, so they detect lost text, not misplaced text.

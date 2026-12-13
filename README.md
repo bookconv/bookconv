@@ -141,6 +141,8 @@ Across **47 complex EPUB → Markdown → EPUB** round trips, Bookconv preserved
 
 Bookconv preserved **10/10** right-to-left EPUB spine settings through Markdown. Calibre preserved **0/9** on its successful conversions. Chromium confirmed the original text direction for **255/255** paired Hebrew and Arabic blocks from Bookconv and **0/255** from Calibre. [Reading-direction benchmark](bench/complex/README.md#reading-direction-through-markdown)
 
+On **five Japanese EPUBs** rebuilt through Markdown, Bookconv preserved the source’s vertical writing mode in **1,971/1,971** paired Chromium text blocks and kept **61/61** upright inline groups. Calibre matched **0** on both measures. All five Bookconv outputs passed EPUBCheck with zero errors or warnings. [Vertical-writing benchmark](bench/complex/README.md#vertical-japanese-through-markdown)
+
 The complex-layout audit produced clean EPUBCheck results on **47/47** EPUB → Markdown → EPUB round trips. Chromium matched every pixel in three SVG page comparisons, including a page with embedded regular and italic fonts. [Complex-layout audit](bench/complex/README.md#current-integration)
 
 For the authored SVG fixture, Bookconv kept both vector illustrations byte for byte through HTML and HTMLZ import. Both converters matched the original rendered pixels in Chromium and WebKit. Bookconv passed EPUBCheck on both inputs. [SVG fidelity and conformance](bench/html/vector/)

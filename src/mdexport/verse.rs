@@ -134,11 +134,12 @@ pub(super) fn write_opening(
     node: Node<'_, '_>,
     root: bool,
     styles: &str,
+    writing: &str,
     html: &str,
     output: &mut String,
     offset: &mut usize,
 ) {
-    if !root && styles.is_empty() {
+    if !root && styles.is_empty() && writing.is_empty() {
         return;
     }
     let open = node.range().start;
@@ -150,7 +151,7 @@ pub(super) fn write_opening(
     if root {
         output.push_str(MARKER_ATTR);
     }
-    if styles.is_empty() {
+    if styles.is_empty() && writing.is_empty() {
         return;
     }
     let style = super::escape_attr(styles);
@@ -162,8 +163,13 @@ pub(super) fn write_opening(
         output.push_str(&html[*offset..value.start]);
         // The source attribute may use either quote character.
         output.push_str(&style.replace('\'', "&#39;"));
-        *offset = value.start;
+        output.push_str(&html[value.clone()]);
+        if !writing.is_empty() {
+            output.push(';');
+            output.push_str(writing);
+        }
+        *offset = value.end;
     } else {
-        output.push_str(&format!(" style=\"{style}\""));
+        output.push_str(&format!(" style=\"{style}{writing}\""));
     }
 }
