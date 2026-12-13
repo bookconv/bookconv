@@ -17,6 +17,69 @@ fn parse_chapter(chapter: &str) -> Document<'_> {
     .unwrap()
 }
 
+#[test]
+fn azw3_round_trip_keeps_media_sources_and_caption_bytes() {
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("media.epub");
+    let kindle = dir.path().join("media.azw3");
+    let output = dir.path().join("rebuilt.epub");
+    let mut zip = ZipWriter::new(std::fs::File::create(&input).unwrap());
+    let container = br#"<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
+      <rootfiles><rootfile full-path="OPS/book.opf"/></rootfiles></container>"#;
+    let package = br#"<package xmlns="http://www.idpf.org/2007/opf" version="3.0">
+      <metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>Media</dc:title></metadata>
+      <manifest><item id="chapter" href="text/page.xhtml" media-type="application/xhtml+xml"/>
+      <item id="mp3" href="media/music.mp3" media-type="audio/mpeg"/>
+      <item id="mp4" href="media/film.mp4" media-type="video/mp4"/>
+      <item id="webm" href="media/film.webm" media-type="video/webm"/>
+      <item id="vtt" href="media/English%20CC.vtt" media-type="text/vtt"/>
+      <item id="ttml" href="media/French.xml" media-type="application/ttml+xml"/>
+      </manifest><spine><itemref idref="chapter"/></spine></package>"#;
+    let chapter = br#"<html xmlns="http://www.w3.org/1999/xhtml"><head><title>Media</title></head><body>
+      <audio controls="controls" src="../media/music.mp3"/>
+      <video controls="controls"><source src="../media/film.mp4" type="video/mp4"/>
+      <source src="../media/film.webm" type="video/webm"/>
+      <track kind="captions" srclang="en" src="../media/English%20CC.vtt"/>
+      <track kind="captions" srclang="fr" src="../media/French.xml"/></video></body></html>"#;
+    let mp3 = b"ID3\x04\0\0\0\0\0\0";
+    let mp4 = b"\0\0\0\x18ftypisom";
+    let webm = b"\x1a\x45\xdf\xa3\x01\0\0\0\0\0\0\x07\x42\x82\x84webm";
+    let captions = b"\xef\xbb\xbfWEBVTT\r\n\r\n00:00:01.000 --> 00:00:03.000\r\nLiteral kindle:embed:0001 and kindle:flow:0001?mime=image/svg+xml\r\n";
+    let ttml = br#"<tt xmlns="http://www.w3.org/ns/ttml"><body><div><p begin="0s">Bonjour</p></div></body></tt>"#;
+    for (name, bytes) in [
+        ("META-INF/container.xml", container.as_slice()),
+        ("OPS/book.opf", package.as_slice()),
+        ("OPS/text/page.xhtml", chapter.as_slice()),
+        ("OPS/media/music.mp3", mp3.as_slice()),
+        ("OPS/media/film.mp4", mp4.as_slice()),
+        ("OPS/media/film.webm", webm.as_slice()),
+        ("OPS/media/English CC.vtt", captions.as_slice()),
+        ("OPS/media/French.xml", ttml.as_slice()),
+    ] {
+        zip.start_file(name, SimpleFileOptions::default()).unwrap();
+        zip.write_all(bytes).unwrap();
+    }
+    zip.finish().unwrap();
+
+    let options = Options::default();
+    convert_file(&input, &kindle, &options).unwrap();
+    convert_file(&kindle, &output, &options).unwrap();
+    let mut epub = ZipArchive::new(std::fs::File::open(output).unwrap()).unwrap();
+    let mut markup = String::new();
+    epub.by_name("OEBPS/part0001.xhtml").unwrap().read_to_string(&mut markup).unwrap();
+    let xml = parse_chapter(&markup);
+    let sources: Vec<_> = xml.descendants()
+        .filter(|node| matches!(node.tag_name().name(), "audio" | "source" | "track"))
+        .filter_map(|node| node.attribute("src"))
+        .collect();
+    assert_eq!(sources.len(), 5);
+    for (source, expected) in sources.into_iter().zip([mp3.as_slice(), mp4, webm, captions, ttml]) {
+        let mut actual = Vec::new();
+        epub.by_name(&format!("OEBPS/{source}")).unwrap().read_to_end(&mut actual).unwrap();
+        assert_eq!(actual, expected, "{source}");
+    }
+}
+
 fn fixture(path: &Path, missing_chapter: bool, page_list: bool) {
     let file = std::fs::File::create(path).unwrap();
     let mut zip = ZipWriter::new(file);

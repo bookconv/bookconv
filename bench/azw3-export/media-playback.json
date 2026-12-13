@@ -1,0 +1,44 @@
+{
+  "chrome": "158.0.8127.108",
+  "checks": [
+    {
+      "kind": "video",
+      "selected": "mp4",
+      "advanced": true,
+      "duration_seconds": 200.298667,
+      "text_tracks": [
+        [
+          "en",
+          56
+        ],
+        [
+          "fr",
+          55
+        ]
+      ]
+    },
+    {
+      "kind": "video",
+      "selected": "webm",
+      "advanced": true,
+      "duration_seconds": 200.289,
+      "text_tracks": [
+        [
+          "en",
+          56
+        ],
+        [
+          "fr",
+          55
+        ]
+      ]
+    },
+    {
+      "kind": "audio",
+      "selected": "mp3",
+      "advanced": true,
+      "duration_seconds": 204.006688,
+      "text_tracks": []
+    }
+  ]
+}

@@ -44,6 +44,20 @@ fn font_record(bytes: &[u8]) -> Result<Vec<u8>> {
     Ok(compressor.finish()?)
 }
 
+fn media_record(payload: Vec<u8>, mime: &str) -> Option<(Vec<u8>, &'static str)> {
+    let video = mime.starts_with("video/");
+    let (_, detected) = crate::mobi::embedded_media_type(video, &payload)?;
+    if detected != mime {
+        return None;
+    }
+    let mut record = Vec::with_capacity(payload.len() + 12);
+    record.extend_from_slice(if video { b"VIDE" } else { b"AUDI" });
+    record.extend_from_slice(&12u32.to_be_bytes());
+    record.extend_from_slice(&[0; 4]);
+    record.extend(payload);
+    Some((record, detected))
+}
+
 impl Assets {
     fn read(book: &mut Book, cover: Option<&str>) -> Result<Self> {
         let mut out = Self::default();
@@ -55,7 +69,9 @@ impl Assets {
             if path.contains(':') {
                 continue;
             }
-            let flow = matches!(mime, "text/css" | "image/svg+xml");
+            let caption = matches!(mime, "text/vtt" | "application/ttml+xml");
+            let flow = caption || matches!(mime, "text/css" | "image/svg+xml");
+            let audiovisual = matches!(mime, "audio/mpeg" | "audio/mp4" | "video/mp4" | "video/webm");
             let font = mime.starts_with("font/")
                 || matches!(
                     mime,
@@ -64,13 +80,16 @@ impl Assets {
                         | "application/font-sfnt"
                         | "application/font-woff"
                 );
-            if !(flow || font || mime.starts_with("image/")) || out.urls.contains_key(&path) {
+            if !(flow || font || audiovisual || mime.starts_with("image/")) || out.urls.contains_key(&path) {
                 continue;
             }
             let mut bytes = book.read_bytes_limited(&path, MEMBER_LIMIT)?;
             total += bytes.len();
             ensure!(total <= TOTAL_LIMIT, "AZW3 resources exceed the size limit");
             if flow {
+                if caption && std::str::from_utf8(&bytes).is_err() {
+                    continue;
+                }
                 let number = kf8::base32(out.flows.len() + 1, 4);
                 out.urls
                     .insert(path.clone(), format!("kindle:flow:{number}?mime={mime}"));
@@ -99,6 +118,11 @@ impl Assets {
                     }
                     _ => continue,
                 }
+            } else if audiovisual {
+                let Some(record) = media_record(bytes, mime) else {
+                    continue;
+                };
+                record
             } else if let Some((ext, media)) = raster_type(&bytes).filter(|(ext, _)| *ext != "webp")
             {
                 debug_assert!(matches!(ext, "jpg" | "png" | "gif"));
@@ -106,7 +130,7 @@ impl Assets {
             } else {
                 continue;
             };
-            if cover == Some(path.as_str()) && !font {
+            if cover == Some(path.as_str()) && !font && !audiovisual {
                 out.cover = Some(out.resources.len() as u32);
             }
             let number = kf8::base32(out.resources.len() + 1, 4);
@@ -692,12 +716,15 @@ pub(super) fn export(input: &Path, output: &Path) -> Result<String> {
     let mut starts = vec![0];
     for (path, media, bytes) in &assets.flows {
         starts.push(packed.text.len());
-        let source = crate::plain::decode(bytes)?;
-        if media == "text/css" {
+        if matches!(media.as_str(), "text/vtt" | "application/ttml+xml") {
+            packed.text.push_str(std::str::from_utf8(bytes)?);
+        } else if media == "text/css" {
+            let source = crate::plain::decode(bytes)?;
             packed
                 .text
                 .push_str(&assets.stylesheet(path, &source));
         } else {
+            let source = crate::plain::decode(bytes)?;
             let document =
                 parse_xml(&source).with_context(|| format!("invalid EPUB SVG {path}"))?;
             let mut edits = patches(&source, &document, path, &assets, &HashMap::new());

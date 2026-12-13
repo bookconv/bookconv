@@ -1,6 +1,6 @@
 # EPUB to AZW3
 
-Bookconv writes standalone KF8 with PalmDOC compression. The writer carries across reading-order XHTML, native nested navigation, internal links, linked CSS, SVG, JPEG, PNG, GIF, and TrueType and OpenType fonts. It supports WOFF 1 wrappers and EPUB's IDPF font obfuscation. [KF8 format reference](https://wiki.mobileread.com/wiki/KF8)
+Bookconv writes standalone KF8 with PalmDOC compression. The writer carries across reading-order XHTML, native nested navigation, internal links, linked CSS, SVG, JPEG, PNG, GIF, and TrueType and OpenType fonts. It supports WOFF 1 wrappers and EPUB's IDPF font obfuscation. It also carries MP3 and MP4 audio, MP4 and WebM video, and UTF-8 WebVTT and TTML captions for EPUB round trips. [KF8 format reference](https://wiki.mobileread.com/wiki/KF8)
 
 ## Performance
 
@@ -122,6 +122,25 @@ Run the browser comparison on the pinned source EPUB and the two rebuilt edition
 
 ```sh
 python3 -B bench/azw3-export/audit_svg_spine.py SOURCE.epub PREVIOUS.epub REBUILT.epub svg-render.csv
+```
+
+### Audio, video, and captions
+
+Bookconv stores audio and video payloads in Kindle `AUDI` and `VIDE` records and carries UTF-8 captions in separate KF8 text flows. The EPUB reader restores the media types and reconnects each local HTML playback or caption reference. [Libmobi multimedia decoder](https://github.com/bfabiszewski/libmobi/blob/906274205c11944b628da1c553b255acb1af7c55/src/util.c)
+
+| Five published EPUBs through AZW3 | Bookconv | Previous Bookconv | Calibre 9.20.0 |
+| --- | ---: | ---: | ---: |
+| Byte-identical audio, video, and caption files | 13/13 | 0/13 | 0/13 |
+| Resolved HTML playback and caption references in *A Shared Culture* | 15/15 | 0/15 | 0/15 |
+
+The seven assets in *A Shared Culture* comprise one MP3 soundtrack, two video encodings, and four caption files. Libmobi independently extracted all seven from the AZW3 with matching hashes. In Chrome 158, playback time advanced for MP4, WebM, and MP3, and Chrome loaded 56 English and 55 French WebVTT cues for either video encoding. The audit checks TTML file bytes and references. It covers file preservation and browser playback after reimport. Kindle device playback and SMIL synchronization are outside its scope. [Per-file comparison and EPUBCheck results](media-roundtrips.csv) · [Chrome playback measurements](media-playback.json)
+
+The other four EPUBs contribute six audio files from their media overlays. Across all five rebuilt EPUBs, EPUBCheck 5.4.0 reported zero errors, with the original `epub:trigger` deprecation in *A Shared Culture*. All 342 other AZW3 exports in the 347-input run matched the previous release byte for byte. The Calibre comparison uses the settings from the complex round-trip benchmark above. [Export regression results](media-regression.csv)
+
+```sh
+bookconv convert SOURCE.epub OUTPUT.azw3
+bookconv convert OUTPUT.azw3 REBUILT.epub
+python3 -B bench/azw3-export/audit_media.py SOURCE.epub REBUILT.epub
 ```
 
 ## Reproduce

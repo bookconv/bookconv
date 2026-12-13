@@ -1,0 +1,16 @@
+file,source_sha256,converter,source_media,matching_media,source_references,matching_references,bookconv_epubcheck_errors,bookconv_epubcheck_warnings
+cc-shared-culture.epub,7bec3acf5ca153fd8a3b8bba50549c5cde3cb617ddd74c1d3b26fbc5eb9eebdf,bookconv,7,7,15,15,0,1
+cc-shared-culture.epub,7bec3acf5ca153fd8a3b8bba50549c5cde3cb617ddd74c1d3b26fbc5eb9eebdf,previous_bookconv,7,0,15,0,,
+cc-shared-culture.epub,7bec3acf5ca153fd8a3b8bba50549c5cde3cb617ddd74c1d3b26fbc5eb9eebdf,calibre,7,0,15,0,,
+kusamakura-japanese-vertical-writing.epub,6d4d4ed5eda3f612e3263c54fa0f74ccfa87260f43e81bb58ea658636e52eeb7,bookconv,2,2,0,0,0,0
+kusamakura-japanese-vertical-writing.epub,6d4d4ed5eda3f612e3263c54fa0f74ccfa87260f43e81bb58ea658636e52eeb7,previous_bookconv,2,0,0,0,,
+kusamakura-japanese-vertical-writing.epub,6d4d4ed5eda3f612e3263c54fa0f74ccfa87260f43e81bb58ea658636e52eeb7,calibre,2,0,0,0,,
+kusamakura-preview-embedded.epub,3264675235acced8188969b55ba419f7355c4db61725a3cf2bf1470d2eb99dbe,bookconv,2,2,0,0,0,0
+kusamakura-preview-embedded.epub,3264675235acced8188969b55ba419f7355c4db61725a3cf2bf1470d2eb99dbe,previous_bookconv,2,0,0,0,,
+kusamakura-preview-embedded.epub,3264675235acced8188969b55ba419f7355c4db61725a3cf2bf1470d2eb99dbe,calibre,2,0,0,0,,
+kusamakura-preview.epub,805582bc9680a92deef0bcfef218f5ed91b93c9a686db68c8b7431d97fc37a3b,bookconv,1,1,0,0,0,0
+kusamakura-preview.epub,805582bc9680a92deef0bcfef218f5ed91b93c9a686db68c8b7431d97fc37a3b,previous_bookconv,1,0,0,0,,
+kusamakura-preview.epub,805582bc9680a92deef0bcfef218f5ed91b93c9a686db68c8b7431d97fc37a3b,calibre,1,0,0,0,,
+moby-dick-mo.epub,749a9de094c26bc79351722a2bf320845dc5f6af2d5bf41a96d720d723b29a4c,bookconv,1,1,0,0,0,0
+moby-dick-mo.epub,749a9de094c26bc79351722a2bf320845dc5f6af2d5bf41a96d720d723b29a4c,previous_bookconv,1,0,0,0,,
+moby-dick-mo.epub,749a9de094c26bc79351722a2bf320845dc5f6af2d5bf41a96d720d723b29a4c,calibre,1,0,0,0,,

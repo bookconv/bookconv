@@ -763,11 +763,37 @@ pub(super) fn build(c: &Container, main: &Header, h: &Header) -> Result<Publicat
         .skip(1)
         .map(|f| String::from_utf8_lossy(f).into_owned())
         .collect();
-    for text in decoded_parts.iter().chain(decoded_flows.iter()) {
+    let caption_type = |flow: &str| {
+        let flow = flow.trim_start_matches('\u{feff}');
+        if flow.strip_prefix("WEBVTT").is_some_and(|rest| {
+            rest.is_empty() || rest.starts_with([' ', '\t', '\r', '\n'])
+        }) {
+            return Some("vtt");
+        }
+        const NAMESPACES: [&str; 2] = ["http://www.w3.org/ns/ttml", "http://www.w3.org/2006/04/ttaf1"];
+        if NAMESPACES.iter().any(|ns| flow.contains(ns)) {
+            let doc = crate::epub::parse_xml(flow).ok()?;
+            let root = doc.root_element();
+            if root.tag_name().name() == "tt" && root.tag_name().namespace().is_some_and(|ns| NAMESPACES.contains(&ns)) {
+                return Some("ttml");
+            }
+        }
+        None
+    };
+    let caption_types: Vec<_> = decoded_flows.iter().map(|flow| caption_type(flow)).collect();
+    // Caption cue text is opaque, including strings that resemble Kindle links.
+    let other_flows = decoded_flows.iter().zip(&caption_types)
+        .filter_map(|(flow, caption)| caption.is_none().then_some(flow));
+    for text in decoded_parts.iter().chain(other_flows) {
         for m in flow_re.captures_iter(text) {
             let i = b32(&m[1]);
             if let (Some(slot), Some(mime)) = (flow_ext.get_mut(i), m.get(2)) {
-                *slot = Some(if mime.as_str().contains("svg") { "svg" } else { "css" });
+                *slot = Some(match mime.as_str() {
+                    "text/vtt" => "vtt",
+                    "application/ttml+xml" => "ttml",
+                    mime if mime.contains("svg") => "svg",
+                    _ => "css",
+                });
             }
         }
     }
@@ -775,8 +801,13 @@ pub(super) fn build(c: &Container, main: &Header, h: &Header) -> Result<Publicat
         if i == 0 || i >= flows.len() {
             return None;
         }
-        let ext = flow_ext[i].unwrap_or_else(|| {
-            if decoded_flows[i - 1].trim_start().starts_with('<') { "svg" } else { "css" }
+        let ext = flow_ext[i].or(caption_types[i - 1]).unwrap_or_else(|| {
+            let flow = &decoded_flows[i - 1];
+            if flow.trim_start().starts_with('<') {
+                "svg"
+            } else {
+                "css"
+            }
         });
         Some(format!("flow{i:04}.{ext}"))
     };
@@ -845,10 +876,18 @@ pub(super) fn build(c: &Container, main: &Header, h: &Header) -> Result<Publicat
         .enumerate()
         .filter_map(|(i, f)| {
             let name = flow_name(i + 1)?;
-            let media_type = if name.ends_with(".svg") { "image/svg+xml" } else { "text/css" };
+            let (media_type, content) = if name.ends_with(".vtt") {
+                ("text/vtt", f.clone())
+            } else if name.ends_with(".ttml") {
+                ("application/ttml+xml", f.clone())
+            } else if name.ends_with(".svg") {
+                ("image/svg+xml", rewrite(f, false))
+            } else {
+                ("text/css", rewrite(f, false))
+            };
             Some(Style {
                 name,
-                content: rewrite(f, false),
+                content,
                 media_type,
             })
         })
