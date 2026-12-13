@@ -1,0 +1,11 @@
+input,sample,source_face,bookconv_face,calibre_face
+wasteland-otf-woff2,bold,OldStandardTT-Bold,OldStandardTT-Bold,
+wasteland-otf-woff2,regular,OldStandardTT-Regular,OldStandardTT-Regular,
+wasteland-otf-woff2,italic,OldStandardTT-Italic,OldStandardTT-Italic,
+wasteland-otf-woff2-obf,bold,OldStandardTT-Bold,OldStandardTT-Bold,
+wasteland-otf-woff2-obf,regular,OldStandardTT-Regular,OldStandardTT-Regular,
+wasteland-otf-woff2-obf,italic,OldStandardTT-Italic,OldStandardTT-Italic,
+accessible_epub_3-woff2,heading,FreeSansBold,FreeSansBold,
+accessible_epub_3-woff2,code,UbuntuMono-Regular,UbuntuMono-Regular,
+accessible_epub_3-woff2-obf,heading,FreeSansBold,FreeSansBold,
+accessible_epub_3-woff2-obf,code,UbuntuMono-Regular,UbuntuMono-Regular,

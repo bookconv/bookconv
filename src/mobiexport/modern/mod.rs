@@ -80,6 +80,7 @@ impl Assets {
                         | "application/x-font-ttf"
                         | "application/font-sfnt"
                         | "application/font-woff"
+                        | "application/font-woff2"
                 );
             if !(flow || font || audiovisual || mime.starts_with("image/")) || out.urls.contains_key(&path) {
                 continue;
@@ -103,7 +104,7 @@ impl Assets {
                 if !book.restore_font(&path, &mut bytes) {
                     continue;
                 }
-                if bytes.starts_with(b"wOFF") {
+                if matches!(bytes.get(..4), Some(b"wOFF" | b"wOF2")) {
                     let limit = MEMBER_LIMIT.min(TOTAL_LIMIT - total + bytes.len());
                     let Some(sfnt) = woff::unpack(&bytes, limit) else {
                         continue;

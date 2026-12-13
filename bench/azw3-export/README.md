@@ -1,6 +1,6 @@
 # EPUB to AZW3
 
-Bookconv writes standalone KF8 with PalmDOC compression. The writer carries across reading-order XHTML, native nested navigation, internal links, linked CSS, SVG, JPEG, PNG, GIF, and TrueType and OpenType fonts. It supports WOFF 1 wrappers and EPUB's IDPF font obfuscation. It also carries MP3 and MP4 audio, MP4 and WebM video, and UTF-8 WebVTT and TTML captions for EPUB round trips. [KF8 format reference](https://wiki.mobileread.com/wiki/KF8)
+Bookconv writes standalone KF8 with PalmDOC compression. The writer carries across reading-order XHTML, native nested navigation, internal links, linked CSS, SVG, JPEG, PNG, GIF, and TrueType and OpenType fonts. It supports WOFF 1 and WOFF2 wrappers and EPUB's IDPF font obfuscation. It also carries MP3 and MP4 audio, MP4 and WebM video, and UTF-8 WebVTT and TTML captions for EPUB round trips. [KF8 format reference](https://wiki.mobileread.com/wiki/KF8)
 
 ## Performance
 
@@ -48,6 +48,44 @@ Export each pinned edition with Bookconv and with `ebook-convert input.epub outp
 ```sh
 python3 -B bench/azw3-export/audit_fonts.py PLAIN_REFERENCE.epub OUTPUT.azw3 \
   --mobitool /path/to/mobitool
+```
+
+### WOFF2 fonts
+
+Bookconv decodes WOFF2 into native OpenType or TrueType font records in AZW3 and updates the corresponding CSS font source hints. The comparison uses WOFF2 derivatives of the pinned EPUB editions of *The Waste Land* and *Accessible EPUB 3*, with one plain and one IDPF-obfuscated derivative per title. The test covers CFF outlines and transformed TrueType glyphs. WOFF2 font collections remain outside this route. [WOFF2 specification](https://www.w3.org/TR/WOFF2/) · [Decoder](https://crates.io/crates/wuff/0.2.10)
+
+| WOFF2 input | Expected font faces | Matching Bookconv AZW3 and reimport | Matching Calibre AZW3 and reimport |
+| --- | ---: | ---: | ---: |
+| *The Waste Land*, plain and obfuscated | 6 | 6 | 0 |
+| *Accessible EPUB 3*, plain and obfuscated | 12 | 12 | 0 |
+| Total | 18 | 18 | 0 |
+
+The audit reads the AZW3 font records directly and independently checks the rebuilt EPUBs with FontTools. It compares table contents and decoded outlines while allowing sfnt packing differences. The previous Bookconv build also matched **0/18**. Chrome 158.0.8127.108 used the expected source faces at **10/10** sampled headings, inline code, and prose runs. EPUBCheck 5.4.0 reported zero errors and warnings on all four Bookconv reimports. All **47** complex corpus AZW3 exports were byte-identical to the prior build. [Font results](woff2-fonts.csv) · [Browser results](woff2-browser.csv) · [Corpus regression](woff2-corpus.csv)
+
+Restore the two input EPUBs pinned in the [complex corpus manifest](../complex/manifest.csv). Install FontTools 4.61.1 with Brotli 1.2.0, Python Playwright, Google Chrome, and EPUBCheck 5.4.0. Build the prior binary from `0a15d4e` and set `PRIOR_BOOKCONV` and `EPUBCHECK_JAR` to the corresponding paths.
+
+```sh
+cargo build --locked --release
+proof=target/proof-azw3-woff2
+bin=target/release/bookconv
+audit=bench/azw3-export/audit_woff2.py
+mkdir -p "$proof"/{bookconv,baseline,calibre}
+
+python3 -B "$audit" fixtures "$proof"
+for source in "$proof"/*-woff2*.epub; do
+  name=$(basename "$source" .epub)
+  "$bin" convert "$source" "$proof/bookconv/$name.azw3"
+  "$bin" convert "$proof/bookconv/$name.azw3" "$proof/bookconv/$name.epub"
+  "$PRIOR_BOOKCONV" convert "$source" "$proof/baseline/$name.azw3"
+  "$PRIOR_BOOKCONV" convert "$proof/baseline/$name.azw3" "$proof/baseline/$name.epub"
+  ebook-convert "$source" "$proof/calibre/$name.azw3" --no-inline-toc
+  ebook-convert "$proof/calibre/$name.azw3" "$proof/calibre/$name.epub" --epub-version 3 --flow-size 0
+  java -jar "$EPUBCHECK_JAR" "$proof/bookconv/$name.epub"
+done
+
+python3 -B "$audit" report "$proof"
+python3 -B "$audit" browser "$proof"
+python3 -B "$audit" regression "$proof" --bookconv "$bin" --prior-bookconv "$PRIOR_BOOKCONV"
 ```
 
 ## Print-page navigation
