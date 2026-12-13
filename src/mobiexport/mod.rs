@@ -4,9 +4,10 @@ mod container;
 mod index;
 mod kf8;
 mod modern;
+mod pages;
 mod palmdoc;
 
-use crate::epub::{destination, parse_xml, Book, Destination};
+use crate::epub::{destination, insert_page_anchors, parse_xml, Book, Destination};
 use crate::htmlz::{cover_id, navigation};
 use crate::mdexport::{Hint, Styles};
 use crate::util::{raster_type, xml_escape};
@@ -14,6 +15,7 @@ use anyhow::{ensure, Context, Result};
 use html5ever::tendril::TendrilSink;
 use html5ever::{parse_document, ParseOpts};
 use markup5ever_rcdom::{Handle, NodeData, RcDom};
+use percent_encoding::percent_decode_str;
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write;
 use std::path::Path;
@@ -228,9 +230,8 @@ impl Renderer<'_> {
         Ok((embedded, linked))
     }
 
-    fn chapter(&mut self, path: &str, source: &[u8]) -> Result<()> {
-        let dom = parse_document(RcDom::default(), ParseOpts::default())
-            .one(crate::plain::decode(source)?.as_ref());
+    fn chapter(&mut self, path: &str, source: &str) -> Result<()> {
+        let dom = parse_document(RcDom::default(), ParseOpts::default()).one(source);
         let html = dom
             .document
             .children
@@ -488,6 +489,9 @@ pub(crate) fn export(input: &Path, output: &Path) -> Result<String> {
         .and_then(|id| book.manifest.iter().find(|item| item.id == id))
         .map(|item| item.path.clone());
     let toc = navigation(&mut book, &package, destination);
+    let mut print_pages = book.print_pages();
+    let marker_pages = print_pages.is_empty();
+    let text_points = book.page_text_points(&print_pages);
     let manifest_images = book
         .manifest
         .iter()
@@ -523,7 +527,26 @@ pub(crate) fn export(input: &Path, output: &Path) -> Result<String> {
         if i > 0 {
             renderer.text.push_str("<mbp:pagebreak/>");
         }
-        let content = renderer.book.read_bytes_limited(path, CHAPTER_LIMIT)?;
+        let bytes = renderer.book.read_bytes_limited(path, CHAPTER_LIMIT)?;
+        let content = crate::plain::decode(&bytes)?;
+        let content = if let Some(points) = text_points.get(path) {
+            insert_page_anchors(&content, path, points, &mut print_pages)
+        } else if marker_pages {
+            let marked = crate::epubwrite::pages::collect(path, &content);
+            print_pages.extend(marked.links.into_iter().filter_map(|(label, href)| {
+                let (_, fragment) = href.rsplit_once('#')?;
+                let target = Destination {
+                    path: path.clone(),
+                    fragment: percent_decode_str(fragment)
+                        .decode_utf8_lossy()
+                        .into_owned(),
+                };
+                Some(crate::epub::PageLink { target, label })
+            }));
+            marked.xhtml
+        } else {
+            content
+        };
         renderer
             .chapter(path, &content)
             .with_context(|| format!("cannot convert EPUB chapter {path}"))?;
@@ -564,6 +587,15 @@ pub(crate) fn export(input: &Path, output: &Path) -> Result<String> {
         heading.depth = heading.depth.min(depth);
         depth = heading.depth + 1;
     }
+    // Only resolved source destinations can participate in a print-page map.
+    let mut print_pages: Vec<_> = print_pages
+        .into_iter()
+        .filter_map(|page| {
+            let &offset = renderer.anchors.get(&page.target)?;
+            Some((offset, page.label))
+        })
+        .collect();
+    print_pages.sort_by_key(|(offset, _)| *offset);
     renderer.patch_links();
     if let Some(cover) = cover_number {
         metadata.push((201, (cover as u32 - 1).to_be_bytes().to_vec()));
@@ -574,6 +606,7 @@ pub(crate) fn export(input: &Path, output: &Path) -> Result<String> {
         &renderer.text,
         &headings,
         &renderer.images,
+        &print_pages,
         container::Metadata {
             title: &title,
             language: &language,

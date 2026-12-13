@@ -313,7 +313,7 @@ pub(crate) fn write_package(
         Vec::new()
     };
     let marked_pages = if layout.is_none() && authored_pages.is_empty() {
-        book.parts.iter().map(pages::collect).collect::<Vec<_>>()
+        book.parts.iter().map(|part| pages::collect(&part.name, &part.xhtml)).collect::<Vec<_>>()
     } else {
         Vec::new()
     };

@@ -58,9 +58,8 @@ def page_record(path):
                  if data[start:start + 4] == b"PAGE"), None)
 
 
-def native_pages(path):
+def read_page_map(path):
     from lib.mobi_header import MobiHeader
-    from lib.mobi_k8proc import K8Processor
     from lib.mobi_pagemap import PageMapProcessor
     from lib.mobi_sectioner import Sectionizer
 
@@ -71,12 +70,22 @@ def native_pages(path):
         sections = Sectionizer(str(path))
         header = MobiHeader(sections, 0)
         pages = PageMapProcessor(header, record)
-        parts = K8Processor(header, sections, None)
-        parts.buildParts(header.getRawML())
     names = pages.getNames()
     if pages.pmstr.startswith(b"{") and json.loads(pages.pmstr).get("labelEncoding") == "xml-entities":
         names = [html.unescape(name) for name in names]
-    return list(zip(names, pages.getOffsets())), parts
+    return list(zip(names, pages.getOffsets())), header
+
+
+def native_pages(path):
+    from lib.mobi_k8proc import K8Processor
+
+    pages, header = read_page_map(path)
+    if header is None:
+        return [], None
+    with redirect_stdout(io.StringIO()):
+        parts = K8Processor(header, header.sect, None)
+        parts.buildParts(header.getRawML())
+    return pages, parts
 
 
 def target_matches(raw, offset, fragment, number):

@@ -100,6 +100,7 @@ pub(super) fn write(
     text: &str,
     headings: &[index::Heading],
     images: &[Vec<u8>],
+    pages: &[(usize, String)],
     metadata: Metadata<'_>,
 ) -> Result<()> {
     let content = text_records(text);
@@ -110,7 +111,9 @@ pub(super) fn write(
         content.len() + 2
     };
     let first_image = content.len() + 2 + nav.len();
-    let flis = first_image + images.len();
+    let last_content = first_image + images.len();
+    let page_map = super::pages::record(pages);
+    let flis = last_content + usize::from(page_map.is_some());
     let fcis = flis + 1;
     let record_count = fcis + 2;
     ensure!(
@@ -153,7 +156,7 @@ pub(super) fn write(
     );
     put32(&mut zero, 0x80, 0x50);
     put16(&mut zero, 0xc0, 1);
-    put16(&mut zero, 0xc2, flis - 1);
+    put16(&mut zero, 0xc2, last_content - 1);
     put32(&mut zero, 0xc4, 1);
     put32(&mut zero, 0xc8, fcis);
     put32(&mut zero, 0xcc, 1);
@@ -174,6 +177,7 @@ pub(super) fn write(
         .chain([&[0, 0][..]])
         .chain(nav.iter().map(Vec::as_slice))
         .chain(images.iter().map(Vec::as_slice))
+        .chain(page_map.as_deref())
         .chain([FLIS.as_slice(), fcis_data.as_slice(), b"\xe9\x8e\x0d\x0a"])
         .collect();
     debug_assert_eq!(records.len(), record_count);
