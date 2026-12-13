@@ -135,12 +135,33 @@ Bookconv stores audio and video payloads in Kindle `AUDI` and `VIDE` records and
 
 The seven assets in *A Shared Culture* comprise one MP3 soundtrack, two video encodings, and four caption files. Libmobi independently extracted all seven from the AZW3 with matching hashes. In Chrome 158, playback time advanced for MP4, WebM, and MP3, and Chrome loaded 56 English and 55 French WebVTT cues for either video encoding. The audit checks TTML file bytes and references. It covers file preservation and browser playback after reimport. Kindle device playback and SMIL synchronization are outside its scope. [Per-file comparison and EPUBCheck results](media-roundtrips.csv) · [Chrome playback measurements](media-playback.json)
 
-The other four EPUBs contribute six audio files from their media overlays. Across all five rebuilt EPUBs, EPUBCheck 5.4.0 reported zero errors, with the original `epub:trigger` deprecation in *A Shared Culture*. All 342 other AZW3 exports in the 347-input run matched the previous release byte for byte. The Calibre comparison uses the settings from the complex round-trip benchmark above. [Export regression results](media-regression.csv)
+The four narrated EPUBs contribute six audio files from their media overlays. The synchronization audit below covers those editions. Across all five rebuilt EPUBs, EPUBCheck 5.4.0 reported zero errors, with the original `epub:trigger` deprecation in *A Shared Culture*. All 342 other AZW3 exports in the 347-input run matched the previous release byte for byte. The Calibre comparison uses the settings from the complex round-trip benchmark above. [Export regression results](media-regression.csv)
 
 ```sh
 bookconv convert SOURCE.epub OUTPUT.azw3
 bookconv convert OUTPUT.azw3 REBUILT.epub
 python3 -B bench/azw3-export/audit_media.py SOURCE.epub REBUILT.epub
+```
+
+### Synchronized narration
+
+Bookconv stores the SMIL cue files and their package associations in a versioned KF8 flow that it reads on reimport. The rebuilt EPUB reconnects the original cue order, clip times, text fragments, and local MP3 or MP4 tracks. Native Kindle playback is outside this audit. [EPUB 3.3 media overlay specification](https://www.w3.org/TR/epub-33/#sec-media-overlays)
+
+| Four narrated EPUBs through AZW3 | Bookconv | Calibre 9.20.0 |
+| --- | ---: | ---: |
+| Completed round trips | 4/4 | 4/4 |
+| Chapters with matching cue sequences and SMIL structure | 7/7 | 0/7 |
+| Cues with matching text, audio bytes, and timing | 1,137/1,137 | 0/1,137 |
+| Byte-identical narration files | 6/6 | 0/6 |
+| Matching package media metadata entries | 16/16 | 0/16 |
+| EPUBCheck 5.4.0 passes without errors or warnings | 4/4 | 0/4 |
+
+The corpus includes three editions of *Kusamakura* and the narrated *Moby-Dick* sample. Totals count cues and files separately for each edition. The audit resolves renamed links and metadata IDs before comparison. It checks text, audio hashes, clip time values, and nested SMIL structure. Libmobi 0.12 independently unpacked all **179** reading-order chapters in the Bookconv AZW3 files. This fidelity run used a local debug build. Compared with Bookconv at `3c66d23`, **343/347** AZW3 exports were byte-identical. Only the four narrated editions changed. All **710** existing Kindle inputs rebuilt to identical EPUB package members after normalizing the modification timestamp. [Per-file comparison and EPUBCheck results](narration-roundtrips.csv) · [Export regression](narration-export-regression.csv) · [Import regression](narration-import-regression.csv) · [Pinned sources](../complex/manifest.csv)
+
+Place the four source books and the two sets of rebuilt EPUBs in separate directories with matching basenames. Use `bookconv convert INPUT OUTPUT` for both legs. For Calibre, pass `--no-inline-toc` on export and `--epub-version 3 --flow-size 0` on reimport.
+
+```sh
+python3 -B bench/kepub-export/audit_media_overlays.py --suffix .epub --semantic SOURCE_DIR BOOKCONV_DIR CALIBRE_DIR
 ```
 
 ## Reproduce

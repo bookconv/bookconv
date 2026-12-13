@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Quayside diagrams</title>
+<link rel="stylesheet" href="diagrams.css">
+</head>
+<body>
+<h1>Quayside diagrams</h1>
+<p><a href="#harbour">View the harbour diagram</a></p>
+<figure>
+<svg id="harbour" role="img" aria-labelledby="harbour-title harbour-desc" width="240" height="120" viewBox="0 0 240 120" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
+  <title id="harbour-title">Harbour cross section</title>
+  <desc id="harbour-desc">Two circular beacons flank a blue channel.</desc>
+  <defs>
+    <linearGradient id="water"><stop offset="0" stop-color="#5dacd1"/><stop offset="1" stop-color="#27679b"/></linearGradient>
+    <symbol id="beacon" viewBox="0 0 40 40"><circle cx="20" cy="20" r="17"/><circle cx="20" cy="20" r="8" fill="#fff6d8"/></symbol>
+  </defs>
+  <rect class="water" width="240" height="120"/>
+  <use xlink:href="#beacon" x="14" y="44" width="40" height="40" fill="#e07633"/>
+  <use xlink:href="#beacon" x="186" y="44" width="40" height="40" fill="#e07633"/>
+  <text class="diagram-label" x="120" y="68" text-anchor="middle">Channel</text>
+</svg>
+<figcaption>Harbour cross section</figcaption>
+</figure>
+<figure>
+<svg id="moorings" role="img" aria-labelledby="mooring-title" width="240" height="120" viewBox="0 0 240 120" xmlns="http://www.w3.org/2000/svg">
+  <title id="mooring-title">Mooring diagram</title>
+  <style>.line { stroke: #154666; stroke-width: 8; fill: none; }</style>
+  <defs><clipPath id="quay"><rect x="16" y="16" width="208" height="88" rx="12"/></clipPath></defs>
+  <rect width="240" height="120" fill="#dae6d8"/>
+  <g clip-path="url(#quay)">
+    <rect x="16" y="16" width="208" height="88" fill="#a7c8b5"/>
+    <path class="line" d="M 0 78 Q 85 28 140 68 T 247 48"/>
+  </g>
+  <text x="120" y="102" text-anchor="middle" font-size="15">Mooring line</text>
+</svg>
+<figcaption>Mooring diagram</figcaption>
+</figure>
+</body>
+</html>

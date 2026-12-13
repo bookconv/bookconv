@@ -217,3 +217,119 @@ fn write_attributes(node: Node<'_, '_>, out: &mut String, changed: &mut bool) {
         }
     }
 }
+
+pub(super) fn is_inline_svg(node: &markup5ever_rcdom::Handle) -> bool {
+    matches!(&node.data, markup5ever_rcdom::NodeData::Element { name, .. }
+        if name.ns.as_ref() == SVG && name.local.as_ref() == "svg")
+}
+
+/// Write the HTML parser's SVG namespace nodes without reinterpreting them as HTML.
+pub(super) fn inline_artwork(
+    root: &markup5ever_rcdom::Handle,
+    used: &mut std::collections::HashSet<String>,
+    anchors: &mut std::collections::HashMap<String, String>,
+) -> String {
+    use crate::mobi::xhtml::push_escaped;
+    use markup5ever_rcdom::NodeData;
+    use std::rc::Rc;
+
+    let mut out = String::new();
+    let mut has_content = false;
+    let mut stack = vec![(root.clone(), false)];
+    while let Some((node, closing)) = stack.pop() {
+        let (name, attrs) = match &node.data {
+            NodeData::Text { contents } => {
+                let contents = contents.borrow();
+                has_content |= !contents.trim().is_empty();
+                push_escaped(&mut out, &contents, false);
+                continue;
+            }
+            NodeData::Element { name, attrs, .. } if name.ns.as_ref() == SVG => {
+                (name.local.as_ref(), attrs.borrow())
+            }
+            _ => continue,
+        };
+        if name == "style" {
+            if attrs.iter().any(|attr| {
+                attr.name.ns.as_ref().is_empty()
+                    && attr.name.local.as_ref() == "type"
+                    && !attr.value.trim().eq_ignore_ascii_case("text/css")
+            }) {
+                continue;
+            }
+        } else if !element(name) {
+            continue;
+        }
+        if name == "use"
+            && !attrs.iter().any(|attr| {
+                matches!(attr.name.ns.as_ref(), "" | XLINK)
+                    && attr.name.local.as_ref() == "href"
+                    && local_reference(&attr.value).is_some()
+            })
+        {
+            continue;
+        }
+        if closing {
+            let _ = write!(out, "</{name}>");
+            continue;
+        }
+        let _ = write!(out, "<{name}");
+        if Rc::ptr_eq(&node, root) {
+            let _ = write!(out, " xmlns=\"{SVG}\" xmlns:xlink=\"{XLINK}\"");
+        } else {
+            has_content = true;
+        }
+        for attr in attrs.iter() {
+            let key = attr.name.local.as_ref();
+            let value = attr.value.as_ref();
+            let (prefix, safe) = match attr.name.ns.as_ref() {
+                XML if matches!(key, "lang" | "space") => ("xml:", Some(Cow::Borrowed(value))),
+                XLINK if key == "href" => ("xlink:", attribute(name, key, value)),
+                "" if name == "style" && key == "media" => ("", Some(Cow::Borrowed(value))),
+                "" => ("", attribute(name, key, value)),
+                _ => continue,
+            };
+            let Some(safe) = safe else { continue };
+            if key == "id" {
+                if value.is_empty()
+                    || value
+                        .chars()
+                        .any(|ch| ch.is_whitespace() || ch.is_control())
+                    || !used.insert(value.to_owned())
+                {
+                    continue;
+                }
+                anchors.insert(value.to_owned(), value.to_owned());
+            }
+            has_content = true;
+            let _ = write!(out, " {prefix}{key}=\"");
+            push_escaped(&mut out, &safe, true);
+            out.push('"');
+        }
+        out.push('>');
+        if name == "style" {
+            let mut css = String::new();
+            for child in node.children.borrow().iter() {
+                if let NodeData::Text { contents } = &child.data {
+                    css.push_str(&contents.borrow());
+                }
+            }
+            let safe = super::css::rewrite(&css, &mut local_reference);
+            push_escaped(&mut out, &safe, false);
+            out.push_str("</style>");
+        } else {
+            stack.push((node.clone(), true));
+            stack.extend(
+                node.children
+                    .borrow()
+                    .iter()
+                    .rev()
+                    .map(|child| (child.clone(), false)),
+            );
+        }
+    }
+    if !has_content {
+        out.clear();
+    }
+    out
+}

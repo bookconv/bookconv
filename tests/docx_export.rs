@@ -322,3 +322,80 @@ fn epub_notes_become_native_word_footnotes_and_endnotes() {
     assert!(imported.contains(r#"id="note-2-ref-1">†</a>"#));
     assert!(imported.contains(r#"id="note-3-ref-1">a</a>"#));
 }
+
+#[test]
+fn epub_equations_are_editable_and_stay_in_the_reading_order() {
+    let dir = tempfile::tempdir().unwrap();
+    let epub = dir.path().join("equations.epub");
+    let output = dir.path().join("equations.docx");
+    let source = include_bytes!("fixtures/epub-equations/chapter.xhtml");
+    let mut zip = ZipWriter::new(File::create(&epub).unwrap());
+    for (name, content) in [
+        ("mimetype", b"application/epub+zip".as_slice()),
+        (
+            "META-INF/container.xml",
+            br#"<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>"#.as_slice(),
+        ),
+        (
+            "book.opf",
+            br#"<package xmlns="http://www.idpf.org/2007/opf" version="3.0"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>Equations</dc:title></metadata><manifest><item id="main" href="chapter.xhtml" media-type="application/xhtml+xml" properties="mathml"/></manifest><spine><itemref idref="main"/></spine></package>"#.as_slice(),
+        ),
+        ("chapter.xhtml", source.as_slice()),
+    ] {
+        zip.start_file(name, SimpleFileOptions::default()).unwrap();
+        zip.write_all(content).unwrap();
+    }
+    zip.finish().unwrap();
+    convert_file(&epub, &output, &Options::default()).unwrap();
+
+    let xml = member(
+        &mut ZipArchive::new(File::open(&output).unwrap()).unwrap(),
+        "word/document.xml",
+    );
+    let document = Document::parse(&xml).unwrap();
+    let math = "http://schemas.openxmlformats.org/officeDocument/2006/math";
+    let equations: Vec<_> = document
+        .descendants()
+        .filter(|node| node.has_tag_name((math, "oMath")))
+        .collect();
+    assert_eq!(equations.len(), 7);
+    for (index, names) in [
+        &["sSubSup"][..],
+        &["f", "rad", "deg"],
+        &["d", "m", "mr"],
+        &["nary", "sub", "sup", "sSub"],
+        &["acc", "rad"],
+        &["sPre", "d", "f", "type"],
+        &["sSup"],
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        assert_eq!(
+            equations[index]
+                .parent_element()
+                .unwrap()
+                .has_tag_name((math, "oMathPara")),
+            (1..=5).contains(&index)
+        );
+        for name in names {
+            assert!(equations[index]
+                .descendants()
+                .any(|node| node.has_tag_name((math, *name))));
+        }
+    }
+    let inline = equations[0].parent_element().unwrap();
+    let text: String = inline
+        .descendants()
+        .filter(|node| node.is_text())
+        .filter_map(|node| node.text())
+        .collect();
+    assert_eq!(text, "The value xi2 stays in the sentence.");
+    assert!(equations[6]
+        .parent_element()
+        .unwrap()
+        .has_tag_name((WORD, "hyperlink")));
+    assert!(equations[5]
+        .descendants()
+        .any(|node| node.attribute((math, "val")) == Some("noBar")));
+}

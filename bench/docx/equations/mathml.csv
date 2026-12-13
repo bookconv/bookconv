@@ -1,0 +1,28 @@
+converter,equation,native_mathml,mathml_manifest,structure_matches,text_matches,visible_in_chrome,display_matches
+bookconv,inline,1,1,1,1,1,1
+bookconv,fraction with cube root,1,1,1,1,1,1
+bookconv,square root,1,1,1,1,1,1
+bookconv,matrix,1,1,1,1,1,1
+bookconv,summation,1,1,1,1,1,1
+bookconv,definite integral,1,1,1,1,1,1
+bookconv,function and accent,1,1,1,1,1,1
+bookconv,prescripts and binomial,1,1,1,1,1,1
+bookconv,equation array,1,1,1,1,1,1
+calibre,inline,0,0,0,0,0,0
+calibre,fraction with cube root,0,0,0,0,0,0
+calibre,square root,0,0,0,0,0,0
+calibre,matrix,0,0,0,0,0,0
+calibre,summation,0,0,0,0,0,0
+calibre,definite integral,0,0,0,0,0,0
+calibre,function and accent,0,0,0,0,0,0
+calibre,prescripts and binomial,0,0,0,0,0,0
+calibre,equation array,0,0,0,0,0,0
+prior,inline,0,0,0,0,0,0
+prior,fraction with cube root,0,0,0,0,0,0
+prior,square root,0,0,0,0,0,0
+prior,matrix,0,0,0,0,0,0
+prior,summation,0,0,0,0,0,0
+prior,definite integral,0,0,0,0,0,0
+prior,function and accent,0,0,0,0,0,0
+prior,prescripts and binomial,0,0,0,0,0,0
+prior,equation array,0,0,0,0,0,0

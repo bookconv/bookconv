@@ -209,6 +209,21 @@ pub(crate) fn write_package(
             xml_escape(subject)
         ));
     }
+    let overlays = &book.metadata.media_overlays;
+    for item in &overlays.metadata {
+        let refines = match item.refines {
+            Some(i) => {
+                anyhow::ensure!(i < overlays.documents.len(), "unknown EPUB media overlay");
+                format!(" refines=\"#overlay{}\"", i + 1)
+            }
+            None => String::new(),
+        };
+        opf.push_str(&format!(
+            "<meta property=\"{}\"{refines}>{}</meta>\n",
+            xml_escape(&item.property),
+            xml_escape(&item.value)
+        ));
+    }
     opf.push_str(&format!(
         "<meta property=\"dcterms:modified\">{}</meta>\n</metadata>\n<manifest>\n\
 <item id=\"nav\" href=\"nav.xhtml\" media-type=\"application/xhtml+xml\" properties=\"nav\"/>\n\
@@ -216,7 +231,16 @@ pub(crate) fn write_package(
         utc_now_iso()
     ));
     let mut external_fonts = remote_fonts::Fonts::new();
+    let mut overlay_links = vec![None; book.parts.len()];
+    for (i, overlay) in overlays.documents.iter().enumerate() {
+        for &chapter in &overlay.chapters {
+            let link = overlay_links.get_mut(chapter).context("unknown EPUB overlay chapter")?;
+            anyhow::ensure!(link.replace(i + 1).is_none(), "duplicate EPUB chapter overlay");
+        }
+    }
     for (i, p) in book.parts.iter().enumerate() {
+        let overlay = overlay_links[i]
+            .map_or_else(String::new, |id| format!(" media-overlay=\"overlay{id}\""));
         let mut properties = content_properties(&p.xhtml);
         let fonts = remote_fonts::markup(&p.xhtml);
         if !fonts.is_empty() {
@@ -224,7 +248,7 @@ pub(crate) fn write_package(
             external_fonts.extend(fonts);
         }
         opf.push_str(&format!(
-            "<item id=\"p{}\" href=\"{}\" media-type=\"application/xhtml+xml\"{}/>\n",
+            "<item id=\"p{}\" href=\"{}\" media-type=\"application/xhtml+xml\"{overlay}{}/>\n",
             i + 1,
             xml_escape(&p.name),
             if properties.is_empty() {
@@ -277,6 +301,12 @@ pub(crate) fn write_package(
             } else {
                 format!(" properties=\"{}\"", properties.join(" "))
             }
+        ));
+    }
+    for (i, _) in overlays.documents.iter().enumerate() {
+        let id = i + 1;
+        opf.push_str(&format!(
+            "<item id=\"overlay{id}\" href=\"overlay{id}.smil\" media-type=\"application/smil+xml\"/>\n"
         ));
     }
     for (i, (href, media_type)) in external_fonts.iter().enumerate() {
@@ -416,6 +446,10 @@ pub(crate) fn write_package(
     for (i, r) in book.resources.iter().enumerate() {
         zip.start_file(format!("OEBPS/{}", r.name), stored)?;
         write_resource(i, &mut zip)?;
+    }
+    for (i, overlay) in overlays.documents.iter().enumerate() {
+        zip.start_file(format!("OEBPS/overlay{}.smil", i + 1), deflated)?;
+        zip.write_all(overlay.smil.as_bytes())?;
     }
     zip.finish()?;
     Ok(())

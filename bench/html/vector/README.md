@@ -42,3 +42,24 @@ done
 ```
 
 The generated HTMLZ SHA-256 is `5c6882f113c96b4be40331491b68c06021f1e601965ee5d4d76a416c3c938cae`.
+
+## Inline SVG drawings
+
+The *Quayside diagrams* fixture has two inline drawings with visible SVG text, titles and descriptions, gradients, clipping, symbol references, and styling from both SVG and linked CSS. Bookconv writes these drawings in the XHTML with their SVG namespace, fragment targets, and package declaration. The same file set is tested as loose HTML and wrapped as HTMLZ. [Fixture](../../../tests/fixtures/html-inline-svg/) · [EPUB 3.3 embedded SVG rules](https://www.w3.org/TR/epub-33/#sec-xhtml-svg)
+
+| Measure across both input formats | Bookconv | Calibre 9.20.0 | Bookconv at `e717861` |
+| --- | ---: | ---: | ---: |
+| Inline SVG drawings with exact vector text | 4/4 | 4/4 | 0/4 |
+| Drawing pixels and dimensions identical in Chrome 158 | 4/4 | 0/4 | 0/4 |
+| EPUBs with a resolving link to the harbour drawing | 2/2 | 2/2 | 0/2 |
+| EPUBCheck 5.4.0 passes without errors or warnings | 2/2 | 0/2 | 2/2 |
+
+The Chrome check hashes RGBA pixels from each individual SVG element as rendered at an 800 × 650 viewport. Calibre changed the displayed dimensions by applying automatic width and height, and its CSS referred to an unpackaged `diagrams.css`. EPUBCheck also reported an empty contents list in both Calibre exports. A separate Rust test verifies that HTML and SVG scripts, event handlers, embedded HTML, and remote SVG references are removed from inline drawings. [Per-drawing checks](inline.csv) · [Browser audit](audit_inline.py) · [Rust integration tests](../../../tests/htmlbook.rs)
+
+All nine EPUB outputs from the existing HTMLZ corpus matched the prior build after normalizing the modification timestamp. [Checksum-pinned HTMLZ inputs](../inputs.csv)
+
+Run the browser audit with Google Chrome and Python with Playwright and Pillow installed. Prepare the input archive as in the example above, using the files from `tests/fixtures/html-inline-svg/`. For the Calibre outputs, use `--epub-version 3 --flow-size 0 --no-default-epub-cover`.
+
+```sh
+python3 -B bench/html/vector/audit_inline.py tests/fixtures/html-inline-svg path/to/output-directory/*.epub
+```

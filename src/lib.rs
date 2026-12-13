@@ -9,6 +9,7 @@ pub mod htmlz;
 mod kepub;
 pub mod md2epub;
 pub mod mdexport;
+mod media_overlays;
 pub mod mobi;
 mod mobiexport;
 pub mod plain;

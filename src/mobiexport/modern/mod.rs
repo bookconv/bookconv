@@ -2,6 +2,7 @@
 
 mod css;
 mod font_sources;
+mod narration;
 mod woff;
 
 use super::{container::Metadata, destination, index::Heading, kf8, metadata, reading_order, Destination};
@@ -731,6 +732,14 @@ pub(super) fn export(input: &Path, output: &Path) -> Result<String> {
             edits.extend(svg_stylesheets(&document, path, &assets).into_iter().map(|sheet| sheet.instruction));
             packed.text.push_str(&Rewritten::apply(&source, edits).text);
         }
+        ensure!(
+            packed.text.len() <= TOTAL_LIMIT,
+            "AZW3 content exceeds the size limit"
+        );
+    }
+    if let Some(flow) = narration::flow(&mut book, &package, &packed, &assets) {
+        starts.push(packed.text.len());
+        packed.text.push_str(&flow);
         ensure!(
             packed.text.len() <= TOTAL_LIMIT,
             "AZW3 content exceeds the size limit"

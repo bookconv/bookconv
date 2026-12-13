@@ -1,5 +1,7 @@
 //! Read the main story of a WordprocessingML document into an EPUB publication.
 
+mod math;
+
 use crate::md2epub::Options;
 use crate::publication::{Part, Publication, Resource, Style, TocEntry};
 use crate::util::{resolve, xml_escape};
@@ -490,6 +492,7 @@ struct Writer<'a> {
     notes: HashMap<(bool, i64), Node<'a, 'a>>,
     note_order: Vec<(bool, i64, Vec<usize>, bool)>,
     note_numbers: HashMap<(bool, i64), usize>,
+    math_limits: math::Limits,
 }
 
 impl Writer<'_> {
@@ -531,6 +534,9 @@ impl Writer<'_> {
             } else if word(node, "tbl") {
                 lists.close_to(out, 0);
                 self.table(node, out, depth + 1)?;
+            } else if math::is_equation(node) {
+                lists.close_to(out, 0);
+                math::write(node, out, true, self.math_limits);
             } else if ["sdt", "sdtContent", "customXml", "ins", "moveTo"]
                 .iter()
                 .any(|tag| word(node, tag))
@@ -627,6 +633,8 @@ impl Writer<'_> {
                 for tag in run.tags().rev() {
                     write!(out, "</{tag}>").unwrap();
                 }
+            } else if math::is_equation(node) {
+                math::write(node, out, false, self.math_limits);
             } else if word(node, "t") {
                 out.push_str(&xml_escape(node.text().unwrap_or_default()));
             } else if word(node, "tab") {
@@ -893,6 +901,7 @@ impl Writer<'_> {
                         || word(node, "tbl")
                         || word(node, "bookmarkStart")
                         || word(node, "footnoteReference")
+                        || math::is_equation(node)
                 });
                 let from = merging
                     .get(&column)
@@ -1051,6 +1060,18 @@ pub fn read(input: &Path, opts: &Options) -> Result<Publication> {
                 .or_insert((index, bookmark));
         }
     }
+    let has_equations = relationship_part(&links, "settings").is_some()
+        && (body.descendants().any(math::is_equation)
+            || notes
+                .values()
+                .any(|note| note.descendants().any(math::is_equation)));
+    let math_limits = if has_equations {
+        let xml = related_xml(&mut zip, &links, "settings")?;
+        let settings = parse(&xml, "settings")?;
+        math::Limits::read(settings.as_ref().map(Document::root_element))
+    } else {
+        math::Limits::default()
+    };
     let mut writer = Writer {
         zip: &mut zip,
         links,
@@ -1065,6 +1086,7 @@ pub fn read(input: &Path, opts: &Options) -> Result<Publication> {
         notes,
         note_order: Vec::new(),
         note_numbers: HashMap::new(),
+        math_limits,
     };
     let mut xhtml = String::new();
     writer.contents(body, &mut xhtml, true, 0)?;

@@ -526,6 +526,18 @@ impl Renderer<'_, '_> {
                     font,
                 )?;
             }
+            "math" if super::math::is_equation(node) => {
+                self.anchor(node, p);
+                let block = node.attribute("display") == Some("block") && !p.inside_link;
+                if !block && p.pending_space {
+                    font.run(&mut p.runs);
+                    p.runs
+                        .push_str(r#"<w:t xml:space="preserve"> </w:t></w:r>"#);
+                }
+                p.pending_space = false;
+                super::math::write(node, &mut p.runs, block);
+                p.started = true;
+            }
             "svg" if node.tag_name().namespace() == Some(SVG) => {
                 self.anchor(node, p);
                 self.svg(node, self.path, "", p, font)?;

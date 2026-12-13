@@ -1,0 +1,4 @@
+@import "../main.css";
+@import "shared.css";
+#override { color: rgb(80, 90, 100); }
+#inherited { color: rgb(31, 62, 93); background-image: url("../river.png"); }

@@ -37,6 +37,10 @@ The audit independently parsed the main Word XML part, joined runs within paragr
 
 The included validator runs Microsoft’s Open XML SDK 3.3.0 against Bookconv’s exported files. An authored fixture exercises native list formats, merged table cells, linked chapters, and accessible artwork. The fixture and a Gutenberg specimen also reopened through macOS `textutil` and exposed their text.
 
+### Editable equations
+
+Bookconv exports Presentation MathML as native Word equations. The comparison covers seven authored examples and 10,281 equations from *A First Course in Linear Algebra*. [Results and reproduction](equations/)
+
 ### Native footnotes and endnotes
 
 Bookconv exports linked EPUB notes with explicit EPUB or ARIA semantics as native Word footnotes and endnotes. Each source reference gets its own Word note, with the source marker preserved even when several references share one EPUB destination. [Word note elements](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.wordprocessing.footnote?view=openxml-3.0.1) · [Word custom reference marks](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.wordprocessing.footnoteendnotereferencetype.custommarkfollows?view=openxml-3.0.1)
