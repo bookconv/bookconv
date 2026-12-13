@@ -8,19 +8,11 @@ language: en
 
 Simple table follows.
 
-Caption One
-
-| Name | Qty |
-| --- | --- |
-| Alpha | 1 |
-| Beta \| pipe | 2 |
+<table><caption>Caption One</caption><thead><tr><th>Name</th><th>Qty</th></tr></thead>&#10;<tbody><tr><td>Alpha</td><td>1</td></tr><tr><td>Beta | pipe</td><td>2</td></tr></tbody></table>
 
 Spanning table follows.
 
-| Wide Header |  |
-| --- | --- |
-| Tall | R1 |
-| R2 |  |
+<table><tbody><tr><th colspan="2">Wide Header</th></tr><tr><td rowspan="2">Tall</td><td>R1</td></tr><tr><td>R2</td></tr></tbody></table>
 
 Headerless table follows.
 
@@ -28,16 +20,7 @@ Headerless table follows.
 
 Block-content table follows.
 
-Item
-
-Notes
-
-Para one
-
-Para two
-
-*   li-a
-*   li-b
+<table><tbody><tr><th>Item</th><th>Notes</th></tr><tr><td><p>Para one</p><p>Para two</p></td><td><ul><li>li-a</li><li>li-b</li></ul></td></tr></tbody></table>
 
 Nested table follows.
 

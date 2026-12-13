@@ -311,6 +311,10 @@ fn needs_end_tag(name: &str) -> bool {
         )
 }
 
+fn table_shell(name: &str) -> bool {
+    matches!(name, "table" | "thead" | "tbody" | "tfoot" | "tr" | "colgroup" | "col")
+}
+
 /// Elements that cannot hold text directly, so an anchor goes in front.
 fn anchor_goes_before(name: &str) -> bool {
     matches!(
@@ -588,7 +592,11 @@ impl Prep {
                     }
                     (_, "id") | ("a", "name") => {
                         if let Some(i) = links.slug(path, &unescape_attr(value)) {
-                            if !anchors.contains(&i) {
+                            if table_shell(&name) {
+                                // Text inside a table shell is foster-parented out of
+                                // the table by HTML parsers. Keep the ID on its element.
+                                edits.push((span.0, span.1, links.names[i].clone()));
+                            } else if !anchors.contains(&i) {
                                 anchors.push(i);
                             }
                         }
@@ -1106,12 +1114,11 @@ fn collect_rows(
     node: &Node<'_>,
     context: Context,
     rows: &mut Vec<Row>,
-    caption: &mut String,
 ) -> bool {
     for child in &node.children() {
         match child.tag_name() {
             Some("thead" | "tbody" | "tfoot") => {
-                if !collect_rows(handlers, &child, context, rows, caption) {
+                if !collect_rows(handlers, &child, context, rows) {
                     return false;
                 }
             }
@@ -1145,12 +1152,6 @@ fn collect_rows(
                     rows.push(row);
                 }
             }
-            Some("caption") => {
-                *caption = handlers
-                    .walk_children_content(&child, inline(context))
-                    .trim()
-                    .replace('\n', " ");
-            }
             _ => {}
         }
     }
@@ -1163,16 +1164,22 @@ fn has_block(node: &Node<'_>) -> bool {
         child.tag_name().is_some_and(|t| {
             matches!(
                 t,
-                "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "ul" | "ol" | "blockquote" | "pre" | "hr"
+                "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "ul" | "ol" | "blockquote" | "pre" | "hr" | "dl" | "table"
             )
         }) || has_block(&child)
     })
 }
 
 fn unwrap_cells(handlers: &dyn Handlers, node: &Node<'_>, context: Context, out: &mut Vec<String>) {
+    if let Some(id) = node.attr("id") {
+        out.push(anchor(&escape_attr(&id)));
+    }
     for child in &node.children() {
         match child.tag_name() {
-            Some("thead" | "tbody" | "tfoot" | "tr") => unwrap_cells(handlers, &child, context, out),
+            Some("thead" | "tbody" | "tfoot" | "tr" | "colgroup" | "col") => {
+                unwrap_cells(handlers, &child, context, out);
+            }
+
             Some("td" | "th" | "caption") => {
                 let content = handlers.walk_children_content(&child, context);
                 // Only plain whitespace is trimmed: a no-break space is
@@ -1215,36 +1222,94 @@ fn has_heading(node: &Node<'_>) -> bool {
     })
 }
 
-/// Pipe tables require a header. Keep headerless data tables as HTML so their
-/// first row retains its original role.
+#[derive(Default)]
+struct TableStructure {
+    headers: bool,
+    blocks: bool,
+    html: bool,
+}
+
+/// Inspect the table's own rows and cells. A nested table can have a different
+/// purpose from its parent.
+fn inspect_table(node: &Node<'_>, structure: &mut TableStructure) {
+    if node.attr("id").is_some()
+        || ["role", "aria-label", "aria-labelledby", "aria-describedby", "summary"]
+            .iter()
+            .any(|name| node.attr(name).is_some())
+    {
+        structure.html = true;
+    }
+    for child in &node.children() {
+        match child.tag_name() {
+            Some("thead" | "tbody") => inspect_table(&child, structure),
+            Some("caption" | "tfoot" | "colgroup") => structure.html = true,
+            Some("tr") => {
+                structure.html |= child.attr("id").is_some();
+                let mut th = false;
+                let mut td = false;
+                for cell in &child.children() {
+                    let Some(tag @ ("td" | "th")) = cell.tag_name() else {
+                        continue;
+                    };
+                    th |= tag == "th";
+                    td |= tag == "td";
+                    structure.html |= ["colspan", "rowspan", "scope", "headers"]
+                        .iter()
+                        .any(|name| cell.attr(name).is_some());
+                    structure.blocks |= has_block(&cell)
+                        || cell.children().into_iter().any(|n| n.tag_name() == Some("p"));
+                }
+                structure.html |= th && (td || structure.headers);
+                structure.headers |= th;
+            }
+            _ => {}
+        }
+    }
+}
+
+fn html_table(node: &Node<'_>) -> HandlerResult {
+    // Keep the entire block on one Markdown line. A blank line inside HTML
+    // would restart Markdown parsing. References retain literal breaks in pre.
+    let html = node.html().replace('\r', "&#13;").replace('\n', "&#10;");
+    format!("\n\n{html}\n\n").into()
+}
+
+/// Pipe tables require a single header row and a rectangular grid.
 fn table_handler(handlers: &dyn Handlers, element: &Element) -> Option<HandlerResult> {
     let node = element.node;
-    let mut rows = Vec::new();
-    let mut caption = String::new();
-    // A heading inside a cell would be flattened to plain text in a pipe
-    // table, so such a table is laid out as ordinary blocks.
-    if has_heading(node) || !collect_rows(handlers, node, element.context, &mut rows, &mut caption) {
+    if node.attr("role").is_some_and(|role| matches!(&*role, "presentation" | "none")) {
         return Some(unwrapped_table(handlers, element));
+    }
+    let mut structure = TableStructure::default();
+    inspect_table(node, &mut structure);
+    if structure.html || (structure.headers && structure.blocks) {
+        return Some(html_table(node));
+    }
+    let mut rows = Vec::new();
+    if has_heading(node) || !collect_rows(handlers, node, element.context, &mut rows) {
+        return Some(if structure.headers {
+            html_table(node)
+        } else {
+            unwrapped_table(handlers, element)
+        });
     }
     let columns = rows.iter().map(|r| r.cells.len()).max().unwrap_or(0);
     let cells: usize = rows.iter().map(|r| r.cells.len()).sum();
     let big: usize = rows.iter().map(|r| r.big).sum();
-    // Large cells in a short table, or in many of its cells, mean layout; a
-    // long data table with the odd wordy cell stays a table.
+    // Large cells in an unlabelled short table suggest page layout.
     let layout = big > 0 && (rows.len() <= 4 || big * 10 > cells);
     if rows.len() < 2 || columns < 2 || layout {
-        return Some(unwrapped_table(handlers, element));
+        return Some(if structure.headers {
+            html_table(node)
+        } else {
+            unwrapped_table(handlers, element)
+        });
     }
-    if !rows[0].header {
-        let html = node.html().replace(['\n', '\r'], " ");
-        return Some(format!("\n\n{html}\n\n").into());
+    if !rows[0].header || rows.iter().any(|row| row.cells.len() != columns) {
+        return Some(html_table(node));
     }
     let header = rows.remove(0).cells;
     let mut out = String::from("\n\n");
-    if !caption.is_empty() {
-        out.push_str(&caption);
-        out.push_str("\n\n");
-    }
     let mut line = |cells: &[String]| {
         out.push('|');
         for i in 0..columns {

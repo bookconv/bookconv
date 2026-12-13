@@ -1,0 +1,23 @@
+{
+  "baseline_commit": "b80f8fe73f98f4d596134b118611f1ef5f282a0e",
+  "candidate_commit": "bf705cab90c9d6f1dff73bc68c55d89ccd11ebb2",
+  "baseline_binary_sha256": "72945af07fe0ac6bfd022f78b02a36f0e3c4a471b11ca34a6636ec4b68175841",
+  "candidate_binary_sha256": "04ac3b01973164ec5feee3099b73f8a2a3bc0d0618362906fd9d1bf085c70283",
+  "calibre": "ebook-convert (calibre 9.20.0)",
+  "calibre_markdown_args": [
+    "--txt-output-formatting",
+    "markdown",
+    "--keep-image-references"
+  ],
+  "calibre_epub_args": [
+    "--epub-version",
+    "3",
+    "--formatting-type",
+    "markdown",
+    "--paragraph-type",
+    "off",
+    "--markdown-extensions",
+    "footnotes,tables,toc,fenced_code,attr_list"
+  ],
+  "epubcheck": "5.4.0"
+}

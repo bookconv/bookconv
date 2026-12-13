@@ -70,6 +70,24 @@ The two KF8 editions of `hefty-water` store a Chemical Markup Language branch an
 
 Across the 103 paired outputs with source body text, Bookconv tied Calibre on 99 and retained more on four after the switch repair. The other 108 complex Kindle packages and all 600 pinned Gutenberg Kindle packages matched their previous entries byte for byte after normalizing the package modification timestamp. [Complex package comparison](results/kf8-switch/complex-package-diff.csv) · [Gutenberg package comparison](results/kf8-switch/gutenberg-package-diff.csv)
 
+### Tables through Markdown
+
+Bookconv uses pipe tables for simple grids with a single header row. It keeps HTML for features that pipe tables cannot represent, including merged cells, captions, row headers and complex cells in data tables. A link to a table row stays on that row. The EPUB writer packages images inside HTML tables alongside images written with ordinary Markdown syntax.
+
+| Input corpus and converter | Round trips | EPUBCheck zero errors and warnings | Matched tables with merged cells | Captions kept | Table image references matched by file bytes |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Gutenberg, previous Bookconv | 300/300 | 300 | 95/111 | N/A | 0/85 |
+| Gutenberg, current Bookconv | 300/300 | 300 | 111/111 | N/A | 85/85 |
+| Complex EPUBs, previous Bookconv | 47/47 | 47 | 31/33 | 2/10 | 0/247 |
+| Complex EPUBs, current Bookconv | 47/47 | 47 | 33/33 | 10/10 | 16/247 |
+| Complex EPUBs, Calibre 9.20.0 | 43/47 | 13 | 0/33 | 0/10 | 0/247 |
+
+The table audit matches the ordered rows, header and data cell types, and each cell's row and column spans. It counts image references per book using matching SHA-256 hashes of the source and packaged image bytes. The image column measures images that remain inside tables. The count of retained source letters and digits stayed the same in all 347 books. [Per-book text comparison](results/markdown-tables/text-retention.csv) Unlabelled tables used for layout can still become blocks, leaving some of their images outside tables. The authored fixture checks nested tables, a link to a specific row, merged cells, a list, literal code line breaks, and shared image bytes. [Audit command](audit_tables.py) · [Bookconv EPUBCheck results](results/markdown-tables/bookconv-epubcheck.csv) · [Complex before](results/markdown-tables/complex-baseline.csv) · [Complex after](results/markdown-tables/complex-candidate.csv) · [Gutenberg before](results/markdown-tables/gutenberg-baseline.csv) · [Gutenberg after](results/markdown-tables/gutenberg-candidate.csv)
+
+Calibre exported Markdown as text with image references enabled and reimported it as EPUB 3 with its Markdown table extension enabled. Four image or SVG spine inputs failed at Markdown export with an empty-spine error. The 43 paired inputs cover all 33 spanning tables and 10 captions in the complex corpus. [Converter options and fingerprints](results/markdown-tables/run.json) · [Calibre EPUBCheck results](results/markdown-tables/calibre-epubcheck.csv) · [Calibre table audit](results/markdown-tables/complex-calibre.csv) · [Verified input hashes](results/markdown-tables/inputs.csv)
+
+To reproduce the table audit, export each EPUB to Markdown and rebuild it as an EPUB with the original filename in a separate output directory. Use `python3 -B bench/complex/audit_tables.py SOURCE_DIR REBUILT_DIR` to compare the two directories.
+
 ## What is in it
 
 | Set | Files | Where it comes from |
@@ -219,8 +237,7 @@ Each defect below was reproduced on a corpus file, fixed, and given a regression
 
 The [known-answer fixture](fixtures/known-answer.md) records what bookconv produces today, including these wrong or lossy renderings:
 
-- Tables with block content in cells, and nested tables, are flattened into paragraphs. A table with no header row is kept as raw HTML.
-- `rowspan` and `colspan` are lost: the cells that follow shift left.
+- Unlabelled layout tables can be flattened into reading-order blocks. The table audit measures the work on data tables, captions, cell spans and table images.
 - MathML becomes its bare text (`x2+1` for x² + 1); structure and `alttext` are lost.
 - Ruby annotations are run into the base text (`漢kan字ji`).
 - Text hidden with `display: none` is exported.

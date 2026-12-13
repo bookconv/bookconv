@@ -117,6 +117,8 @@ With Calibre explicitly configured to write **EPUB 3** on the same complex Kindl
 
 ## Content fidelity
 
+Bookconv preserved the grid of **144/144 tables with merged cells** across 347 EPUB → Markdown → EPUB round trips. All 347 outputs passed EPUBCheck with zero errors and warnings. On the 47-book complex corpus, Calibre completed 43 Markdown round trips and retained **0/33** grids with merged cells. [Table fidelity audit](bench/complex/README.md#tables-through-markdown)
+
 Bookconv restores both branches of the legacy KF8 content switch in the two Hefty Water editions. Both outputs match the source chapter’s normalized text order and are free of EPUBCheck errors. [KF8 switch fidelity](bench/complex/README.md#kf8-switches-and-the-hefty-water-sample)
 
 The complex-layout audit produced clean EPUBCheck results on **47/47** EPUB → Markdown → EPUB round trips. All **110** Kindle → EPUB conversions completed with no new EPUBCheck errors. Four outputs carried errors already present in their source EPUBs. Chromium matched every pixel in three SVG page comparisons, including a page with embedded regular and italic fonts. [Complex-layout audit and known limits](bench/complex/README.md#current-integration)

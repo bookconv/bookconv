@@ -135,7 +135,7 @@ fn needs_html_repair(doc: &roxmltree::Document<'_>) -> bool {
 }
 
 /// Markdown fragments share a document. EPUB fragments are scoped to each XHTML file.
-fn relocate_fragments(bodies: &mut [String]) {
+fn rewrite_chapters(bodies: &mut [String], mut package_image: impl FnMut(&str) -> Option<String>) {
     const PREFIX: &str = "<body>";
     let mut targets = HashMap::new();
     let mut links = Vec::new();
@@ -166,6 +166,17 @@ fn relocate_fragments(bodies: &mut [String]) {
                         range.start - PREFIX.len()..range.end - PREFIX.len(),
                         String::new(),
                     ));
+                }
+            }
+            if node.has_tag_name("img") {
+                if let Some(attr) = node.attribute_node("src") {
+                    if let Some(name) = package_image(attr.value()) {
+                        let range = attr.range_value();
+                        edits[chapter].push((
+                            range.start - PREFIX.len()..range.end - PREFIX.len(),
+                            xml_escape(&name),
+                        ));
+                    }
                 }
             }
             if let Some(attr) = node.attribute_node("href") {
@@ -317,59 +328,35 @@ pub fn convert(
         }
         separator.into_iter().chain(std::iter::once(event))
     });
-    let parser = events.map(|ev| match ev {
-        Event::Start(Tag::Image {
-            link_type,
-            dest_url,
-            title,
-            id,
-        }) => {
-            let src = dest_url.to_string();
-            let remote = src.contains("://") || src.starts_with("data:");
-            let mut new_dest = dest_url;
-            if !remote {
-                if let Some(name) = image_names.get(&src) {
-                    new_dest = CowStr::from(name.clone());
-                } else {
-                    let decoded = percent_decode_str(&src).decode_utf8_lossy().to_string();
-                    let path = base_dir.join(&decoded);
-                    let ext = path
-                        .extension()
-                        .and_then(|e| e.to_str())
-                        .unwrap_or("")
-                        .to_lowercase();
-                    let found = std::fs::read(&path).ok().and_then(|bytes| {
-                        // Trust the content when the name has no usable extension.
-                        let (mt, ext) = match media_type(&ext) {
-                            Some(mt) => (mt, ext.clone()),
-                            None => sniff_image(&bytes)?,
-                        };
-                        Some((mt, ext, bytes))
-                    });
-                    match found {
-                        Some((mt, ext, bytes)) => {
-                            let name = format!("images/img{:04}.{}", images.len() + 1, ext);
-                            images.push((name.clone(), mt, bytes));
-                            image_names.insert(src.clone(), name.clone());
-                            new_dest = CowStr::from(name);
-                        }
-                        _ => missing.push(src.clone()),
-                    }
-                }
-            }
-            Event::Start(Tag::Image {
-                link_type,
-                dest_url: new_dest,
-                title,
-                id,
-            })
-        }
-        other => other,
-    });
-    html::push_html(&mut rendered, parser);
+    html::push_html(&mut rendered, events);
     let mut rendered: Vec<_> = rendered.split(&marker).map(str::to_owned).collect();
     debug_assert_eq!(rendered.len(), chapters.len());
-    relocate_fragments(&mut rendered);
+    rewrite_chapters(&mut rendered, |src| {
+        if src.contains("://") || src.starts_with("//") || src.starts_with("data:") {
+            return None;
+        }
+        if let Some(name) = image_names.get(src) {
+            return Some(name.clone());
+        }
+        let decoded = percent_decode_str(src).decode_utf8_lossy();
+        let path = base_dir.join(decoded.as_ref());
+        let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_lowercase();
+        let found = std::fs::read(path).ok().and_then(|bytes| {
+            let (media, ext) = match media_type(&ext) {
+                Some(media) => (media, ext),
+                None => sniff_image(&bytes)?,
+            };
+            Some((media, ext, bytes))
+        });
+        let Some((media, ext, bytes)) = found else {
+            missing.push(src.to_owned());
+            return None;
+        };
+        let name = format!("images/img{:04}.{ext}", images.len() + 1);
+        image_names.insert(src.to_owned(), name.clone());
+        images.push((name.clone(), media, bytes));
+        Some(name)
+    });
 
     let file = File::create(out).with_context(|| format!("cannot create {}", out.display()))?;
     let mut zip = ZipWriter::new(file);
