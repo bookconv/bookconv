@@ -118,6 +118,24 @@ All 347 updated Bookconv outputs passed EPUBCheck 5.4.0 with zero errors and zer
 
 To reproduce, use the same Markdown round-trip procedure and Calibre options from [Tables through Markdown](#tables-through-markdown). Run `audit_tables.py` on the source and rebuilt EPUB directories. The `matched_illustrated_grids` column verifies the grid and cell contents. The comparison covers table structure, with visual styling outside its scope.
 
+### Reading direction through Markdown
+
+Bookconv records EPUB spine progression in the Markdown `page-progression-direction` front matter and restores it in the rebuilt EPUB. It carries explicit HTML or body text direction in `<!-- bookconv:dir=rtl -->` comments, with `ltr` and `auto` for other directions and `default` to reset the scope. The text stays editable as Markdown. The EPUB writer reopens directional groups after heading-based chapter splits. Directional HTML blocks and spans, plus `bdi` and `bdo` elements, are carried as HTML. [EPUB 3.3 spine and rendering properties](https://www.w3.org/TR/epub-33/) · [Per-book audit](results/reading-direction/direction.csv)
+
+| Measure | Bookconv | Calibre 9.20.0 |
+| --- | ---: | ---: |
+| Books converted | 10/10 | 9/10 |
+| Original right-to-left spine declarations retained | 10/10 | 0/9 |
+| Source word occurrences retaining explicit right-to-left direction | 16,155/16,155 | 0/16,155 |
+| Paired Hebrew and Arabic text blocks with the source's computed Chromium direction | 255/255 | 0/255 |
+| Converted books with zero EPUBCheck errors and warnings | 10/10 | 0/9 |
+
+The ten inputs are the complex-corpus books with explicit spine progression. The word audit compares occurrences under inherited XHTML direction in the Hebrew and Arabic books. Both converters retained all the scored words. Chromium paired text blocks with identical whitespace-normalized text in both outputs and checked their computed CSS direction. The browser run covers text direction in those two books. CSS vertical writing and device page-turn behavior remain untested through Markdown. [Chromium measurements](results/reading-direction/chromium.json) · [EPUBCheck results](results/reading-direction/epubcheck.csv)
+
+The JPEG-spine *Haruko* edition failed in Calibre's Markdown export with an empty-spine error. Bookconv completed all 347 available corpus round trips, and the other 337 matched the previous Markdown bytes and every rebuilt EPUB entry after normalization of the OPF modification timestamp. [Input coverage and package comparisons](results/reading-direction/corpus.csv) · [Versions and Calibre options](results/reading-direction/run.json)
+
+To reproduce, use the same round-trip commands as in [Tables through Markdown](#tables-through-markdown). Run `python3 -B bench/complex/audit_direction.py SOURCE_DIR BOOKCONV_DIR CALIBRE_DIR` on the ten inputs. For either Hebrew or Arabic sample, run `node bench/complex/render_direction.mjs SOURCE.epub BOOKCONV.epub CALIBRE.epub` after installing Chrome and running `npm --prefix web ci`.
+
 ### MathML and ruby through Markdown
 
 Bookconv keeps MathML equations and ruby annotations as inline HTML in Markdown and rebuilds them as namespaced EPUB content. The authored test also checks a link across chapters to an equation, literal TeX punctuation, and a ruby reading with fallback parentheses.
@@ -353,6 +371,6 @@ The two pinned Wikisource exports were unavailable in the latest run. The earlie
 
 The [known-answer fixture](fixtures/known-answer.md) records what Bookconv produces today. Unlabelled layout tables can be flattened into reading-order blocks. The table audit measures data tables, captions, cell spans and table images.
 
-The standalone SVG comparison covers three pages. The inline illustration comparison covers twelve figures in one book. The corpus has no rendered comparison for full fixed-layout books, embedded fonts outside those tested SVG pages, page direction, media overlays, or scripted interactivity.
+The standalone SVG comparison covers three pages. The inline illustration comparison covers twelve figures in one book. The Markdown corpus still has open rendering gaps for full fixed-layout books, embedded fonts outside the tested SVG pages, CSS vertical writing, narrated playback, and scripted interactivity.
 
 The retention figures count letters and words without regard to order, so they detect lost text, not misplaced text.

@@ -1,0 +1,36 @@
+[
+  {
+    "browser": "158.0.8127.108",
+    "source": "israelsailing.epub",
+    "matched_text_blocks": 110,
+    "outputs": [
+      {
+        "file": "israelsailing.epub",
+        "same_direction": 110,
+        "tool": "bookconv"
+      },
+      {
+        "file": "israelsailing.epub",
+        "same_direction": 0,
+        "tool": "calibre"
+      }
+    ]
+  },
+  {
+    "browser": "158.0.8127.108",
+    "source": "regime-anticancer-arabic.epub",
+    "matched_text_blocks": 145,
+    "outputs": [
+      {
+        "file": "regime-anticancer-arabic.epub",
+        "same_direction": 145,
+        "tool": "bookconv"
+      },
+      {
+        "file": "regime-anticancer-arabic.epub",
+        "same_direction": 0,
+        "tool": "calibre"
+      }
+    ]
+  }
+]

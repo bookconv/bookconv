@@ -2,14 +2,14 @@
 
 use crate::mdexport::visibility;
 use crate::mdexport::{converter, strip_non_content, yaml_string, Backgrounds, Prep, Styles};
-use crate::util::resolve;
+use crate::util::{page_progression, resolve, text_direction};
 use anyhow::{anyhow, bail, Context, Result};
 use percent_encoding::percent_decode_str;
 use std::collections::{HashMap, HashSet};
 use std::fs::File;
 use std::io::{Read, Write};
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 use zip::ZipArchive;
 
 #[derive(Debug, Eq, Hash, PartialEq)]
@@ -54,6 +54,7 @@ pub struct Book {
     pub manifest: Vec<ManifestItem>,
     /// Indices into `manifest`, in reading order.
     pub spine: Vec<usize>,
+    page_progression: Option<&'static str>,
     pub(crate) package_path: String,
     pub(crate) archive: ZipArchive<File>,
 }
@@ -217,6 +218,12 @@ impl Book {
             version: doc.root_element().attribute("version").map(String::from),
             manifest,
             spine,
+            page_progression: doc
+                .root_element()
+                .children()
+                .find(|node| node.has_tag_name("spine"))
+                .and_then(|node| node.attribute("page-progression-direction"))
+                .and_then(page_progression),
             package_path: opf_path,
             archive,
         };
@@ -355,6 +362,9 @@ impl Book {
                 out.push_str(&format!("language: {}\n", yaml_string(l)));
             }
         }
+        if let Some(direction) = self.page_progression {
+            out.push_str(&format!("page-progression-direction: {direction}\n"));
+        }
         out.push_str("---\n\n");
 
         // Reading order: XHTML chapters, plus pages that are a bare image.
@@ -464,6 +474,7 @@ impl Book {
         let mut order: Vec<String> = Vec::new();
 
         let mut next_chapter = 0;
+        let mut direction = None;
         for (path, is_chapter) in &reading_order {
             if !*is_chapter {
                 // A page that is only an image keeps its place in the book.
@@ -482,6 +493,7 @@ impl Book {
                         n
                     }
                 };
+                write_direction_change(&mut out, &mut direction, None);
                 out.push_str(&format!("![]({images_dir}/{name})\n\n"));
                 continue;
             }
@@ -527,6 +539,7 @@ impl Book {
             if md.is_empty() && anchor.is_none() {
                 continue;
             }
+            write_direction_change(&mut out, &mut direction, document_direction(html));
             if let Some(a) = anchor {
                 out.push_str(&a);
                 out.push_str("\n\n");
@@ -590,6 +603,29 @@ fn read_text(archive: &mut ZipArchive<File>, name: &str) -> Result<String> {
     let mut buf = Vec::new();
     f.read_to_end(&mut buf)?;
     Ok(String::from_utf8_lossy(&buf).into_owned())
+}
+
+fn document_direction(html: &str) -> Option<&'static str> {
+    static HAS_DIRECTION: LazyLock<regex::Regex> = LazyLock::new(|| {
+        regex::Regex::new(r"(?i)<(?:[\w.-]+:)?(?:html|body)\s[^<>]*\bdir\s*=").unwrap()
+    });
+    if !HAS_DIRECTION.is_match(html) {
+        return None;
+    }
+    let doc = parse_xml(html).ok()?;
+    let root = doc.root_element();
+    root.children()
+        .find(|node| node.has_tag_name("body"))
+        .and_then(|node| node.attribute("dir"))
+        .and_then(text_direction)
+        .or_else(|| root.attribute("dir").and_then(text_direction))
+}
+
+fn write_direction_change(out: &mut String, active: &mut Option<&str>, next: Option<&'static str>) {
+    if *active != next {
+        *active = next;
+        out.push_str(&format!("<!-- bookconv:dir={} -->\n\n", next.unwrap_or("default")));
+    }
 }
 
 /// The inside of `<body>`, or the whole text when there is no body tag.
