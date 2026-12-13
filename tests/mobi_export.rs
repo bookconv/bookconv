@@ -170,3 +170,57 @@ fn missing_spine_file_keeps_existing_output_and_azw_stays_read_only() {
     assert!(convert_file(&epub, &azw, &Options::default()).is_err());
     assert!(!azw.exists());
 }
+
+#[test]
+fn kindle_exports_keep_raster_spine_pages_and_their_navigation() {
+    let dir = tempfile::tempdir().unwrap();
+    let epub = dir.path().join("input.epub");
+    let mut zip = ZipWriter::new(std::fs::File::create(&epub).unwrap());
+    let container = br#"<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="OPS/book.opf"/></rootfiles></container>"#;
+    let package = br#"<package xmlns="http://www.idpf.org/2007/opf" xmlns:dc="http://purl.org/dc/elements/1.1/"><metadata><dc:title>Image sequence</dc:title><dc:language>en</dc:language></metadata><manifest>
+      <item id="image" href="art/caf%C3%A9%20map.png" media-type="image/png" properties="cover-image"/>
+      <item id="text" href="text.xhtml" media-type="application/xhtml+xml"/>
+      <item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>
+      </manifest><spine><itemref idref="image"/><itemref idref="text"/><itemref idref="image"/></spine></package>"#;
+    let text = br#"<html xmlns="http://www.w3.org/1999/xhtml"><head><title>Caption</title></head><body><p><a href="art/caf%C3%A9%20map.png">See the original image</a></p></body></html>"#;
+    let nav = br#"<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><head><title>Contents</title></head><body>
+      <nav epub:type="toc"><ol><li><a href="art/caf%C3%A9%20map.png">Map</a></li><li><a href="text.xhtml">Caption</a></li></ol></nav>
+      <nav epub:type="page-list"><ol><li><a href="art/caf%C3%A9%20map.png">1</a></li></ol></nav></body></html>"#;
+    for (name, bytes) in [
+        ("META-INF/container.xml", container.as_slice()),
+        ("OPS/book.opf", package.as_slice()),
+        ("OPS/text.xhtml", text.as_slice()),
+        ("OPS/nav.xhtml", nav.as_slice()),
+        ("OPS/art/café map.png", PNG),
+    ] {
+        zip.start_file(name, SimpleFileOptions::default()).unwrap();
+        zip.write_all(bytes).unwrap();
+    }
+    zip.finish().unwrap();
+
+    for extension in ["mobi", "azw3"] {
+        let output = dir.path().join("kindle").with_extension(extension);
+        convert_file(&epub, &output, &Options::default()).unwrap();
+        let book = mobi::read(&output).unwrap();
+        assert_eq!(book.parts.len(), 3, "{extension}");
+        assert_eq!(book.resources.len(), 1, "{extension}");
+        assert_eq!(book.resources[0].data, PNG, "{extension}");
+        assert!(book.resources[0].cover, "{extension}");
+        for i in [0, 2] {
+            let doc = parse_chapter(&book.parts[i].xhtml);
+            let image = doc.descendants().find(|node| node.has_tag_name("img")).unwrap();
+            assert_eq!(image.attribute("src"), Some(book.resources[0].name.as_str()));
+        }
+        for (i, label) in ["Map", "Caption"].iter().enumerate() {
+            assert_eq!(&book.toc[i].label, label);
+            let href = &book.toc[i].href;
+            assert_eq!(href.split('#').next(), Some(book.parts[i].name.as_str()));
+        }
+        let caption = parse_chapter(&book.parts[1].xhtml);
+        let link = caption.descendants().find(|node| node.text() == Some("See the original image")).unwrap();
+        assert_eq!(link.attribute("href"), Some(book.toc[0].href.as_str()));
+        assert!(parse_chapter(&book.parts[0].xhtml).descendants().any(|node| {
+            node.attribute("role") == Some("doc-pagebreak") && node.attribute("aria-label") == Some("1")
+        }), "{extension}");
+    }
+}

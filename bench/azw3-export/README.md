@@ -41,7 +41,7 @@ Across four published editions of *The Waste Land*, all three conversion runs co
 
 Libmobi extracted the fonts, and FontTools 4.61.1 validated their table checksums. The six OpenType faces were also byte-identical to the corresponding unobfuscated font files. EPUBCheck 5.4.0 found zero errors or warnings across all four Bookconv reimports. Chromium 158 loaded all 12 CSS font faces in the rebuilt chapters and matched the glyph pixels and advance width of a sample line for each face against the plain reference edition.
 
-In the wider corpus, 342 of the 345 successful AZW3 exports were byte-identical to the build at `776c3a2`. Only the three editions with newly supported fonts changed. Both builds and Calibre rejected the same two EPUBs with JPEG-only spines. [IDPF obfuscation algorithm](https://www.w3.org/TR/epub-33/#x4-4-4-obfuscation-algorithm) · [WOFF 1 format](https://www.w3.org/TR/WOFF/)
+In the wider corpus, 342 of the 345 successful AZW3 exports were byte-identical to the build at `776c3a2`. Only the three editions with newly supported fonts changed. The two raster-spine editions that failed in that run now convert on both Kindle export routes. [Raster-spine comparison](../mobi-export/#images-listed-directly-in-the-epub-spine) · [IDPF obfuscation algorithm](https://www.w3.org/TR/epub-33/#x4-4-4-obfuscation-algorithm) · [WOFF 1 format](https://www.w3.org/TR/WOFF/)
 
 Export each pinned edition with Bookconv and with `ebook-convert input.epub output.azw3 --no-inline-toc`. Pass the unobfuscated EPUB of the matching font format to the audit, including when the measured AZW3 was built from an obfuscated edition. The audit uses FontTools and the libmobi revision listed above.
 
