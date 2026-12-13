@@ -59,15 +59,28 @@ fn front_matter(md: &str) -> (HashMap<String, Vec<String>>, &str) {
     let mut offset = 0;
     let mut sequence = None;
     for line in rest.split_inclusive('\n') {
-        if line.trim_end() == "---" {
+        let content = line.trim();
+        if content == "---" && line.starts_with("---") {
+            if map.is_empty() {
+                break;
+            }
             return (map, &rest[offset + line.len()..]);
         }
-        if let Some(item) = line.trim_start().strip_prefix("- ") {
-            if let Some(values) = sequence.as_ref().and_then(|key| map.get_mut(key)) {
-                Vec::push(values, scalar(item));
+        if let Some(item) = content.strip_prefix("- ") {
+            let Some(values) = sequence.as_ref().and_then(|key| map.get_mut(key)) else {
+                break;
+            };
+            Vec::push(values, scalar(item));
+        } else if let Some((k, v)) = content.split_once(':') {
+            let key = k.trim();
+            if key.is_empty()
+                || !key
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+            {
+                break;
             }
-        } else if let Some((k, v)) = line.split_once(':') {
-            let key = k.trim().to_lowercase();
+            let key = key.to_ascii_lowercase();
             sequence = v.trim().is_empty().then(|| key.clone());
             map.insert(
                 key,
@@ -77,10 +90,12 @@ fn front_matter(md: &str) -> (HashMap<String, Vec<String>>, &str) {
                     vec![scalar(v)]
                 },
             );
+        } else if !content.is_empty() && !content.starts_with("# ") {
+            break;
         }
         offset += line.len();
     }
-    (HashMap::new(), md) // unterminated: treat as ordinary text
+    (HashMap::new(), md) // A thematic break or invalid front matter is ordinary text.
 }
 
 enum LayoutChange {

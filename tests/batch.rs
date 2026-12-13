@@ -54,3 +54,25 @@ fn batch_rejects_ambiguous_output_before_writing_with_force() {
         "keep existing output"
     );
 }
+
+#[cfg(unix)]
+#[test]
+fn batch_does_not_walk_directory_aliases() {
+    let temp = tempfile::tempdir().unwrap();
+    let input = temp.path().join("books");
+    let output = temp.path().join("output");
+    fs::create_dir_all(input.join("original")).unwrap();
+    fs::write(input.join("original/book.md"), "# Book").unwrap();
+    std::os::unix::fs::symlink("original", input.join("alias")).unwrap();
+
+    let result = Command::new(env!("CARGO_BIN_EXE_bookconv"))
+        .arg("batch")
+        .arg(input)
+        .args(["--to", "epub", "--out"])
+        .arg(&output)
+        .output()
+        .unwrap();
+    assert!(result.status.success(), "{result:?}");
+    assert!(output.join("original/book.epub").is_file());
+    assert!(!output.join("alias").exists());
+}

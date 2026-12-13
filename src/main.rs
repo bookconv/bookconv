@@ -233,14 +233,21 @@ fn info(file: &Path) -> Result<()> {
 }
 
 fn collect(dir: &Path, want: &[Format], found: &mut Vec<PathBuf>) -> Result<()> {
-    for entry in
-        std::fs::read_dir(dir).with_context(|| format!("cannot read folder {}", dir.display()))?
-    {
-        let path = entry?.path();
-        if path.is_dir() {
-            collect(&path, want, found)?;
-        } else if Format::from_path(&path).map_or(false, |f| want.contains(&f)) {
-            found.push(path);
+    let mut directories = vec![dir.to_path_buf()];
+    while let Some(directory) = directories.pop() {
+        for entry in std::fs::read_dir(&directory)
+            .with_context(|| format!("cannot read folder {}", directory.display()))?
+        {
+            let entry = entry?;
+            let path = entry.path();
+            let kind = entry.file_type()?;
+            if kind.is_dir() {
+                directories.push(path);
+            } else if (kind.is_file() || (kind.is_symlink() && path.is_file()))
+                && Format::from_path(&path).is_some_and(|format| want.contains(&format))
+            {
+                found.push(path);
+            }
         }
     }
     Ok(())

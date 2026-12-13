@@ -317,3 +317,21 @@ fn markdown_export_failure_does_not_publish_a_markdown_file() {
     assert!(!output.exists());
     assert_eq!(std::fs::read_to_string(dir.path().join("export_images")).unwrap(), "keep this file");
 }
+
+#[test]
+fn markdown_preserves_an_opening_thematic_break_and_visible_prose() {
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("book.md");
+    let output = dir.path().join("book.epub");
+    std::fs::write(
+        &input,
+        "---\n\nOpening paragraph.\n\n---\n\nClosing paragraph.",
+    )
+    .unwrap();
+    convert_file(&input, &output, &Options::default()).unwrap();
+    let mut archive = zip::ZipArchive::new(std::fs::File::open(output).unwrap()).unwrap();
+    let text = std::io::read_to_string(archive.by_name("OEBPS/ch0001.xhtml").unwrap()).unwrap();
+    assert!(text.contains("Opening paragraph."), "{text}");
+    assert!(text.contains("Closing paragraph."), "{text}");
+    assert_eq!(text.matches("<hr").count(), 2, "{text}");
+}
