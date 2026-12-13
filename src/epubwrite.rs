@@ -1,5 +1,6 @@
 //! Write a `Publication` as an EPUB 3 file.
 
+mod pages;
 mod remote_fonts;
 
 use crate::publication::{Publication, TocEntry};
@@ -306,6 +307,30 @@ pub(crate) fn write_package(
     nav.push_str("</li>\n");
     ncx.push_str("</navPoint>\n");
     nav.push_str("</ol></nav>\n");
+    let authored_pages = if layout.is_none() {
+        pages::authored(&book.parts)
+    } else {
+        Vec::new()
+    };
+    let marked_pages = if layout.is_none() && authored_pages.is_empty() {
+        book.parts.iter().map(pages::collect).collect::<Vec<_>>()
+    } else {
+        Vec::new()
+    };
+    let page_links = authored_pages
+        .iter()
+        .chain(marked_pages.iter().flat_map(|part| &part.links));
+    if page_links.clone().next().is_some() {
+        nav.push_str("<nav epub:type=\"page-list\" hidden=\"\"><h2>Pages</h2><ol>\n");
+        for (label, href) in page_links {
+            nav.push_str(&format!(
+                "<li><a href=\"{}\">{}</a></li>\n",
+                xml_escape(href),
+                xml_escape(label)
+            ));
+        }
+        nav.push_str("</ol></nav>\n");
+    }
     if let Some(fixed) = layout {
         nav.push_str("<nav epub:type=\"page-list\"><h2>Pages</h2><ol>\n");
         for (i, page) in book.parts.iter().enumerate() {
@@ -324,9 +349,10 @@ pub(crate) fn write_package(
     zip.start_file("OEBPS/toc.ncx", deflated)?;
     zip.write_all(ncx.as_bytes())?;
 
-    for p in &book.parts {
+    for (i, p) in book.parts.iter().enumerate() {
         zip.start_file(format!("OEBPS/{}", p.name), deflated)?;
-        zip.write_all(p.xhtml.as_bytes())?;
+        let xhtml = marked_pages.get(i).map_or(p.xhtml.as_str(), |part| &part.xhtml);
+        zip.write_all(xhtml.as_bytes())?;
     }
     for s in &book.styles {
         zip.start_file(format!("OEBPS/{}", s.name), deflated)?;
@@ -409,5 +435,57 @@ mod tests {
             .collect();
         assert_eq!(orders, ["1", "1", "2"], "{ncx}");
         let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn page_navigation_uses_labels_and_resolves_reading_order_targets() {
+        let book = Publication {
+            title: "With pages".into(),
+            language: "en".into(),
+            authors: Vec::new(),
+            identifier: None,
+            metadata: Default::default(),
+            parts: vec![
+                part("start.xhtml", r#"
+                    <p id="bookconv-page-1">Before the first marker.
+                    <span xmlns:e="http://www.idpf.org/2007/ops" e:type="pagebreak" id="p-iv" title="iv"/>
+                    <span role="doc-pagebreak" aria-label="1 &amp; 2" title="ignored"/>
+                    <span role="doc-pagebreak" id="unnamed"/>
+                    <span role="doc-pagebreak" id="p%é"> 3 </span></p>
+                "#),
+                part("last.xhtml", r#"<p><span role="doc-pagebreak" title="4" id="p4"/></p>"#),
+            ],
+            resources: Vec::new(),
+            styles: Vec::new(),
+            toc: Vec::new(),
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("pages.epub");
+        write(&book, &path).unwrap();
+        let mut archive = zip::ZipArchive::new(File::open(path).unwrap()).unwrap();
+        let mut read = |name: &str| {
+            let mut text = String::new();
+            archive.by_name(name).unwrap().read_to_string(&mut text).unwrap();
+            text
+        };
+        let nav = read("OEBPS/nav.xhtml");
+        let tree = crate::epub::parse_xml(&nav).unwrap();
+        let pages = tree
+            .descendants()
+            .find(|node| node.attribute(("http://www.idpf.org/2007/ops", "type")) == Some("page-list"))
+            .unwrap();
+        let links: Vec<_> = pages
+            .descendants()
+            .filter_map(|node| Some((node.text()?, node.attribute("href")?)))
+            .collect();
+        assert_eq!(links, [
+            ("iv", "start.xhtml#p-iv"),
+            ("1 & 2", "start.xhtml#bookconv-page-2"),
+            ("3", "start.xhtml#p%25%C3%A9"),
+            ("4", "last.xhtml#p4"),
+        ]);
+        let start = read("OEBPS/start.xhtml");
+        assert!(start.contains(r#"<span id="bookconv-page-2" role="doc-pagebreak" aria-label="1 &amp; 2" title="ignored"/>"#));
+        assert_eq!(read("OEBPS/last.xhtml"), book.parts[1].xhtml);
     }
 }
