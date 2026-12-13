@@ -63,6 +63,7 @@ impl Assets {
     fn read(book: &mut Book, cover: Option<&str>) -> Result<Self> {
         let mut out = Self::default();
         let mut total = 0;
+        let mut artwork = super::artwork::ArtworkBudget::default();
         for item in 0..book.manifest.len() {
             let path = book.manifest[item].path.clone();
             let media_type = book.manifest[item].media_type.clone();
@@ -125,10 +126,15 @@ impl Assets {
                     continue;
                 };
                 record
-            } else if let Some((ext, media)) = raster_type(&bytes).filter(|(ext, _)| *ext != "webp")
-            {
-                debug_assert!(matches!(ext, "jpg" | "png" | "gif"));
-                (bytes, media)
+            } else if let Some((ext, media)) = raster_type(&bytes) {
+                if ext == "webp" {
+                    let limit = MEMBER_LIMIT.min(TOTAL_LIMIT - total + bytes.len());
+                    let Some(png) = artwork.webp_png(&bytes, limit) else { continue };
+                    total += png.len().saturating_sub(bytes.len());
+                    (png, "image/png")
+                } else {
+                    (bytes, media)
+                }
             } else {
                 continue;
             };
