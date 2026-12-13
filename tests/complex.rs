@@ -452,7 +452,7 @@ fn inline_svg_keeps_its_artwork_namespaces_assets_and_link_targets() {
     write_epub(&source, &[
         ("start.xhtml", "application/xhtml+xml", intro.as_bytes()),
         ("plate.xhtml", "application/xhtml+xml", art.as_bytes()),
-        ("img/plate.css", "text/css", b"@font-face{font-family:Plate;src:url(plate.ttf)}text{font-family:Plate}"),
+        ("img/plate.css", "text/css", b"@font-face{font-family:Plate;src:url(plate.ttf)}@font-face{font-family:Spare;src:url(plate.ttf)}text{font-family:Plate}"),
         ("img/plate.ttf", "font/ttf", font),
         ("img/dot.png", "image/png", PNG),
     ]);
@@ -483,5 +483,6 @@ fn inline_svg_keeps_its_artwork_namespaces_assets_and_link_targets() {
     let embedded_font = format!("data:font/ttf;base64,{}", encoder.encode(font));
     assert!(doc.descendants().filter(|node| node.has_tag_name((ns, "style")))
         .any(|node| node.text().is_some_and(|css| css.contains(&embedded_font))));
+    assert!(!svg.contains("Spare") && svg.matches(&embedded_font).count() == 1);
     assert!(svg.contains("clip-path=\"url(#clip)\"") && svg.contains(">Illustration label</s:text>"));
 }
