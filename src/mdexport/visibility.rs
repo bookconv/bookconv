@@ -1,6 +1,6 @@
 //! Apply static visibility and verse layout before Markdown export.
 
-use super::verse;
+use super::{verse, writing};
 
 use cssparser::{
     parse_important, AtRuleParser, CowRcStr, DeclarationParser, ParseError, Parser, ParserInput,
@@ -280,6 +280,7 @@ struct Rule {
     selector: Selector,
     display: Option<Display>,
     verse_layout: std::sync::Arc<str>,
+    writing: writing::Declarations,
 }
 
 pub(crate) struct Sheet(Vec<Rule>);
@@ -292,7 +293,7 @@ pub(crate) fn screen_media(media: &str) -> bool {
             .any(|value| value.eq_ignore_ascii_case("all") || value.eq_ignore_ascii_case("screen"))
 }
 
-struct SheetParser(u8);
+struct SheetParser(u8, bool);
 
 impl<'i> AtRuleParser<'i> for SheetParser {
     type Prelude = ();
@@ -320,7 +321,7 @@ impl<'i> AtRuleParser<'i> for SheetParser {
         _: &ParserState,
         input: &mut Parser<'i, 't>,
     ) -> Result<Vec<Rule>, ParseError<'i, ()>> {
-        Ok(StyleSheetParser::new(input, &mut Self(self.0 + 1))
+        Ok(StyleSheetParser::new(input, &mut Self(self.0 + 1, self.1))
             .flatten()
             .flatten()
             .collect())
@@ -349,7 +350,13 @@ impl<'i> QualifiedRuleParser<'i> for SheetParser {
         let display = display(input);
         input.reset(&start);
         let verse_layout: std::sync::Arc<str> = verse::layout(input).into();
-        if display.is_none() && verse_layout.is_empty() {
+        let writing = if self.1 {
+            input.reset(&start);
+            writing::declarations(input)
+        } else {
+            writing::Declarations::default()
+        };
+        if display.is_none() && verse_layout.is_empty() && writing.is_empty() {
             return Ok(Vec::new());
         }
         Ok(selectors
@@ -358,6 +365,7 @@ impl<'i> QualifiedRuleParser<'i> for SheetParser {
                 selector,
                 display,
                 verse_layout: verse_layout.clone(),
+                writing,
             })
             .collect())
     }
@@ -370,10 +378,14 @@ impl Sheet {
             .any(|rule| rule.display.is_some_and(|value| value.hidden))
     }
 
+    pub(crate) fn sets_writing(&self) -> bool {
+        self.0.iter().any(|rule| !rule.writing.is_empty())
+    }
+
     pub(crate) fn parse(css: &str) -> Self {
         let mut input = ParserInput::new(css);
         Self(
-            StyleSheetParser::new(&mut Parser::new(&mut input), &mut SheetParser(0))
+            StyleSheetParser::new(&mut Parser::new(&mut input), &mut SheetParser(0, writing::might_contain(css)))
                 .flatten()
                 .flatten()
                 .collect(),
@@ -482,13 +494,13 @@ pub(crate) fn prepare<'a>(
     sheets: &HashMap<String, Sheet>,
     resolve_sheet: impl Fn(&str) -> String,
     linked: impl Fn(&str) -> bool,
-) -> Cow<'a, str> {
+) -> (Cow<'a, str>, writing::Layout) {
     let options = roxmltree::ParsingOptions {
         allow_dtd: true,
         ..Default::default()
     };
     let Ok(doc) = Document::parse_with_options(html, options) else {
-        return Cow::Borrowed(html);
+        return (Cow::Borrowed(html), writing::Layout::default());
     };
     let embedded: HashMap<_, _> = doc
         .descendants()
@@ -516,7 +528,7 @@ pub(crate) fn prepare<'a>(
         }
     }
     let Some(body) = doc.descendants().find(|node| node.has_tag_name("body")) else {
-        return Cow::Borrowed(html);
+        return (Cow::Borrowed(html), writing::Layout::default());
     };
     let mut output = String::new();
     let mut offset = 0;
@@ -529,6 +541,26 @@ pub(crate) fn prepare<'a>(
     // Preserve source order within a specificity tier. Inline declarations
     // from the source are appended after these matching rules.
     layout_rules.sort_by_key(|rule| rule.selector.specificity);
+    let mut writing_rules: Vec<_> = rules.iter().copied().filter(|rule| !rule.writing.is_empty()).collect();
+    writing_rules.sort_by_key(|rule| rule.selector.specificity);
+    let keep_writing = !writing_rules.is_empty() || writing::might_contain(html);
+    let writing_for = |node: Node<'_, '_>| {
+        let mut declarations = writing::Declarations::default();
+        for rule in &writing_rules {
+            if rule.selector.matches(node, rule.selector.compounds.len() - 1, &mut 256) {
+                declarations.apply(rule.writing);
+            }
+        }
+        if let Some(css) = node.attribute("style").filter(|css| writing::might_contain(css)) {
+            declarations.apply(writing::declarations(&mut Parser::new(&mut ParserInput::new(css))));
+        }
+        declarations.resolve()
+    };
+    let document_layout = if keep_writing {
+        writing_for(body).inherited(writing_for(doc.root_element()))
+    } else {
+        writing::Layout::default()
+    };
     let mut stack = vec![(body, false)];
     while let Some((node, in_verse)) = stack.pop() {
         if hidden(node, &rules) && !drop_cap(node) {
@@ -554,17 +586,22 @@ pub(crate) fn prepare<'a>(
         } else {
             let verse_root = keep_verse && !in_verse && verse::root(node);
             let in_verse = in_verse || verse_root;
+            let mut styles = String::new();
             if in_verse {
-                let styles: String = layout_rules
+                styles.extend(layout_rules
                     .iter()
                     .filter(|rule| {
                         rule.selector
                             .matches(node, rule.selector.compounds.len() - 1, &mut 256)
                     })
-                    .map(|rule| rule.verse_layout.as_ref())
-                    .collect();
-                verse::write_opening(node, verse_root, &styles, html, &mut output, &mut offset);
+                    .map(|rule| rule.verse_layout.as_ref()));
             }
+            let writing = if keep_writing && node != body {
+                writing_for(node).inline_override()
+            } else {
+                String::new()
+            };
+            verse::write_opening(node, verse_root, &styles, &writing, html, &mut output, &mut offset);
             stack.extend(
                 node.children()
                     .rev()
@@ -574,8 +611,8 @@ pub(crate) fn prepare<'a>(
         }
     }
     if offset == 0 {
-        return Cow::Borrowed(html);
+        return (Cow::Borrowed(html), document_layout);
     }
     output.push_str(&html[offset..]);
-    Cow::Owned(output)
+    (Cow::Owned(output), document_layout)
 }

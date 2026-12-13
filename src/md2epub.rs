@@ -1,5 +1,6 @@
 //! Markdown to EPUB 3 writer.
 
+use crate::mdexport::writing;
 use crate::mobi::xhtml::{legacy_html_tag, markdown_body_xhtml};
 use crate::util::{content_uuid, page_progression, text_direction, utc_now_iso, xml_escape};
 use anyhow::{Context, Result};
@@ -82,29 +83,63 @@ fn front_matter(md: &str) -> (HashMap<String, Vec<String>>, &str) {
     (HashMap::new(), md) // unterminated: treat as ordinary text
 }
 
-fn direction_change(event: &Event<'_>) -> Option<Option<&'static str>> {
+enum LayoutChange {
+    Direction(Option<&'static str>),
+    Writing(writing::Layout),
+}
+
+#[derive(Default)]
+struct LayoutScope {
+    direction: Option<&'static str>,
+    writing: writing::Layout,
+}
+
+impl LayoutScope {
+    fn change(&mut self, change: LayoutChange) {
+        match change {
+            LayoutChange::Direction(value) => self.direction = value,
+            LayoutChange::Writing(value) => self.writing = value,
+        }
+    }
+
+    fn open(&self) -> Option<Event<'static>> {
+        let mut attributes = String::new();
+        if let Some(direction) = self.direction {
+            attributes.push_str(&format!(" dir=\"{direction}\""));
+        }
+        if self.writing != writing::Layout::default() {
+            let mut css = self.writing.css();
+            if self.writing.vertical() {
+                css.push_str("max-height:calc(100vh - 2em);");
+            }
+            attributes.push_str(&format!(" style=\"{css}\""));
+        }
+        (!attributes.is_empty()).then(|| Event::Html(format!("<div{attributes}>\n").into()))
+    }
+}
+
+fn layout_change(event: &Event<'_>) -> Option<LayoutChange> {
     let Event::Html(html) = event else {
         return None;
     };
-    let value = html
+    let (key, value) = html
         .trim()
-        .strip_prefix("<!-- bookconv:dir=")?
-        .strip_suffix(" -->")?;
-    if value == "default" {
-        return Some(None);
+        .strip_prefix("<!-- bookconv:")?
+        .strip_suffix(" -->")?
+        .split_once('=')?;
+    match key {
+        "dir" if value == "default" => Some(LayoutChange::Direction(None)),
+        "dir" => text_direction(value).map(|dir| LayoutChange::Direction(Some(dir))),
+        "writing" => Some(LayoutChange::Writing(writing::inline(value))),
+        _ => None,
     }
-    text_direction(value).map(Some)
 }
 
 fn html_block_boundary(event: &Event<'_>) -> bool {
     matches!(event, Event::Start(Tag::HtmlBlock) | Event::End(TagEnd::HtmlBlock))
 }
 
-fn open_direction(direction: &'static str) -> Event<'static> {
-    Event::Html(format!("<div dir=\"{direction}\">\n").into())
-}
-
-fn close_direction() -> Event<'static> {
+fn close_layout() -> Event<'static> {
     Event::Html("</div>\n".into())
 }
 
@@ -332,7 +367,7 @@ pub fn convert(
     if starts.peek().is_none_or(|(index, _)| {
         events[..*index]
             .iter()
-            .any(|event| !html_block_boundary(event) && direction_change(event).is_none())
+            .any(|event| !html_block_boundary(event) && layout_change(event).is_none())
     }) {
         chapters.push(Chapter {
             title: title.clone(),
@@ -352,17 +387,17 @@ pub fn convert(
     let mut missing: Vec<String> = Vec::new();
 
     let mut rendered = String::new();
-    let mut direction = None;
-    let mut direction_open = false;
+    let mut layout = LayoutScope::default();
+    let mut layout_open = false;
     let mut depth = 0usize;
-    let directional = text.contains("<!-- bookconv:dir=");
+    let has_layout = text.contains("<!-- bookconv:dir=") || text.contains("<!-- bookconv:writing=");
     let events = events.into_iter().enumerate().flat_map(|(index, event)| {
-        if directional && !html_block_boundary(&event) {
+        if has_layout && !html_block_boundary(&event) {
             if depth == 0 {
-                if let Some(next) = direction_change(&event) {
-                    let closing = direction_open.then(close_direction);
-                    direction_open = false;
-                    direction = next;
+                if let Some(next) = layout_change(&event) {
+                    let closing = layout_open.then(close_layout);
+                    layout_open = false;
+                    layout.change(next);
                     return [closing, None, None, None].into_iter().flatten();
                 }
             }
@@ -381,17 +416,16 @@ pub fn convert(
         }
         // The renderer divides its XHTML at the separator after all events
         // are processed. Close the scope before a split and resume it after.
-        let closing = if separator.is_some() && direction_open {
-            direction_open = false;
-            Some(close_direction())
+        let closing = if separator.is_some() && layout_open {
+            layout_open = false;
+            Some(close_layout())
         } else {
             None
         };
-        let opening = if !direction_open && !html_block_boundary(&event) {
-            direction.map(|value| {
-                direction_open = true;
-                open_direction(value)
-            })
+        let opening = if !layout_open && !html_block_boundary(&event) {
+            let event = layout.open();
+            layout_open = event.is_some();
+            event
         } else {
             None
         };
@@ -400,7 +434,7 @@ pub fn convert(
             .flatten()
     });
     html::push_html(&mut rendered, events);
-    if direction_open {
+    if layout_open {
         rendered.push_str("</div>\n");
     }
     let mut rendered: Vec<_> = rendered.split(&marker).map(str::to_owned).collect();

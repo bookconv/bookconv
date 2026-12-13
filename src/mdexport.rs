@@ -3,6 +3,7 @@
 
 pub(crate) mod visibility;
 pub(crate) mod verse;
+pub(crate) mod writing;
 
 use crate::util::{resolve, text_direction};
 use html5ever::{parse_document, tendril::TendrilSink, ParseOpts};
@@ -1331,8 +1332,14 @@ fn has_text_direction(node: &Node<'_>) -> bool {
         .is_some()
 }
 
+fn has_writing_layout(node: &Node<'_>) -> bool {
+    node.attr("style").is_some_and(|style| {
+        writing::might_contain(&style) && writing::inline(&style) != writing::Layout::default()
+    })
+}
+
 fn block_layout_handler(handlers: &dyn Handlers, element: &Element) -> Option<HandlerResult> {
-    if element.node.attr(verse::MARKER).is_some() || has_text_direction(element.node) {
+    if element.node.attr(verse::MARKER).is_some() || has_text_direction(element.node) || has_writing_layout(element.node) {
         return Some(html_block(element.node));
     }
     handlers.fallback(element)
@@ -1520,7 +1527,7 @@ pub fn converter(styles: Arc<Styles>) -> HtmlToMarkdown {
         .add_handler(
             vec!["span"],
             move |handlers: &dyn Handlers, element: &Element| {
-                if has_text_direction(element.node) {
+                if has_text_direction(element.node) || has_writing_layout(element.node) {
                     annotation_handler(handlers, element)
                 } else {
                     span_handler(&for_span, handlers, element)
