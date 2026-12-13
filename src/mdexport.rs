@@ -1382,6 +1382,28 @@ fn has_text_direction(node: &Node<'_>) -> bool {
         .is_some()
 }
 
+fn has_font_annotation(node: &Node<'_>) -> bool {
+    node.attr("class").is_some_and(|classes| {
+        classes.split_ascii_whitespace().any(|class| {
+            class.strip_prefix(fonts::FAMILY_CLASS)
+                .is_some_and(|id| !id.is_empty() && id.bytes().all(|byte| byte.is_ascii_digit()))
+        })
+    })
+}
+
+fn styled_code(handlers: &dyn Handlers, element: &Element) -> Option<HandlerResult> {
+    let node = element.node;
+    if node.html().contains(fonts::FAMILY_CLASS) {
+        if node.tag_name() == Some("pre") {
+            Some(html_block(node))
+        } else {
+            annotation_handler(handlers, element)
+        }
+    } else {
+        handlers.fallback(element)
+    }
+}
+
 fn has_writing_layout(node: &Node<'_>) -> bool {
     node.attr("style").is_some_and(|style| {
         writing::might_contain(&style) && writing::inline(&style) != writing::Layout::default()
@@ -1535,6 +1557,28 @@ pub fn strip_non_content(body: &str) -> std::borrow::Cow<'_, str> {
             text = std::borrow::Cow::Owned(cleaned);
         }
     }
+    let keep_font_spans = |inner: &str| {
+        let mut spans = Vec::new();
+        TAG.replace_all(inner, |tag: &regex::Captures| {
+            let tag = &tag[0];
+            if tag == "</span>" {
+                return if spans.pop() == Some(true) { tag.to_owned() } else { String::new() };
+            }
+            if tag.starts_with("<span ") || tag == "<span>" {
+                let keep = tag.starts_with("<span class=\"bookconv-font-")
+                    && tag.strip_prefix("<span class=\"bookconv-font-")
+                        .and_then(|tail| tail.strip_suffix("\">"))
+                        .is_some_and(|id| !id.is_empty() && id.bytes().all(|byte| byte.is_ascii_digit()));
+                if !tag.ends_with("/>") {
+                    spans.push(keep);
+                }
+                if keep {
+                    return tag.to_owned();
+                }
+            }
+            String::new()
+        }).into_owned()
+    };
     let rewritten = PRE.replace_all(&text, |pre: &regex::Captures| {
         let inner = &pre[2];
         let starts_with_code = inner
@@ -1553,7 +1597,12 @@ pub fn strip_non_content(body: &str) -> std::borrow::Cow<'_, str> {
             .captures(&pre[1])
             .map(|language| format!(" class=\"language-{}\"", &language[1]))
             .unwrap_or_default();
-        format!("{anchors}<pre{}><code{class}>{}</code></pre>", &pre[1], TAG.replace_all(inner, ""))
+        let code = if inner.contains(fonts::FAMILY_CLASS) {
+            std::borrow::Cow::Owned(keep_font_spans(inner))
+        } else {
+            TAG.replace_all(inner, "")
+        };
+        format!("{anchors}<pre{}><code{class}>{code}</code></pre>", &pre[1])
     });
     match rewritten {
         std::borrow::Cow::Owned(rewritten) => std::borrow::Cow::Owned(rewritten),
@@ -1574,10 +1623,11 @@ pub fn converter(styles: Arc<Styles>) -> HtmlToMarkdown {
         })
         .add_handler(vec!["div", "section", "blockquote", "p"], block_layout_handler)
         .add_handler(vec!["i", "em", "b", "strong"], emphasis_handler)
+        .add_handler(vec!["pre", "code", "kbd", "samp", "tt"], styled_code)
         .add_handler(
             vec!["span"],
             move |handlers: &dyn Handlers, element: &Element| {
-                if has_text_direction(element.node) || has_writing_layout(element.node) || is_pagebreak(element.node) {
+                if has_text_direction(element.node) || has_writing_layout(element.node) || has_font_annotation(element.node) || is_pagebreak(element.node) {
                     annotation_handler(handlers, element)
                 } else {
                     span_handler(&for_span, handlers, element)

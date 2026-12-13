@@ -518,6 +518,21 @@ impl Book {
             }
             texts.push(html);
         }
+        let embedded_resources: HashSet<_> = self.manifest.iter().map(|item| item.path.clone()).collect();
+        let mut reserved_names: HashSet<_> = image_paths.iter()
+            .filter_map(|path| path.rsplit('/').next().map(str::to_owned))
+            .collect();
+        let fonts = markdown_fonts::MarkdownFonts::collect(
+            self, &chapters, &mut texts, images_dir, &mut reserved_names,
+        );
+        for (key, values) in [("font-families", &fonts.families), ("font-faces", &fonts.faces)] {
+            if !values.is_empty() {
+                out.push_str(&format!("{key}:\n"));
+                for value in values {
+                    out.push_str(&format!("  - {}\n", yaml_string(value)));
+                }
+            }
+        }
         // What the HTML parser sees: the body without scripts, style sheets or markup inside code.
         let bodies: Vec<std::borrow::Cow<'_, str>> =
             texts.iter().map(|html| strip_non_content(body_of(html))).collect();
@@ -544,21 +559,6 @@ impl Book {
             visibility::prepare(html, &visibility_sheets, |href| resolve(path, href),
                 |id| links.slug(path, id).is_some())
         }).collect();
-        let embedded_resources: HashSet<_> = self.manifest.iter().map(|item| item.path.clone()).collect();
-        let mut reserved_names: HashSet<_> = image_paths.iter()
-            .filter_map(|path| path.rsplit('/').next().map(str::to_owned))
-            .collect();
-        let fonts = markdown_fonts::MarkdownFonts::collect(
-            self, &chapters, &texts, images_dir, &mut reserved_names,
-        );
-        for (key, values) in [("font-families", &fonts.families), ("font-faces", &fonts.faces)] {
-            if !values.is_empty() {
-                out.push_str(&format!("{key}:\n"));
-                for value in values {
-                    out.push_str(&format!("  - {}\n", yaml_string(value)));
-                }
-            }
-        }
         let mut inline_images = Vec::new();
         let mut next_svg = 0;
         let illustrated: Vec<_> = chapters.iter().zip(&visible).map(|(path, (html, _))| {
