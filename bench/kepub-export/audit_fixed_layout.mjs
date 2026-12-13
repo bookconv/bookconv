@@ -83,9 +83,10 @@ try {
             await page.goto(pathToFileURL(join(root, member)).href);
             await page.evaluate(async () => {
                 await document.fonts.ready;
-                await Promise.all(Array.from(document.images, image =>
-                    image.decode().catch(() => undefined)));
-                await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+                await Promise.race([
+                    Promise.allSettled(Array.from(document.images, image => image.decode())),
+                    new Promise(resolve => setTimeout(resolve, 250)),
+                ]);
             });
             return hash(await page.screenshot({ animations: 'disabled' }));
         };
