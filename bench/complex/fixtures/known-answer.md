@@ -78,7 +78,7 @@ Inline ``a `b` c`` and Ctrl.
 
 <div class="poem"><p class="line" style="white-space: pre-wrap">Verse line one<br>Verse line two<br>    Verse line three</p></div>
 
-<ruby>漢<rt>kan</rt>字<rt>ji</rt></ruby> and שלום and literal \* \_ \[ \] # chars & \<angle>.
+<ruby>漢<rt>kan</rt>字<rt>ji</rt></ruby> and <span dir="rtl">שלום</span> and literal \* \_ \[ \] # chars & \<angle>.
 
 * * *
 
