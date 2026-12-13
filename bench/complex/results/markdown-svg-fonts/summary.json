@@ -1,0 +1,44 @@
+{
+  "linear-algebra.epub": {
+    "baseline": {
+      "median_roundtrip_ms": 1194.716,
+      "median_peak_rss_bytes": 319406080,
+      "markdown_asset_bytes": 0,
+      "median_epub_bytes": 918289
+    },
+    "candidate": {
+      "median_roundtrip_ms": 1194.446,
+      "median_peak_rss_bytes": 319356928,
+      "markdown_asset_bytes": 0,
+      "median_epub_bytes": 918289
+    }
+  },
+  "sous-le-vent.epub": {
+    "baseline": {
+      "median_roundtrip_ms": 176.243,
+      "median_peak_rss_bytes": 20529152,
+      "markdown_asset_bytes": 7278084,
+      "median_epub_bytes": 4549283
+    },
+    "candidate": {
+      "median_roundtrip_ms": 69.683,
+      "median_peak_rss_bytes": 13008896,
+      "markdown_asset_bytes": 2782487,
+      "median_epub_bytes": 1800523
+    }
+  },
+  "sous-le-vent_svg-in-spine.epub": {
+    "baseline": {
+      "median_roundtrip_ms": 191.97,
+      "median_peak_rss_bytes": 20824064,
+      "markdown_asset_bytes": 8260746,
+      "median_epub_bytes": 5184782
+    },
+    "candidate": {
+      "median_roundtrip_ms": 192.087,
+      "median_peak_rss_bytes": 20791296,
+      "markdown_asset_bytes": 8260746,
+      "median_epub_bytes": 5184782
+    }
+  }
+}

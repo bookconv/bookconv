@@ -1,5 +1,7 @@
 //! Make exported SVG images independent of the original EPUB's ZIP layout.
 
+mod fonts;
+
 use crate::epub::destination;
 use crate::util::{raster_type, xml_escape};
 use base64::{engine::general_purpose::STANDARD, Engine};
@@ -84,13 +86,13 @@ pub(crate) fn embed(
     path: &str,
     read: impl FnMut(&str, usize) -> Option<Vec<u8>>,
 ) -> Vec<u8> {
-    embed_with_styles(bytes, path, &[], read)
+    embed_with_styles(bytes, path, None, read)
 }
 
 fn embed_with_styles(
     bytes: Vec<u8>,
     path: &str,
-    chapter_styles: &[Style],
+    chapter_styles: Option<&[Style]>,
     mut read: impl FnMut(&str, usize) -> Option<Vec<u8>>,
 ) -> Vec<u8> {
     let Some(text) = std::str::from_utf8(&bytes).ok() else {
@@ -103,11 +105,50 @@ fn embed_with_styles(
     if !root.has_tag_name((SVG, "svg")) {
         return bytes;
     }
+    let svg_styles = root.descendants().filter_map(svg_style_text);
+    let fonts = chapter_styles.and_then(|sheets| {
+        if root.descendants().any(|node| {
+            node.has_tag_name((SVG, "style")) && svg_style_text(node).is_none()
+                || matches!(
+                    node.tag_name().name(),
+                    "foreignObject"
+                        | "animate"
+                        | "animateColor"
+                        | "animateMotion"
+                        | "animateTransform"
+                        | "set"
+                        | "discard"
+                )
+        }) {
+            return None;
+        }
+        let mut references = fonts::References::default();
+        for sheet in sheets {
+            references.add_sheet(&sheet.css);
+        }
+        for text in svg_styles.clone() {
+            references.add_sheet(text.text().unwrap_or_default());
+        }
+        for node in root.descendants().filter(roxmltree::Node::is_element) {
+            for name in ["font-family", "font", "style"] {
+                if let Some(value) = node.attribute(name) {
+                    references.add(value);
+                }
+            }
+        }
+        Some(references)
+    });
+    let prune = |css| {
+        fonts
+            .as_ref()
+            .map_or(Cow::Borrowed(css), |refs| refs.prune(css))
+    };
+
     let mut edits: Vec<(Range<usize>, String)> = Vec::new();
     let mut remaining = EMBEDDED_LIMIT;
     let mut styles = String::new();
-    for sheet in chapter_styles {
-        let css = inline_css(&sheet.css, &sheet.path, &mut remaining, &mut read);
+    for sheet in chapter_styles.unwrap_or_default() {
+        let css = inline_css(&prune(&sheet.css), &sheet.path, &mut remaining, &mut read);
         append_style(&mut styles, &css, sheet.media.as_deref());
     }
     for node in tree.root().children() {
@@ -158,16 +199,11 @@ fn embed_with_styles(
                     edits.push((attr.range_value(), url));
                 }
             }
-        } else if node.has_tag_name((SVG, "style")) {
-            if let Some(child) = node
-                .first_child()
-                .filter(|node| node.is_text() && node.next_sibling().is_none())
-            {
-                let css = child.text().unwrap_or_default();
-                let bundled = inline_css(css, path, &mut remaining, &mut read);
-                if css != bundled {
-                    edits.push((child.range(), xml_escape(&bundled)));
-                }
+        } else if let Some(child) = svg_style_text(node) {
+            let css = child.text().unwrap_or_default();
+            let bundled = inline_css(&prune(css), path, &mut remaining, &mut read);
+            if css != bundled {
+                edits.push((child.range(), xml_escape(&bundled)));
             }
         }
     }
@@ -184,6 +220,16 @@ fn embed_with_styles(
     }
     out.push_str(&text[next..]);
     out.into_bytes()
+}
+
+fn svg_style_text<'a, 'input>(
+    node: roxmltree::Node<'a, 'input>,
+) -> Option<roxmltree::Node<'a, 'input>> {
+    if !node.has_tag_name((SVG, "style")) {
+        return None;
+    }
+    node.first_child()
+        .filter(|child| child.is_text() && child.next_sibling().is_none())
 }
 
 fn append_style(styles: &mut String, css: &str, media: Option<&str>) {
@@ -346,7 +392,7 @@ pub(crate) fn extract_inline<'a>(
         let src = save(embed_with_styles(
             svg.into_bytes(),
             path,
-            &styles,
+            Some(&styles),
             &mut read,
         ));
         let alt = if figure.attribute("aria-hidden") == Some("true") {

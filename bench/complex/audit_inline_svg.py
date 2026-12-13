@@ -132,7 +132,9 @@ def main():
         ))
         for row, render in zip(rows, runs):
             with Image.open(render["source_png"]) as first, Image.open(render["rebuilt_png"]) as second:
-                difference = ImageChops.difference(first.convert("RGB"), second.convert("RGB"))
+                rebuilt_rgb = second.convert("RGB")
+                row["rebuilt_pixel_sha256"] = sha256(rebuilt_rgb.tobytes()).hexdigest()
+                difference = ImageChops.difference(first.convert("RGB"), rebuilt_rgb)
                 errors = [max(pixel) for pixel in difference.getdata()]
                 row["differing_pixels"] = sum(error != 0 for error in errors)
                 row["pixels_with_channel_error_over_8"] = sum(error > 8 for error in errors)
