@@ -172,3 +172,35 @@ fn damaged_real_files_never_panic() {
         }
     }
 }
+
+#[test]
+fn kindle_markdown_batch_cleans_scratch_after_success_and_failure() {
+    let Some(samples) = samples() else { return };
+    let temp = tempfile::tempdir().unwrap();
+    let inputs = temp.path().join("books");
+    let outputs = temp.path().join("markdown");
+    let scratch = temp.path().join("scratch");
+    std::fs::create_dir_all(&inputs).unwrap();
+    std::fs::create_dir_all(outputs.join("second.md")).unwrap();
+    std::fs::create_dir(&scratch).unwrap();
+    let fixture = samples.join("sample-textread.mobi");
+    for name in ["first.mobi", "second.mobi"] {
+        std::fs::copy(&fixture, inputs.join(name)).unwrap();
+    }
+
+    let result = std::process::Command::new(env!("CARGO_BIN_EXE_bookconv"))
+        .arg("batch")
+        .arg(inputs)
+        .args(["--to", "md", "--out"])
+        .arg(&outputs)
+        .arg("--force")
+        .env("TMPDIR", &scratch)
+        .env("TMP", &scratch)
+        .env("TEMP", &scratch)
+        .output()
+        .unwrap();
+    assert!(!result.status.success(), "{result:?}");
+    assert!(outputs.join("first.md").is_file(), "{result:?}");
+    assert!(outputs.join("second.md").is_dir());
+    assert!(std::fs::read_dir(&scratch).unwrap().next().is_none());
+}

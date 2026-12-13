@@ -335,3 +335,20 @@ fn markdown_preserves_an_opening_thematic_break_and_visible_prose() {
     assert!(text.contains("Closing paragraph."), "{text}");
     assert_eq!(text.matches("<hr").count(), 2, "{text}");
 }
+
+#[test]
+fn markdown_fragment_prefers_the_matching_anchor_in_its_own_chapter() {
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("book.md");
+    let output = dir.path().join("book.epub");
+    std::fs::write(
+        &input,
+        "# First\n\n<p id=\"entry\">First entry</p>\n\n# Second\n\n<p id=\"entry\">Second entry</p>\n\n[Local entry](#entry)\n",
+    )
+    .unwrap();
+    convert_file(&input, &output, &Options::default()).unwrap();
+    let mut archive = zip::ZipArchive::new(std::fs::File::open(output).unwrap()).unwrap();
+    let text = std::io::read_to_string(archive.by_name("OEBPS/ch0002.xhtml").unwrap()).unwrap();
+    assert!(text.contains(r##"href="#entry""##), "{text}");
+    assert!(!text.contains("ch0001.xhtml#entry"), "{text}");
+}
