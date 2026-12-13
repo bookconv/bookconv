@@ -53,18 +53,19 @@ fn styles(language: &str) -> String {
 fn numbering(export: &Export<'_>) -> String {
     let mut out = format!(r#"{XML}<w:numbering xmlns:w="{WORD}">"#);
     for (id, list) in export.lists.iter().enumerate() {
-        let (format, label) = if list.ordered {
-            ("decimal", "%1.")
+        let (format, label) = list.word_marker();
+        let suffix = if format == "none" {
+            r#"<w:suff w:val="nothing"/>"#
         } else {
-            ("bullet", "•")
+            ""
         };
         let left = (list.depth + 1) * 360;
         write!(out, concat!(
             r#"<w:abstractNum w:abstractNumId="{id}"><w:multiLevelType w:val="singleLevel"/><w:lvl w:ilvl="0">"#,
-            r#"<w:start w:val="{start}"/><w:numFmt w:val="{format}"/><w:lvlText w:val="{label}"/>"#,
+            r#"<w:start w:val="{start}"/><w:numFmt w:val="{format}"/>{suffix}<w:lvlText w:val="{label}"/>"#,
             r#"<w:lvlJc w:val="left"/><w:pPr><w:ind w:left="{left}" w:hanging="280"/></w:pPr>"#,
             "</w:lvl></w:abstractNum>",
-        ), id=id, start=list.start, format=format, label=label, left=left).unwrap();
+        ), id=id, start=list.start, format=format, suffix=suffix, label=label, left=left).unwrap();
     }
     for id in 0..export.lists.len() {
         write!(

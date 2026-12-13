@@ -2,6 +2,7 @@ use super::notes::{self, Kind, Reference};
 use super::styles::{PageStyles, Stylesheets};
 use super::{anchor, body, Content, Export, Page, SVG};
 use crate::epub::{destination, parse_xml, Destination};
+use crate::mdexport::list_style::Marker;
 use crate::util::xml_escape;
 use anyhow::{ensure, Context, Result};
 use roxmltree::Node;
@@ -186,9 +187,46 @@ impl Paragraph {
 }
 
 pub(super) struct List {
-    pub ordered: bool,
+    pub marker: Marker,
     pub start: i32,
     pub depth: usize,
+}
+
+impl List {
+    pub(super) fn word_marker(&self) -> (&str, String) {
+        let decimal = ("decimal", "%1.".to_owned());
+        let format = match self.marker {
+            Marker::Decimal => return decimal,
+            Marker::LowerLetter | Marker::UpperLetter if self.start > 26 => {
+                // Word repeats letters after Z. HTML uses a positional alphabet.
+                let first = if self.marker == Marker::LowerLetter {
+                    b'a'
+                } else {
+                    b'A'
+                };
+                let mut value = self.start;
+                let mut letters = Vec::new();
+                while value > 0 {
+                    value -= 1;
+                    letters.push(char::from(first + (value % 26) as u8));
+                    value /= 26;
+                }
+                let mut label: String = letters.into_iter().rev().collect();
+                label.push('.');
+                return ("decimal", label);
+            }
+            Marker::LowerLetter if self.start > 0 => "lowerLetter",
+            Marker::UpperLetter if self.start > 0 => "upperLetter",
+            Marker::LowerRoman if (1..=3999).contains(&self.start) => "lowerRoman",
+            Marker::UpperRoman if (1..=3999).contains(&self.start) => "upperRoman",
+            Marker::Disc => return ("bullet", "•".to_owned()),
+            Marker::Circle => return ("bullet", "◦".to_owned()),
+            Marker::Square => return ("bullet", "▪".to_owned()),
+            Marker::None => return ("none", String::new()),
+            _ => return decimal,
+        };
+        (format, "%1.".to_owned())
+    }
 }
 
 struct Renderer<'a, 'b> {
@@ -566,30 +604,58 @@ impl Renderer<'_, '_> {
         depth: usize,
     ) -> Result<()> {
         let ordered = tag(node) == "ol";
+        let reversed = ordered && node.has_attribute("reversed");
+        let default_marker = if ordered {
+            Marker::Decimal
+        } else {
+            Marker::Disc
+        };
+        let marker = self.styles.marker(node).unwrap_or(default_marker);
+        let items = node
+            .children()
+            .filter(|child| child.has_tag_name("li") && !hidden(*child));
         let mut start = node
             .attribute("start")
-            .and_then(|value| value.parse().ok())
-            .unwrap_or(1);
+            .and_then(|value| value.trim().parse().ok())
+            .unwrap_or_else(|| {
+                if reversed {
+                    items.clone().count() as i32
+                } else {
+                    1
+                }
+            });
+        let mut previous = marker;
         let mut number = None;
-        for child in node
-            .children()
-            .filter(|child| child.has_tag_name("li") && !hidden(*child))
-        {
-            if let Some(value) = child
-                .attribute("value")
-                .and_then(|value| value.parse().ok())
+        for child in items {
+            if let Some(value) = ordered
+                .then(|| child.attribute("value")?.trim().parse::<i32>().ok())
+                .flatten()
             {
                 start = value;
                 number = None;
             }
+            let item_marker = self.styles.marker(child).unwrap_or(marker);
+            let one_item = match item_marker {
+                Marker::LowerLetter | Marker::UpperLetter => start <= 0 || start > 26,
+                Marker::LowerRoman | Marker::UpperRoman => !(1..=3999).contains(&start),
+                _ => false,
+            };
+            if reversed || item_marker != previous || one_item {
+                number = None;
+            }
             let id = *number.get_or_insert_with(|| {
                 self.export.lists.push(List {
-                    ordered,
+                    marker: item_marker,
                     start,
                     depth: depth.min(8),
                 });
                 self.export.lists.len()
             });
+            if one_item {
+                number = None;
+            }
+            previous = item_marker;
+            start = start.saturating_add(if reversed { -1 } else { 1 });
             let mut paragraph = Paragraph {
                 number: Some(id),
                 ..Paragraph::default()
