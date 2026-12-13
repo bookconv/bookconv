@@ -393,10 +393,10 @@ test.describe("several files at once", () => {
     };
     page.on("requestfinished", ended);
     page.on("requestfailed", ended);
-    // Not a mock: every request still reaches the real server. The pause only makes the
-    // conversions overlap (they take ~20 ms each), so the cap of 3 is really exercised.
+    // Hold the real requests until the test has observed the queued and converting rows.
+    const { promise: conversionsMayContinue, resolve: releaseConversions } = Promise.withResolvers();
     await page.route("**/api/convert?*", async (route) => {
-      await new Promise((resolve) => setTimeout(resolve, 400));
+      await conversionsMayContinue;
       await route.continue();
     });
 
@@ -409,11 +409,16 @@ test.describe("several files at once", () => {
     await expect(page.locator("#queue-count")).toHaveText(`${books.length} added`);
     await expect(page.locator("#download-all")).toBeHidden();
 
-    await page.locator("#convert-all").click();
-    // While the first three are being converted the others wait their turn.
-    await expect(page.locator('#rows > li.row[data-status="converting"]')).toHaveCount(3);
-    await expect(page.locator('#rows > li.row[data-status="queued"]')).toHaveCount(books.length - 3);
-    await expect(page.locator("#convert-all")).toBeHidden();
+    try {
+      await page.locator("#convert-all").click();
+      // While the first three are being converted the others wait their turn.
+      await expect(page.locator('#rows > li.row[data-status="converting"]')).toHaveCount(3);
+      await expect(page.locator('#rows > li.row[data-status="queued"]')).toHaveCount(books.length - 3);
+      await expect(page.locator("#convert-all")).toBeHidden();
+      await expect.poll(() => started).toBe(3);
+    } finally {
+      releaseConversions();
+    }
 
     await expect(page.locator('#rows > li.row[data-status="done"]')).toHaveCount(books.length);
     await expect(page.locator("#queue-count")).toHaveText(
