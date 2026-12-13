@@ -1,7 +1,14 @@
 //! EPUB chapter to Markdown: stylesheet hints, XHTML preparation (images,
 //! internal links, anchors), and the element handlers layered over `htmd`.
 
-use crate::util::resolve;
+pub(crate) mod list_style;
+pub(crate) mod visibility;
+pub(crate) mod verse;
+pub(crate) mod writing;
+
+use crate::util::{resolve, text_direction};
+use html5ever::{parse_document, tendril::TendrilSink, ParseOpts};
+use markup5ever_rcdom::{NodeData, RcDom};
 use htmd::element_handler::{Context, ContextKind, Element, HandlerResult, Handlers};
 use htmd::node::Node;
 use htmd::options::Options;
@@ -10,6 +17,7 @@ use percent_encoding::percent_decode_str;
 use regex::Regex;
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, LazyLock};
+use url::Url;
 
 static CSS_COMMENTS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?s)/\*.*?\*/").unwrap());
 static CSS_RULE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"([^{}]+)\{([^{}]*)\}").unwrap());
@@ -169,7 +177,7 @@ impl Backgrounds {
         self.rules.extend_from_slice(&other.rules);
     }
 
-    fn source(
+    pub(crate) fn source(
         &self,
         tag: &str,
         class: Option<&str>,
@@ -197,13 +205,54 @@ impl Backgrounds {
 #[derive(Default)]
 pub struct Links {
     chapters: HashSet<String>,
+    remote_bases: HashMap<String, Url>,
     slugs: HashMap<(String, String), usize>,
     names: Vec<String>,
 }
 
 impl Links {
-    fn slug(&self, path: &str, id: &str) -> Option<usize> {
+    pub(crate) fn slug(&self, path: &str, id: &str) -> Option<usize> {
         self.slugs.get(&(path.to_string(), id.to_string())).copied()
+    }
+
+    pub(crate) fn set_remote_base(&mut self, path: &str, html: &str) {
+        static BASE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)<base[\s/>]").unwrap());
+        if !BASE.is_match(html) {
+            return;
+        }
+
+        // Parse only when the chapter might have a base, so a comment or
+        // a code example cannot supply the document's URL.
+        let dom = parse_document(RcDom::default(), ParseOpts::default()).one(html);
+        let is_element = |node: &markup5ever_rcdom::Handle, tag| {
+            matches!(&node.data, NodeData::Element { name, .. } if name.local.as_ref() == tag)
+        };
+        let children = dom.document.children.borrow();
+        let Some(root) = children.iter().find(|node| is_element(node, "html")) else {
+            return;
+        };
+        let sections = root.children.borrow();
+        let Some(head) = sections.iter().find(|node| is_element(node, "head")) else {
+            return;
+        };
+        for node in head.children.borrow().iter().filter(|node| is_element(node, "base")) {
+            let NodeData::Element { attrs, .. } = &node.data else {
+                continue;
+            };
+            let attrs = attrs.borrow();
+            if let Some(href) = attrs.iter().find(|attr| attr.name.local.as_ref() == "href") {
+                if let Ok(base) = Url::parse(href.value.trim()) {
+                    if matches!(base.scheme(), "http" | "https") {
+                        self.remote_bases.insert(path.to_owned(), base);
+                    }
+                }
+                break;
+            }
+        }
+    }
+
+    pub(crate) fn target_name(&self, path: &str, fragment: &str) -> Option<&str> {
+        self.slug(path, fragment).map(|index| self.names[index].as_str())
     }
 
     /// The anchor to put at the top of a chapter that is linked to as a whole.
@@ -259,6 +308,9 @@ fn needs_end_tag(name: &str) -> bool {
                 | "td"
                 | "th"
                 | "li"
+                | "dl"
+                | "dt"
+                | "dd"
                 | "sup"
                 | "sub"
                 | "small"
@@ -269,6 +321,10 @@ fn needs_end_tag(name: &str) -> bool {
                 | "s"
                 | "blockquote"
         )
+}
+
+fn table_shell(name: &str) -> bool {
+    matches!(name, "table" | "thead" | "tbody" | "tfoot" | "tr" | "colgroup" | "col")
 }
 
 /// Elements that cannot hold text directly, so an anchor goes in front.
@@ -372,7 +428,7 @@ impl Prep {
         href: &str,
     ) -> Option<(String, String)> {
         let href = unescape_attr(href.trim());
-        if href.is_empty() || has_scheme(&href) {
+        if href.is_empty() || href.starts_with("//") || has_scheme(&href) {
             return None;
         }
         let (file, frag) = match href.split_once('#') {
@@ -390,6 +446,14 @@ impl Prep {
     /// Work out which ids are link targets. `bodies` is (zip path, body XHTML)
     /// for every chapter in reading order.
     pub fn links<'a>(&self, bodies: impl Iterator<Item = (&'a str, &'a str)> + Clone) -> Links {
+        self.links_with_targets(bodies, std::iter::empty())
+    }
+
+    pub(crate) fn links_with_targets<'a, 'b>(
+        &self,
+        bodies: impl Iterator<Item = (&'a str, &'a str)> + Clone,
+        destinations: impl Iterator<Item = (&'b str, &'b str)>,
+    ) -> Links {
         let chapters: HashSet<String> = bodies.clone().map(|(p, _)| p.to_string()).collect();
         let mut wanted: HashSet<(String, String)> = HashSet::new();
         let mut ids: Vec<(String, String)> = Vec::new();
@@ -401,11 +465,16 @@ impl Prep {
                     continue;
                 }
                 let is_a = m[2].eq_ignore_ascii_case("a");
+                let pagebreak = self.pagebreak(&m[3]);
                 for a in self.attr.captures_iter(&m[3]) {
                     let key = a[1].to_ascii_lowercase();
                     let value = a.get(2).or(a.get(3)).map_or("", |v| v.as_str());
                     if key == "id" || (is_a && key == "name") {
-                        ids.push((path.to_string(), unescape_attr(value)));
+                        let id = (path.to_owned(), unescape_attr(value));
+                        if pagebreak && key == "id" {
+                            wanted.insert(id.clone());
+                        }
+                        ids.push(id);
                     } else if is_a && key == "href" {
                         if let Some(t) = self.internal_target(&chapters, path, value) {
                             wanted.insert(t);
@@ -416,6 +485,12 @@ impl Prep {
         }
 
         let existing: HashSet<&(String, String)> = ids.iter().collect();
+        for (path, fragment) in destinations {
+            let key = (path.to_owned(), fragment.to_owned());
+            if (fragment.is_empty() && chapters.contains(path)) || existing.contains(&key) {
+                wanted.insert(key);
+            }
+        }
         let mut starts: HashSet<&str> = HashSet::new();
         for (path, frag) in &wanted {
             if frag.is_empty() || !existing.contains(&(path.clone(), frag.clone())) {
@@ -459,6 +534,13 @@ impl Prep {
         links
     }
 
+    fn pagebreak(&self, attrs: &str) -> bool {
+        (attrs.contains("pagebreak") || attrs.contains("&#")) && self.attr.captures_iter(attrs).any(|a| {
+            let value = a.get(2).or(a.get(3)).map_or("", |v| v.as_str());
+            pagebreak_attribute(&a[1], &unescape_attr(value))
+        })
+    }
+
     /// Rewrite one chapter body: image sources point at the exported files,
     /// links inside the book point at anchors, link targets get an anchor
     /// placeholder, and XHTML-only syntax is made safe for an HTML parser.
@@ -474,12 +556,22 @@ impl Prep {
         let mut out = String::with_capacity(body.len() + body.len() / 16);
         let mut last = 0;
         let mut in_heading = false;
+        let mut raw_html_depth = 0usize;
+        let mut verse_tags = 0usize;
+        let mut verse_tag = String::new();
         for m in self.tag.captures_iter(body) {
             let whole = m.get(0).unwrap();
             out.push_str(&body[last..whole.start()]);
             last = whole.end();
             let name = m[2].to_ascii_lowercase();
+            let raw_html = matches!(name.as_str(), "math" | "ruby" | "dl");
             if &m[1] == "/" {
+                if verse_tags > 0 && verse_tag == name {
+                    verse_tags -= 1;
+                }
+                if raw_html {
+                    raw_html_depth = raw_html_depth.saturating_sub(1);
+                }
                 if is_heading(&name) {
                     in_heading = false;
                 }
@@ -491,6 +583,17 @@ impl Prep {
             }
             let rest = m.get(3).unwrap();
             let self_closing = rest.as_str().trim_end().ends_with('/');
+            if !self_closing {
+                if verse_tags > 0 && verse_tag == name {
+                    verse_tags += 1;
+                } else if verse_tags == 0 && rest.as_str().starts_with(verse::MARKER_ATTR) {
+                    verse_tag.clone_from(&name);
+                    verse_tags = 1;
+                }
+            }
+            if raw_html && !self_closing {
+                raw_html_depth += 1;
+            }
             if is_heading(&name) {
                 in_heading = !self_closing;
             }
@@ -500,6 +603,7 @@ impl Prep {
                 continue;
             }
 
+            let pagebreak = self.pagebreak(rest.as_str());
             let mut edits: Vec<(usize, usize, String)> = Vec::new();
             let mut anchors: Vec<usize> = Vec::new();
             let mut svg_image: Option<String> = None;
@@ -537,11 +641,22 @@ impl Prep {
                             if let Some(i) = slug {
                                 edits.push((span.0, span.1, format!("#{}", links.names[i])));
                             }
+                        } else if let Some(base) = links.remote_bases.get(path) {
+                            let href = unescape_attr(value.trim());
+                            if !href.is_empty() && !href.starts_with('#') && !has_scheme(&href) {
+                                if let Ok(absolute) = base.join(&href) {
+                                    edits.push((span.0, span.1, escape_attr(absolute.as_str())));
+                                }
+                            }
                         }
                     }
                     (_, "id") | ("a", "name") => {
                         if let Some(i) = links.slug(path, &unescape_attr(value)) {
-                            if !anchors.contains(&i) {
+                            if key == "id" && (table_shell(&name) || raw_html || raw_html_depth > 0 || verse_tags > 0 || pagebreak) {
+                                // A placeholder could become invalid text or markup inside
+                                // a raw HTML block. Keep its ID on the element.
+                                edits.push((span.0, span.1, links.names[i].clone()));
+                            } else if !anchors.contains(&i) {
                                 anchors.push(i);
                             }
                         }
@@ -610,6 +725,7 @@ impl Prep {
         let mut in_fence = false;
         let mut fence_start = 0;
         let mut fence_anchors = String::new();
+        let mut open_fence = ('`', 3);
         let has_tokens = md.contains(TOKEN_PREFIX);
         let anchor_for = |c: &regex::Captures| match c[1]
             .parse::<usize>()
@@ -636,7 +752,28 @@ impl Prep {
             } else {
                 line
             };
-            let fence = line.trim_start().starts_with("```") || line.trim_start().starts_with("~~~");
+            // A fence closes only on a line of the same character, at least as
+            // long as the opening run, with nothing after it: code that happens to
+            // start with backticks or tildes must not end the block.
+            let marker = line.trim_start();
+            let run = marker
+                .chars()
+                .next()
+                .filter(|c| matches!(c, '`' | '~'))
+                .map(|c| (c, marker.chars().take_while(|&x| x == c).count()))
+                .filter(|&(_, length)| length >= 3);
+            let fence = match (run, in_fence) {
+                (Some(open), false) => {
+                    open_fence = open;
+                    true
+                }
+                (Some((c, length)), true) => {
+                    c == open_fence.0
+                        && length >= open_fence.1
+                        && marker[length..].trim().is_empty()
+                }
+                (None, _) => false,
+            };
             if fence {
                 in_fence = !in_fence;
                 if in_fence {
@@ -1037,12 +1174,11 @@ fn collect_rows(
     node: &Node<'_>,
     context: Context,
     rows: &mut Vec<Row>,
-    caption: &mut String,
 ) -> bool {
     for child in &node.children() {
         match child.tag_name() {
             Some("thead" | "tbody" | "tfoot") => {
-                if !collect_rows(handlers, &child, context, rows, caption) {
+                if !collect_rows(handlers, &child, context, rows) {
                     return false;
                 }
             }
@@ -1076,12 +1212,6 @@ fn collect_rows(
                     rows.push(row);
                 }
             }
-            Some("caption") => {
-                *caption = handlers
-                    .walk_children_content(&child, inline(context))
-                    .trim()
-                    .replace('\n', " ");
-            }
             _ => {}
         }
     }
@@ -1094,16 +1224,22 @@ fn has_block(node: &Node<'_>) -> bool {
         child.tag_name().is_some_and(|t| {
             matches!(
                 t,
-                "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "ul" | "ol" | "blockquote" | "pre" | "hr"
+                "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "ul" | "ol" | "blockquote" | "pre" | "hr" | "dl" | "table"
             )
         }) || has_block(&child)
     })
 }
 
 fn unwrap_cells(handlers: &dyn Handlers, node: &Node<'_>, context: Context, out: &mut Vec<String>) {
+    if let Some(id) = node.attr("id") {
+        out.push(anchor(&escape_attr(&id)));
+    }
     for child in &node.children() {
         match child.tag_name() {
-            Some("thead" | "tbody" | "tfoot" | "tr") => unwrap_cells(handlers, &child, context, out),
+            Some("thead" | "tbody" | "tfoot" | "tr" | "colgroup" | "col") => {
+                unwrap_cells(handlers, &child, context, out);
+            }
+
             Some("td" | "th" | "caption") => {
                 let content = handlers.walk_children_content(&child, context);
                 // Only plain whitespace is trimmed: a no-break space is
@@ -1146,36 +1282,163 @@ fn has_heading(node: &Node<'_>) -> bool {
     })
 }
 
-/// Pipe tables require a header. Keep headerless data tables as HTML so their
-/// first row retains its original role.
+fn has_cell_image(node: &Node<'_>) -> bool {
+    node.children()
+        .into_iter()
+        .any(|child| match child.tag_name() {
+            Some("img" | "svg" | "picture") => true,
+            Some("table") | None => false,
+            _ => has_cell_image(&child),
+        })
+}
+
+#[derive(Default)]
+struct TableStructure {
+    headers: bool,
+    blocks: bool,
+    illustrated: bool,
+    html: bool,
+}
+
+/// Inspect the table's own rows and cells. A nested table can have a different
+/// purpose from its parent.
+fn inspect_table(node: &Node<'_>, structure: &mut TableStructure) {
+    if node.attr("id").is_some()
+        || ["role", "aria-label", "aria-labelledby", "aria-describedby", "summary"]
+            .iter()
+            .any(|name| node.attr(name).is_some())
+    {
+        structure.html = true;
+    }
+    for child in &node.children() {
+        match child.tag_name() {
+            Some("thead" | "tbody") => inspect_table(&child, structure),
+            Some("caption" | "tfoot" | "colgroup") => structure.html = true,
+            Some("tr") => {
+                structure.html |= child.attr("id").is_some();
+                let mut th = false;
+                let mut td = false;
+                for cell in &child.children() {
+                    let Some(tag @ ("td" | "th")) = cell.tag_name() else {
+                        continue;
+                    };
+                    th |= tag == "th";
+                    td |= tag == "td";
+                    structure.html |= ["colspan", "rowspan", "scope", "headers"]
+                        .iter()
+                        .any(|name| cell.attr(name).is_some());
+                    structure.illustrated |= has_cell_image(&cell);
+                    structure.blocks |= has_block(&cell)
+                        || cell.children().into_iter().any(|n| n.tag_name() == Some("p"));
+                }
+                structure.html |= th && (td || structure.headers);
+                structure.headers |= th;
+            }
+            _ => {}
+        }
+    }
+}
+
+/// CommonMark parses the text between inline HTML tags. Character references
+/// keep Markdown punctuation and line breaks literal inside the annotation.
+fn annotation_handler(_: &dyn Handlers, element: &Element) -> Option<HandlerResult> {
+    static TOKENS: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r#"(?s)<!--.*?-->|</?[A-Za-z][A-Za-z0-9:_-]*(?:[^<>"']|"[^"]*"|'[^']*')*>|[\\`*_\[\]~|\r\n]"#).unwrap()
+    });
+    let html = element.node.html();
+    let escaped = TOKENS.replace_all(&html, |captures: &regex::Captures| {
+        let token = &captures[0];
+        if token.len() == 1 {
+            format!("&#{};", token.as_bytes()[0])
+        } else {
+            token.replace('|', "&#124;").replace('\r', "&#13;").replace('\n', "&#10;")
+        }
+    });
+    Some(escaped.into_owned().into())
+}
+
+fn pagebreak_attribute(name: &str, value: &str) -> bool {
+    let token = match name {
+        "epub:type" => "pagebreak",
+        "role" => "doc-pagebreak",
+        _ => return false,
+    };
+    value.split_ascii_whitespace().any(|word| word == token)
+}
+
+fn is_pagebreak(node: &Node<'_>) -> bool {
+    ["epub:type", "role"].into_iter().any(|name| {
+        node.attr(name).is_some_and(|value| pagebreak_attribute(name, &value))
+    })
+}
+
+fn has_text_direction(node: &Node<'_>) -> bool {
+    node.attr("dir")
+        .as_deref()
+        .and_then(text_direction)
+        .is_some()
+}
+
+fn has_writing_layout(node: &Node<'_>) -> bool {
+    node.attr("style").is_some_and(|style| {
+        writing::might_contain(&style) && writing::inline(&style) != writing::Layout::default()
+    })
+}
+
+fn block_layout_handler(handlers: &dyn Handlers, element: &Element) -> Option<HandlerResult> {
+    if element.node.attr(verse::MARKER).is_some() || has_text_direction(element.node) || has_writing_layout(element.node) || is_pagebreak(element.node) {
+        return Some(html_block(element.node));
+    }
+    handlers.fallback(element)
+}
+
+fn html_block(node: &Node<'_>) -> HandlerResult {
+    // Keep the entire block on one Markdown line. A blank line inside HTML
+    // would restart Markdown parsing. References retain literal breaks in pre.
+    let html = node.html()
+        .replace(verse::MARKER_ATTR, "")
+        .replace('\r', "&#13;")
+        .replace('\n', "&#10;");
+    format!("\n\n{html}\n\n").into()
+}
+
+/// Pipe tables require a single header row and a rectangular grid.
 fn table_handler(handlers: &dyn Handlers, element: &Element) -> Option<HandlerResult> {
     let node = element.node;
-    let mut rows = Vec::new();
-    let mut caption = String::new();
-    // A heading inside a cell would be flattened to plain text in a pipe
-    // table, so such a table is laid out as ordinary blocks.
-    if has_heading(node) || !collect_rows(handlers, node, element.context, &mut rows, &mut caption) {
+    if node.attr("role").is_some_and(|role| matches!(&*role, "presentation" | "none")) {
         return Some(unwrapped_table(handlers, element));
+    }
+    let mut structure = TableStructure::default();
+    inspect_table(node, &mut structure);
+    // Keep icons attached to their values and preserve explicit empty cells.
+    if structure.html || structure.illustrated || (structure.headers && structure.blocks) {
+        return Some(html_block(node));
+    }
+    let mut rows = Vec::new();
+    if has_heading(node) || !collect_rows(handlers, node, element.context, &mut rows) {
+        return Some(if structure.headers {
+            html_block(node)
+        } else {
+            unwrapped_table(handlers, element)
+        });
     }
     let columns = rows.iter().map(|r| r.cells.len()).max().unwrap_or(0);
     let cells: usize = rows.iter().map(|r| r.cells.len()).sum();
     let big: usize = rows.iter().map(|r| r.big).sum();
-    // Large cells in a short table, or in many of its cells, mean layout; a
-    // long data table with the odd wordy cell stays a table.
+    // Large cells in an unlabelled short table suggest page layout.
     let layout = big > 0 && (rows.len() <= 4 || big * 10 > cells);
     if rows.len() < 2 || columns < 2 || layout {
-        return Some(unwrapped_table(handlers, element));
+        return Some(if structure.headers {
+            html_block(node)
+        } else {
+            unwrapped_table(handlers, element)
+        });
     }
-    if !rows[0].header {
-        let html = node.html().replace(['\n', '\r'], " ");
-        return Some(format!("\n\n{html}\n\n").into());
+    if !rows[0].header || rows.iter().any(|row| row.cells.len() != columns) {
+        return Some(html_block(node));
     }
     let header = rows.remove(0).cells;
     let mut out = String::from("\n\n");
-    if !caption.is_empty() {
-        out.push_str(&caption);
-        out.push_str("\n\n");
-    }
     let mut line = |cells: &[String]| {
         out.push('|');
         for i in 0..columns {
@@ -1194,23 +1457,107 @@ fn table_handler(handlers: &dyn Handlers, element: &Element) -> Option<HandlerRe
     Some(out.into())
 }
 
-/// A definition list: each term starts a paragraph and its description
-/// follows on the same one (Gutenberg sets footnotes this way).
-fn dl_handler(handlers: &dyn Handlers, element: &Element) -> Option<HandlerResult> {
-    let content = handlers.walk_children_content(element.node, element.context);
-    let content = content.trim();
-    if content.is_empty() {
-        return Some("".into());
+/// HTML parsers recognize MathML by its local names. Use the XML namespace
+/// bindings to rewrite qualified MathML tags before HTML parsing.
+pub fn unprefix_mathml(html: &str) -> std::borrow::Cow<'_, str> {
+    use std::borrow::Cow;
+    const MATHML: &str = "http://www.w3.org/1998/Math/MathML";
+    if !html.contains(MATHML) || !html.contains("xmlns:") {
+        return Cow::Borrowed(html);
     }
-    Some(if element.tag == "dt" {
-        format!("\n\n{}", escape_block_start(content))
-    } else {
-        format!(" {content}\n\n")
+    let options = roxmltree::ParsingOptions { allow_dtd: true, ..Default::default() };
+    let Ok(doc) = roxmltree::Document::parse_with_options(html, options) else {
+        return Cow::Borrowed(html);
+    };
+    let mut prefixes = Vec::new();
+    for node in doc.descendants().filter(|node| node.tag_name().namespace() == Some(MATHML)) {
+        let range = node.range();
+        let opening = range.start + 1;
+        let name = html[opening..].split([' ', '\t', '\r', '\n', '>', '/']).next().unwrap();
+        let Some((prefix, _)) = name.split_once(':') else {
+            continue;
+        };
+        let length = prefix.len() + 1;
+        prefixes.push(opening..opening + length);
+        let contents = &html[range.clone()];
+        if !contents.ends_with("/>") {
+            if let Some(close) = contents.rfind("</") {
+                let start = range.start + close + 2;
+                prefixes.push(start..start + length);
+            }
+        }
     }
-    .into())
+    if prefixes.is_empty() {
+        return Cow::Borrowed(html);
+    }
+    prefixes.sort_unstable_by_key(|range| std::cmp::Reverse(range.start));
+    let mut normalized = html.to_owned();
+    for range in prefixes {
+        normalized.replace_range(range, "");
+    }
+    Cow::Owned(normalized)
 }
 
 /// The HTML to Markdown converter used for every chapter of a book.
+/// Remove markup whose text is not book text before the body reaches the HTML parser.
+///
+/// Scripts and style sheets would be exported as paragraphs, and a self-closing
+/// `<script/>` or `<style/>` (legal XHTML) makes an HTML parser swallow the text
+/// after it. Inline markup inside `<pre>` (syntax highlighting, permalinks) would
+/// leak link syntax into the code block, so a bare `<pre>` keeps only its text;
+/// IDs inside it move in front so links to them still resolve.
+pub fn strip_non_content(body: &str) -> std::borrow::Cow<'_, str> {
+    use std::sync::LazyLock;
+    static EMPTY: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?is)<(?:script|style|title|textarea|iframe|noscript)\b[^>]*/>").unwrap()
+    });
+    static SCRIPT: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"(?is)<script\b[^>]*>.*?</script\s*>").unwrap());
+    static STYLE: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"(?is)<style\b[^>]*>.*?</style\s*>").unwrap());
+    static PRE: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"(?is)<pre\b([^>]*)>(.*?)</pre\s*>").unwrap());
+    static TAG: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r#"</?[A-Za-z][A-Za-z0-9:_-]*(?:[^<>"']|"[^"]*"|'[^']*')*>"#).unwrap()
+    });
+    static ID: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r#"\sid\s*=\s*("[^"]*"|'[^']*')"#).unwrap());
+    static LANGUAGE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r#"(?:data-language\s*=\s*["']|\blang(?:uage)?-)([A-Za-z0-9_+#.-]+)"#).unwrap()
+    });
+
+    let mut text = std::borrow::Cow::Borrowed(body);
+    for pattern in [&*EMPTY, &*SCRIPT, &*STYLE] {
+        if let std::borrow::Cow::Owned(cleaned) = pattern.replace_all(&text, "") {
+            text = std::borrow::Cow::Owned(cleaned);
+        }
+    }
+    let rewritten = PRE.replace_all(&text, |pre: &regex::Captures| {
+        let inner = &pre[2];
+        let starts_with_code = inner
+            .trim_start()
+            .get(..5)
+            .is_some_and(|start| start.eq_ignore_ascii_case("<code"));
+        if starts_with_code || !inner.contains('<') {
+            return pre[0].to_string();
+        }
+        let anchors: String = TAG
+            .find_iter(inner)
+            .filter_map(|tag| ID.captures(tag.as_str()))
+            .map(|id| format!("<span id={}></span>", &id[1]))
+            .collect();
+        let class = LANGUAGE
+            .captures(&pre[1])
+            .map(|language| format!(" class=\"language-{}\"", &language[1]))
+            .unwrap_or_default();
+        format!("{anchors}<pre{}><code{class}>{}</code></pre>", &pre[1], TAG.replace_all(inner, ""))
+    });
+    match rewritten {
+        std::borrow::Cow::Owned(rewritten) => std::borrow::Cow::Owned(rewritten),
+        std::borrow::Cow::Borrowed(_) => text,
+    }
+}
+
 pub fn converter(styles: Arc<Styles>) -> HtmlToMarkdown {
     let for_span = styles.clone();
     let for_blocks = styles;
@@ -1219,12 +1566,19 @@ pub fn converter(styles: Arc<Styles>) -> HtmlToMarkdown {
             bare_pre_as_code_block: true,
             ..Default::default()
         })
-        .add_handler(vec!["dt", "dd"], dl_handler)
+        .add_handler(vec!["dl"], |_: &dyn Handlers, element: &Element| {
+            Some(html_block(element.node))
+        })
+        .add_handler(vec!["div", "section", "blockquote", "p"], block_layout_handler)
         .add_handler(vec!["i", "em", "b", "strong"], emphasis_handler)
         .add_handler(
             vec!["span"],
             move |handlers: &dyn Handlers, element: &Element| {
-                span_handler(&for_span, handlers, element)
+                if has_text_direction(element.node) || has_writing_layout(element.node) || is_pagebreak(element.node) {
+                    annotation_handler(handlers, element)
+                } else {
+                    span_handler(&for_span, handlers, element)
+                }
             },
         )
         .add_handler(
@@ -1233,7 +1587,15 @@ pub fn converter(styles: Arc<Styles>) -> HtmlToMarkdown {
                 hidden_rule_handler(&for_blocks, handlers, element)
             },
         )
+        .add_handler(vec!["a"], |handlers: &dyn Handlers, element: &Element| {
+            if is_pagebreak(element.node) {
+                annotation_handler(handlers, element)
+            } else {
+                handlers.fallback(element)
+            }
+        })
         .add_handler(vec!["sup", "sub"], sup_sub_handler)
+        .add_handler(vec!["math", "ruby", "bdi", "bdo"], annotation_handler)
         .add_handler(vec!["table"], table_handler)
         .build()
 }
@@ -1461,6 +1823,19 @@ mod tests {
     }
 
     #[test]
+    fn headerless_illustrated_rows_keep_their_cells() {
+        let md = convert(
+            r#"<table><tr><td><img src="cell.png" alt="price category"/></td><td></td><td>8 €</td></tr></table>"#,
+        );
+        assert!(md.starts_with("<table>"), "{md}");
+        assert!(
+            md.contains(r#"<img src="cell.png" alt="price category">"#),
+            "{md}"
+        );
+        assert!(md.contains("<td></td><td>8 €</td>"), "{md}");
+    }
+
+    #[test]
     fn a_layout_table_is_left_as_paragraphs() {
         let md = convert("<table><tr><td><p>Only one cell of prose.</p></td></tr></table>");
         assert_eq!(md, "Only one cell of prose.");
@@ -1498,9 +1873,9 @@ mod tests {
     }
 
     #[test]
-    fn definition_list_entries_are_separate_paragraphs() {
+    fn definition_list_entries_keep_their_tags() {
         let md = convert("<dl><dt>1.</dt><dd>II. 11.</dd><dt>2.</dt><dd>Herod. I. 65.</dd></dl>");
-        assert_eq!(md, "1\\. II. 11.\n\n2\\. Herod. I. 65.");
+        assert_eq!(md, "<dl><dt>1.</dt><dd>II. 11.</dd><dt>2.</dt><dd>Herod. I. 65.</dd></dl>");
     }
 
     #[test]
@@ -1564,4 +1939,36 @@ mod tests {
     fn yaml_strings_escape_quotes_and_backslashes() {
         assert_eq!(yaml_string("A \"B\" C\\D"), r#""A \"B\" C\\D""#);
     }
+    #[test]
+    fn scripts_and_style_sheets_are_not_book_text() {
+        let body = "<p>one</p><style>.a { color: red }</style><script>var x = 1;</script><script src=\"a.js\"/><p>two</p><svg><style>.s{fill:#000}</style></svg><p>three</p>";
+        let md = convert_book(&[("c.xhtml", strip_non_content(body).as_ref())], "", &[]);
+        assert_eq!(md[0], "one\n\ntwo\n\nthree");
+        // Nothing to remove: the text is borrowed, not copied.
+        assert!(matches!(strip_non_content("<p>plain</p>"), std::borrow::Cow::Borrowed(_)));
+    }
+
+    #[test]
+    fn highlighted_pre_blocks_become_clean_fences() {
+        let body = "<p><a href=\"#c1\">listing</a></p>\
+<pre class=\"snippet\" data-language=\"javascript\"><a class=\"c_ident\" id=\"c1\" href=\"#c1\"></a><span class=\"tok\">let</span> a = b &lt; c;</pre>\
+<pre class=\"lang-rust\"><b>fn</b> main() {}</pre>\
+<pre><code class=\"language-c\">int <i>x</i>;</code></pre><pre>no markup</pre>";
+        let md = convert_book(&[("c.xhtml", strip_non_content(body).as_ref())], "", &[]);
+        assert_eq!(
+            md[0],
+            "[listing](#c1)\n\n<a id=\"c1\"></a>\n\n```javascript\nlet a = b < c;\n```\n\n```rust\nfn main() {}\n```\n\n```c\nint x;\n```\n\n```\nno markup\n```"
+        );
+    }
+
+    #[test]
+    fn code_that_starts_with_fence_characters_does_not_end_the_block() {
+        // Anchors after the block must not be pulled in front of it.
+        let body = "<p><a href=\"#after\">down</a></p><pre>````\n```js\n~~~\n````</pre><p id=\"after\">after</p>";
+        let md = convert_book(&[("c.xhtml", strip_non_content(body).as_ref())], "", &[]);
+        let (fence_end, anchor) = (md[0].rfind("`````").unwrap(), md[0].find("<a id=\"after\"></a>").unwrap());
+        assert!(fence_end < anchor, "{}", md[0]);
+        assert!(md[0].ends_with("<a id=\"after\"></a>after"), "{}", md[0]);
+    }
+
 }

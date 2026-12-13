@@ -5,7 +5,7 @@ use html5ever::tokenizer::{
     BufferQueue, Tag, TagKind, Token, TokenSink, TokenSinkResult, Tokenizer, TokenizerOpts,
 };
 use html5ever::tree_builder::{ElementFlags, NodeOrText, QuirksMode, TreeSink};
-use html5ever::{parse_document, Attribute, ExpandedName, ParseOpts, QualName};
+use html5ever::{namespace_url, ns, parse_document, Attribute, ExpandedName, ParseOpts, QualName};
 use markup5ever_rcdom::{Handle, Node, NodeData, RcDom};
 use std::borrow::Cow;
 use std::cell::Cell;
@@ -53,6 +53,10 @@ pub(crate) const ALLOWED: &[&str] = &[
     // Legacy tags that open_tag rewrites into modern ones.
     "font", "big", "tt", "nobr", "center", "strike", "acronym", "dir", "menu",
 ];
+
+pub(crate) fn legacy_html_tag(tag: &str) -> bool {
+    matches!(tag, "font" | "big" | "tt" | "nobr" | "center" | "strike" | "acronym" | "dir" | "menu")
+}
 
 const BLOCK: &[&str] = &[
     "address", "blockquote", "center", "dd", "div", "dl", "dt", "form", "h1", "h2", "h3", "h4",
@@ -935,7 +939,7 @@ fn flush_anchors(out: &mut String, pending: &mut Vec<String>) {
 }
 
 enum Step {
-    Open(Handle),
+    Open(Handle, bool),
     Close(String),
     Space,
 }
@@ -1009,13 +1013,13 @@ pub(crate) fn serialize_body(body: &Handle, capacity: usize, preserve_paths: boo
         .borrow()
         .iter()
         .rev()
-        .map(|c| Step::Open(c.clone()))
+        .map(|c| Step::Open(c.clone(), false))
         .collect();
 
     // Anchors found where they are not allowed, waiting for the next valid spot.
     let mut pending: Vec<String> = Vec::new();
     while let Some(step) = stack.pop() {
-        let node = match step {
+        let (node, parent_mathml) = match step {
             Step::Close(name) => {
                 out.push_str("</");
                 out.push_str(&name);
@@ -1026,12 +1030,48 @@ pub(crate) fn serialize_body(body: &Handle, capacity: usize, preserve_paths: boo
                 out.push(' ');
                 continue;
             }
-            Step::Open(n) => n,
+            Step::Open(node, parent_mathml) => (node, parent_mathml),
         };
         match &node.data {
             NodeData::Text { contents } => push_escaped(&mut out, &contents.borrow(), false),
             NodeData::Element { name, attrs, .. } => {
                 let tag: &str = &name.local;
+                let mathml = preserve_paths && name.ns == ns!(mathml);
+                if mathml && valid_name(tag) {
+                    out.push('<');
+                    out.push_str(tag);
+                    if !parent_mathml {
+                        out.push_str(r#" xmlns="http://www.w3.org/1998/Math/MathML""#);
+                    }
+                    let attrs = attrs.borrow();
+                    if attrs.iter().any(|attr| attr.name.ns == ns!(xlink)) {
+                        out.push_str(r#" xmlns:xlink="http://www.w3.org/1999/xlink""#);
+                    }
+                    for attr in attrs.iter() {
+                        let local = attr.name.local.as_ref();
+                        if !valid_name(local) || local == "xmlns" || local.starts_with("on") {
+                            continue;
+                        }
+                        let prefix = match attr.name.ns {
+                            ref ns if *ns == ns!() => "",
+                            ref ns if *ns == ns!(xml) => "xml:",
+                            ref ns if *ns == ns!(xlink) => "xlink:",
+                            _ => continue,
+                        };
+                        out.push(' ');
+                        out.push_str(prefix);
+                        out.push_str(local);
+                        out.push_str("=\"");
+                        push_escaped(&mut out, &attr.value, true);
+                        out.push('"');
+                    }
+                    out.push('>');
+                    stack.push(Step::Close(tag.to_owned()));
+                    for child in node.children.borrow().iter().rev() {
+                        stack.push(Step::Open(child.clone(), true));
+                    }
+                    continue;
+                }
                 // Metadata debris is dropped with its content, unless it holds real
                 // amounts of text: left unclosed in tag soup, such an element ends up
                 // wrapping the rest of the page, and dropping it would empty the book.
@@ -1044,10 +1084,21 @@ pub(crate) fn serialize_body(body: &Handle, capacity: usize, preserve_paths: boo
                 if keep {
                     let mut list: Vec<(String, String)> = Vec::new();
                     let mut names: std::collections::HashSet<String> = std::collections::HashSet::new();
-                    for a in attrs.borrow().iter() {
+                    let attrs = attrs.borrow();
+                    let has_lang = attrs.iter().any(|attr| attr.name.ns == ns!() && attr.name.local.as_ref() == "lang");
+                    for a in attrs.iter() {
                         let an: &str = &a.name.local;
+                        let an = if preserve_paths && an == "xml:lang" {
+                            if has_lang { continue; }
+                            "lang"
+                        } else {
+                            an
+                        };
                         // Namespace declarations from the book would change what the page means.
-                        if !valid_name(an) || an.starts_with("xmlns") || !names.insert(an.to_string()) {
+                        if (!valid_name(an) && !(preserve_paths && an == "epub:type"))
+                            || an.starts_with("xmlns")
+                            || !names.insert(an.to_string())
+                        {
                             continue;
                         }
                         // Characters that cannot be written to the page are removed first,
@@ -1089,6 +1140,12 @@ pub(crate) fn serialize_body(body: &Handle, capacity: usize, preserve_paths: boo
                         }
                     }
                     let new_tag = open_tag(&mut out, tag, &node, &list, preserve_paths);
+                    if list.iter().any(|(name, _)| name == "epub:type") {
+                        out.push_str(r#" xmlns:epub="http://www.idpf.org/2007/ops""#);
+                    }
+                    if parent_mathml && name.ns == ns!(html) {
+                        out.push_str(r#" xmlns="http://www.w3.org/1999/xhtml""#);
+                    }
                     if void {
                         out.push_str("/>");
                         continue;
@@ -1105,7 +1162,7 @@ pub(crate) fn serialize_body(body: &Handle, capacity: usize, preserve_paths: boo
                     stack.push(Step::Space);
                 }
                 for c in node.children.borrow().iter().rev() {
-                    stack.push(Step::Open(c.clone()));
+                    stack.push(Step::Open(c.clone(), parent_mathml && !keep));
                 }
             }
             _ => {}

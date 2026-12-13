@@ -1,0 +1,86 @@
+{
+  "MOBI": {
+    "tools": {
+      "bookconv": {
+        "attempts": 37,
+        "successes": 37,
+        "failures": 0,
+        "total_wall_seconds": 2.6916218357509933,
+        "median_success_wall_seconds": 0.015683667035773396,
+        "median_success_peak_rss_bytes": 11255808,
+        "max_peak_rss_bytes": 174538752
+      },
+      "calibre": {
+        "attempts": 37,
+        "successes": 37,
+        "failures": 0,
+        "total_wall_seconds": 114.30731720826589,
+        "median_success_wall_seconds": 2.3385652499855496,
+        "median_success_peak_rss_bytes": 144670720,
+        "max_peak_rss_bytes": 907476992
+      }
+    },
+    "matched_successes": 37,
+    "matched_wall_seconds": {
+      "bookconv": 2.6916218357509933,
+      "calibre": 114.30731720826589
+    },
+    "calibre_to_bookconv_wall_time_ratio": 42.46782207292238
+  },
+  "AZW3": {
+    "tools": {
+      "bookconv": {
+        "attempts": 36,
+        "successes": 36,
+        "failures": 0,
+        "total_wall_seconds": 3.706175623985473,
+        "median_success_wall_seconds": 0.014043895993381739,
+        "median_success_peak_rss_bytes": 11091968.0,
+        "max_peak_rss_bytes": 235241472
+      },
+      "calibre": {
+        "attempts": 36,
+        "successes": 34,
+        "failures": 2,
+        "total_wall_seconds": 162.738245704968,
+        "median_success_wall_seconds": 2.3384082919801585,
+        "median_success_peak_rss_bytes": 138272768.0,
+        "max_peak_rss_bytes": 1226375168
+      }
+    },
+    "matched_successes": 34,
+    "matched_wall_seconds": {
+      "bookconv": 3.5545927069615573,
+      "calibre": 150.70925691298908
+    },
+    "calibre_to_bookconv_wall_time_ratio": 42.39846005924385
+  },
+  "MOBI + KF8": {
+    "tools": {
+      "bookconv": {
+        "attempts": 37,
+        "successes": 37,
+        "failures": 0,
+        "total_wall_seconds": 4.866717041877564,
+        "median_success_wall_seconds": 0.015999041963368654,
+        "median_success_peak_rss_bytes": 11616256,
+        "max_peak_rss_bytes": 244744192
+      },
+      "calibre": {
+        "attempts": 37,
+        "successes": 35,
+        "failures": 2,
+        "total_wall_seconds": 169.27077837719116,
+        "median_success_wall_seconds": 2.2813363340101205,
+        "median_success_peak_rss_bytes": 141164544,
+        "max_peak_rss_bytes": 1237630976
+      }
+    },
+    "matched_successes": 35,
+    "matched_wall_seconds": {
+      "bookconv": 4.704200416919775,
+      "calibre": 159.01397491816897
+    },
+    "calibre_to_bookconv_wall_time_ratio": 33.80255108737234
+  }
+}

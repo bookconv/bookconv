@@ -1,0 +1,23 @@
+{
+  "route": "EPUB to AZW3",
+  "baseline_source_commit": "4b8942453f04d49b9681e05db4ecb44d0f0b43ba",
+  "baseline_sha256": "1ec9f1c58f02b41a700489dcd93193f577a72a5e715940c59916d3af22acf3c3",
+  "candidate_sha256": "cdddff7d2c0285fb8dbf14d71b55692984d3c4b56c211f902d028151512d0792",
+  "calibre_version": "ebook-convert (calibre 9.20.0)",
+  "calibre_sha256": "c6710891e5a2806300d398c0c4b7fba3724dacb521f06e07fa75b8c7bc13a195",
+  "kindleunpack_commit": "bf0ca6ece4e73494625e7950be3e259b6260774c",
+  "epubcheck_version": "5.4.0",
+  "bookconv_arguments": [
+    "convert",
+    "INPUT.epub",
+    "OUTPUT.azw3"
+  ],
+  "calibre_arguments": [
+    "INPUT.epub",
+    "OUTPUT.azw3"
+  ],
+  "gutenberg_inputs": 300,
+  "complex_inputs": 4,
+  "paired_azw3_exports": 73,
+  "regression_kindle_inputs": 710
+}

@@ -1,0 +1,28 @@
+{
+  "baseline_build_commit": "76539ed7da581c1a48e9e763de1d576467feb047",
+  "candidate_build_commit": "6b7d3e452f875042b2cd08be08801a0d9c34154f",
+  "candidate_sha256": "fb985aa5c74a8ff9f9dccf1880609db2e12f6e868ece34712165d7d7d66da89a",
+  "baseline_sha256": "165c63ff874ebbd9389f8d5eef38cb50f8200f993811e1ae1639abbbbb79843b",
+  "calibre": "ebook-convert (calibre 9.20.0)",
+  "calibre_markdown_args": [
+    "--txt-output-formatting",
+    "markdown",
+    "--keep-image-references"
+  ],
+  "calibre_epub_args": [
+    "--epub-version",
+    "3",
+    "--formatting-type",
+    "markdown",
+    "--paragraph-type",
+    "off",
+    "--markdown-extensions",
+    "footnotes,tables,toc,fenced_code,attr_list"
+  ],
+  "epubcheck": "5.4.0",
+  "calibre_failed": {
+    "file": "haruko-jpeg.epub",
+    "stage": "EPUB to Markdown",
+    "diagnostic": "calibre.ebooks.oeb.base.OEBError: Spine is empty"
+  }
+}

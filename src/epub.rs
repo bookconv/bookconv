@@ -1,14 +1,17 @@
 //! EPUB reading: container, package document, spine, and Markdown export.
 
-use crate::mdexport::{converter, yaml_string, Backgrounds, Prep, Styles};
-use crate::util::resolve;
+pub(crate) mod cfi;
+
+use crate::mdexport::{visibility, writing};
+use crate::mdexport::{converter, strip_non_content, yaml_string, Backgrounds, Prep, Styles};
+use crate::util::{page_progression, resolve, text_direction};
 use anyhow::{anyhow, bail, Context, Result};
 use percent_encoding::percent_decode_str;
 use std::collections::{HashMap, HashSet};
 use std::fs::File;
 use std::io::{Read, Write};
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 use zip::ZipArchive;
 
 #[derive(Debug, Eq, Hash, PartialEq)]
@@ -36,6 +39,46 @@ pub(crate) fn destination(base: &str, href: &str) -> Option<Destination> {
     })
 }
 
+const OPS_NS: &str = "http://www.idpf.org/2007/ops";
+
+pub(crate) struct PageLink {
+    pub target: Destination,
+    pub label: String,
+}
+
+fn page_links(path: &str, xml: &str, is_ncx: bool) -> Vec<PageLink> {
+    let Ok(doc) = parse_xml(xml) else {
+        return Vec::new();
+    };
+    fn child<'a, 'i>(node: roxmltree::Node<'a, 'i>, name: &str) -> Option<roxmltree::Node<'a, 'i>> {
+        node.children().find(|n| n.has_tag_name(name))
+    }
+    let label = |node: roxmltree::Node| {
+        node.descendants().filter(roxmltree::Node::is_text)
+            .filter_map(|n| n.text()).collect::<String>()
+            .split_whitespace().collect::<Vec<_>>().join(" ")
+    };
+    doc.descendants().filter_map(|node| {
+        let (href, label) = if is_ncx {
+            if !node.has_tag_name("pageTarget") || !node.parent().is_some_and(|n| n.has_tag_name("pageList")) {
+                return None;
+            }
+            (child(node, "content")?.attribute("src")?, label(child(node, "navLabel")?))
+        } else {
+            if !node.has_tag_name("a") || !node.ancestors().any(|n| {
+                n.has_tag_name("nav") && n.attribute((OPS_NS, "type")).is_some_and(|value| {
+                    value.split_ascii_whitespace().any(|token| token == "page-list")
+                })
+            }) {
+                return None;
+            }
+            (node.attribute("href")?, label(node))
+        };
+        let target = destination(path, href)?;
+        (!label.is_empty()).then_some(PageLink { target, label })
+    }).collect()
+}
+
 pub struct ManifestItem {
     pub id: String,
     pub path: String,
@@ -53,6 +96,9 @@ pub struct Book {
     pub manifest: Vec<ManifestItem>,
     /// Indices into `manifest`, in reading order.
     pub spine: Vec<usize>,
+    page_progression: Option<&'static str>,
+    navigation: Option<String>,
+    ncx: Option<String>,
     pub(crate) package_path: String,
     pub(crate) archive: ZipArchive<File>,
 }
@@ -182,15 +228,22 @@ impl Book {
 
         let mut manifest = Vec::new();
         let mut by_id = HashMap::new();
+        let mut navigation = None;
         for n in doc.descendants().filter(|n| {
             n.tag_name().name() == "item"
                 && n.parent().map(|p| p.tag_name().name()) == Some("manifest")
         }) {
             if let (Some(id), Some(href)) = (n.attribute("id"), n.attribute("href")) {
                 by_id.insert(id.to_string(), manifest.len());
+                let path = resolve(&opf_path, href);
+                if n.attribute("properties").is_some_and(|value| {
+                    value.split_ascii_whitespace().any(|token| token == "nav")
+                }) {
+                    navigation = Some(path.clone());
+                }
                 manifest.push(ManifestItem {
                     id: id.to_string(),
-                    path: resolve(&opf_path, href),
+                    path,
                     media_type: n.attribute("media-type").unwrap_or("").to_string(),
                 });
             }
@@ -205,6 +258,9 @@ impl Book {
             bail!("{} has an empty reading order (spine)", path.display());
         }
 
+        let spine_node = doc.root_element().children().find(|node| node.has_tag_name("spine"));
+        let ncx = spine_node.and_then(|node| node.attribute("toc"))
+            .and_then(|id| by_id.get(id)).map(|&i| manifest[i].path.clone());
         let credits = credits(&doc);
         let book = Book {
             title: meta("title").into_iter().next(),
@@ -216,6 +272,11 @@ impl Book {
             version: doc.root_element().attribute("version").map(String::from),
             manifest,
             spine,
+            navigation,
+            ncx,
+            page_progression: spine_node
+                .and_then(|node| node.attribute("page-progression-direction"))
+                .and_then(page_progression),
             package_path: opf_path,
             archive,
         };
@@ -320,6 +381,45 @@ impl Book {
         Ok(written)
     }
 
+    pub(crate) fn print_pages(&mut self) -> Vec<PageLink> {
+        for (path, ncx) in [(self.navigation.as_deref(), false), (self.ncx.as_deref(), true)] {
+            if let Some(path) = path {
+                if let Ok(xml) = read_text(&mut self.archive, path) {
+                    let pages = page_links(path, &xml, ncx);
+                    if !pages.is_empty() {
+                        return pages;
+                    }
+                }
+            }
+        }
+        Vec::new()
+    }
+
+    pub(crate) fn page_text_points(&mut self, pages: &[PageLink]) -> HashMap<String, Vec<(usize, cfi::TextPoint)>> {
+        let points = pages.iter().enumerate()
+            .filter(|(_, page)| page.target.path == self.package_path)
+            .filter_map(|(index, page)| Some((index, cfi::Location::parse(&page.target.fragment)?)))
+            .collect::<Vec<_>>();
+        if points.is_empty() {
+            return HashMap::new();
+        }
+        let Ok(package) = read_text(&mut self.archive, &self.package_path) else {
+            return HashMap::new();
+        };
+        let Ok(doc) = parse_xml(&package) else {
+            return HashMap::new();
+        };
+        let mut by_path: HashMap<String, Vec<_>> = HashMap::new();
+        for (index, location) in points {
+            if let Some(id) = location.item_ref(doc.root_element()) {
+                if let Some(item) = self.manifest.iter().find(|item| item.id == id) {
+                    by_path.entry(item.path.clone()).or_default().push((index, location.point));
+                }
+            }
+        }
+        by_path
+    }
+
     /// Convert the whole book to one Markdown document. Images are exported
     /// to `images_dir/<name>`, and links between chapters become links to
     /// anchors in the document.
@@ -354,23 +454,42 @@ impl Book {
                 out.push_str(&format!("language: {}\n", yaml_string(l)));
             }
         }
-        out.push_str("---\n\n");
+        if let Some(direction) = self.page_progression {
+            out.push_str(&format!("page-progression-direction: {direction}\n"));
+        }
+        let mut page_links = self.print_pages();
+        let text_points = self.page_text_points(&page_links);
 
-        let chapters: Vec<String> = self
+        // Reading order: XHTML chapters, plus pages that are a bare image.
+        let reading_order: Vec<(String, bool)> = self
             .spine
             .iter()
             .map(|&i| &self.manifest[i])
-            .filter(|m| m.media_type.contains("html") || m.media_type.is_empty())
-            .map(|m| m.path.clone())
+            .filter_map(|m| {
+                if m.media_type.contains("html") || m.media_type.is_empty() {
+                    Some((m.path.clone(), true))
+                } else if m.media_type.starts_with("image/") {
+                    Some((m.path.clone(), false))
+                } else {
+                    None
+                }
+            })
+            .collect();
+        let chapters: Vec<String> = reading_order
+            .iter()
+            .filter(|(_, is_chapter)| *is_chapter)
+            .map(|(path, _)| path.clone())
             .collect();
 
         let prep = Prep::new();
         let mut styles = Styles::default();
         let mut sheet_backgrounds = HashMap::new();
+        let mut visibility_sheets = HashMap::new();
         for path in stylesheets {
             if let Ok(bytes) = self.read_bytes(&path) {
                 let css = String::from_utf8_lossy(&bytes);
                 styles.add_css(&css);
+                visibility_sheets.insert(path.clone(), visibility::Sheet::parse(&css));
                 let mut backgrounds = Backgrounds::default();
                 backgrounds.add_css(&css, &path);
                 sheet_backgrounds.insert(path, backgrounds);
@@ -379,25 +498,130 @@ impl Book {
         let mut texts: Vec<String> = Vec::with_capacity(chapters.len());
         for path in &chapters {
             let bytes = self.read_bytes(path)?;
-            let html = String::from_utf8_lossy(&bytes).into_owned();
+            let html = String::from_utf8_lossy(&bytes);
+            let html = if let Some(points) = text_points.get(path) {
+                insert_page_anchors(html.as_ref(), path, points, &mut page_links)
+            } else {
+                html
+            };
+            let html = crate::mdexport::unprefix_mathml(&html).into_owned();
             for css in prep.embedded_css(&html) {
                 styles.add_css(css);
             }
             texts.push(html);
         }
-        let links = prep.links(
-            chapters
-                .iter()
-                .zip(&texts)
-                .map(|(p, t)| (p.as_str(), body_of(t))),
-        );
+        // What the HTML parser sees: the body without scripts, style sheets or markup inside code.
+        let bodies: Vec<std::borrow::Cow<'_, str>> =
+            texts.iter().map(|html| strip_non_content(body_of(html))).collect();
+        let page_paths: HashSet<_> = page_links.iter().map(|page| page.target.path.as_str()).collect();
+        let links_for = |bodies: &[std::borrow::Cow<'_, str>]| {
+            let texts = chapters.iter().zip(bodies).map(|(path, body)| (path.as_str(), body.as_ref()));
+            let image_targets = reading_order.iter()
+                .filter(|(path, is_chapter)| !is_chapter && page_paths.contains(path.as_str()))
+                .map(|(path, _)| (path.as_str(), ""));
+            let targets = page_links.iter()
+                .map(|page| (page.target.path.as_str(), page.target.fragment.as_str()));
+            prep.links_with_targets(texts.chain(image_targets), targets)
+        };
+        let mut links = links_for(&bodies);
+        let visible: Vec<_> = chapters.iter().zip(&texts).map(|(path, html)| {
+            let relevant_sheet = prep.linked_css(html).any(|href| {
+                visibility_sheets.get(&resolve(path, &href)).is_some_and(|sheet| sheet.hides_content() || sheet.sets_writing())
+            });
+            if !relevant_sheet && !visibility::might_hide(html) && !crate::mdexport::verse::might_contain(html)
+                && !writing::might_contain(html)
+            {
+                return (std::borrow::Cow::Borrowed(html.as_str()), writing::Layout::default());
+            }
+            visibility::prepare(html, &visibility_sheets, |href| resolve(path, href),
+                |id| links.slug(path, id).is_some())
+        }).collect();
+        let embedded_resources: HashSet<_> = self.manifest.iter().map(|item| item.path.clone()).collect();
+        let mut reserved_names: HashSet<_> = image_paths.iter()
+            .filter_map(|path| path.rsplit('/').next().map(str::to_owned))
+            .collect();
+        let mut inline_images = Vec::new();
+        let mut next_svg = 0;
+        let illustrated: Vec<_> = chapters.iter().zip(&visible).map(|(path, (html, _))| {
+            crate::svg_bundle::extract_inline(html, path, |asset, limit| {
+                if !embedded_resources.contains(asset) {
+                    return None;
+                }
+                self.read_bytes_limited(asset, limit).ok()
+            }, |bytes| {
+                let name = loop {
+                    next_svg += 1;
+                    let name = format!("inline-figure-{next_svg:04}.svg");
+                    if reserved_names.insert(name.clone()) {
+                        break name;
+                    }
+                };
+                let src = format!("{images_dir}/{name}");
+                inline_images.push((name, bytes));
+                src
+            })
+        }).collect();
+        let changed = |chapter: &std::borrow::Cow<'_, str>| matches!(chapter, std::borrow::Cow::Owned(_));
+        let bodies = if visible.iter().any(|(html, _)| changed(html)) || illustrated.iter().any(changed) {
+            let bodies: Vec<_> = illustrated.iter().map(|html| strip_non_content(body_of(html))).collect();
+            links = links_for(&bodies);
+            bodies
+        } else {
+            bodies
+        };
+        let mut pages = page_links.iter().filter_map(|page| {
+            let id = links.target_name(&page.target.path, &page.target.fragment)?;
+            Some(format!("{id} {}", page.label))
+        }).peekable();
+        if pages.peek().is_some() {
+            out.push_str("page-list:\n");
+            for page in pages {
+                out.push_str(&format!("  - {}\n", yaml_string(&page)));
+            }
+        }
+        out.push_str("---\n\n");
+        for (path, html) in chapters.iter().zip(&texts) {
+            links.set_remote_base(path, html);
+        }
         let converter = converter(Arc::new(styles));
 
         let mut names: HashMap<String, String> = HashMap::new(); // zip path -> file name
         let mut taken: HashSet<String> = HashSet::new();
         let mut order: Vec<String> = Vec::new();
 
-        for (path, html) in chapters.iter().zip(&texts) {
+        let mut next_chapter = 0;
+        let mut direction = None;
+        let mut writing = writing::Layout::default();
+        for (path, is_chapter) in &reading_order {
+            if !*is_chapter {
+                // A page that is only an image keeps its place in the book.
+                let base = path.rsplit('/').next().unwrap_or("image").to_string();
+                let name = match names.get(path) {
+                    Some(n) => n.clone(),
+                    None => {
+                        let n = if taken.contains(&base) {
+                            format!("{}-{}", names.len(), base)
+                        } else {
+                            base
+                        };
+                        taken.insert(n.clone());
+                        names.insert(path.clone(), n.clone());
+                        order.push(path.clone());
+                        n
+                    }
+                };
+                write_direction_change(&mut out, &mut direction, None);
+                write_writing_change(&mut out, &mut writing, writing::Layout::default());
+                if let Some(anchor) = links.chapter_anchor(path) {
+                    out.push_str(&anchor);
+                    out.push_str("\n\n");
+                }
+                out.push_str(&format!("![]({images_dir}/{name})\n\n"));
+                continue;
+            }
+            let (html, body) = (&texts[next_chapter], &bodies[next_chapter]);
+            let layout = visible[next_chapter].1;
+            next_chapter += 1;
             let mut backgrounds = Backgrounds::default();
             for href in prep.linked_css(html) {
                 if let Some(sheet) = sheet_backgrounds.get(&resolve(path, &href)) {
@@ -428,7 +652,7 @@ impl Book {
                 };
                 Some(format!("{images_dir}/{name}"))
             };
-            let prepared = prep.rewrite(body_of(html), path, &links, &backgrounds, &mut image);
+            let prepared = prep.rewrite(body, path, &links, &backgrounds, &mut image);
             let md = converter
                 .convert(prepared.as_str())
                 .map_err(|e| anyhow!("could not convert chapter {path}: {e}"))?;
@@ -438,6 +662,8 @@ impl Book {
             if md.is_empty() && anchor.is_none() {
                 continue;
             }
+            write_direction_change(&mut out, &mut direction, document_direction(html));
+            write_writing_change(&mut out, &mut writing, layout);
             if let Some(a) = anchor {
                 out.push_str(&a);
                 out.push_str("\n\n");
@@ -449,10 +675,25 @@ impl Book {
         }
 
         let mut images = Vec::new();
+        let svg_pages: HashSet<_> = self.manifest.iter()
+            .filter(|item| item.media_type == "image/svg+xml")
+            .map(|item| item.path.clone())
+            .collect();
         for path in order {
             let bytes = self.read_bytes(&path)?;
+            let bytes = if svg_pages.contains(&path) {
+                crate::svg_bundle::embed(bytes, &path, |asset, limit| {
+                    if !embedded_resources.contains(asset) {
+                        return None;
+                    }
+                    self.read_bytes_limited(asset, limit).ok()
+                })
+            } else {
+                bytes
+            };
             images.push((names[&path].clone(), bytes));
         }
+        images.extend(inline_images);
         Ok(MarkdownExport {
             markdown: out,
             images,
@@ -486,6 +727,81 @@ fn read_text(archive: &mut ZipArchive<File>, name: &str) -> Result<String> {
     let mut buf = Vec::new();
     f.read_to_end(&mut buf)?;
     Ok(String::from_utf8_lossy(&buf).into_owned())
+}
+
+fn document_direction(html: &str) -> Option<&'static str> {
+    static HAS_DIRECTION: LazyLock<regex::Regex> = LazyLock::new(|| {
+        regex::Regex::new(r"(?i)<(?:[\w.-]+:)?(?:html|body)\s[^<>]*\bdir\s*=").unwrap()
+    });
+    if !HAS_DIRECTION.is_match(html) {
+        return None;
+    }
+    let doc = parse_xml(html).ok()?;
+    let root = doc.root_element();
+    root.children()
+        .find(|node| node.has_tag_name("body"))
+        .and_then(|node| node.attribute("dir"))
+        .and_then(text_direction)
+        .or_else(|| root.attribute("dir").and_then(text_direction))
+}
+
+fn write_direction_change(out: &mut String, active: &mut Option<&str>, next: Option<&'static str>) {
+    if *active != next {
+        *active = next;
+        out.push_str(&format!("<!-- bookconv:dir={} -->\n\n", next.unwrap_or("default")));
+    }
+}
+
+fn write_writing_change(out: &mut String, active: &mut writing::Layout, next: writing::Layout) {
+    if *active != next {
+        *active = next;
+        out.push_str(&format!("<!-- bookconv:writing={} -->\n\n", next.css()));
+    }
+}
+
+pub(crate) fn insert_page_anchors<'a>(
+    html: &'a str,
+    path: &str,
+    points: &[(usize, cfi::TextPoint)],
+    pages: &mut [PageLink],
+) -> std::borrow::Cow<'a, str> {
+    // XML node positions are relative to the input after stripping its BOM.
+    let xml = html.trim_start_matches('\u{feff}');
+    let Ok(doc) = parse_xml(xml) else {
+        return std::borrow::Cow::Borrowed(html);
+    };
+    let used: HashSet<_> = doc.descendants().flat_map(|node| {
+        [
+            node.attribute("id"),
+            node.attribute(("http://www.w3.org/XML/1998/namespace", "id")),
+            node.attribute("name").filter(|_| node.has_tag_name("a")),
+        ].into_iter().flatten()
+    }).collect();
+    let mut edits = Vec::new();
+    for (index, point) in points {
+        if let Some(offset) = point.xml_offset(xml, doc.root_element()) {
+            let mut id = format!("bookconv-page-{}", index + 1);
+            while used.contains(id.as_str()) {
+                id.push('-');
+            }
+            let page = &mut pages[*index];
+            let marker = format!(
+                r#"<span role="doc-pagebreak" id="{id}" aria-label="{}"></span>"#,
+                crate::util::xml_escape(&page.label)
+            );
+            edits.push((offset + html.len() - xml.len(), marker));
+            page.target = Destination { path: path.to_owned(), fragment: id };
+        }
+    }
+    if edits.is_empty() {
+        return std::borrow::Cow::Borrowed(html);
+    }
+    let mut html = html.to_owned();
+    edits.sort_by_key(|(offset, _)| *offset);
+    for (offset, marker) in edits.into_iter().rev() {
+        html.insert_str(offset, &marker);
+    }
+    std::borrow::Cow::Owned(html)
 }
 
 /// The inside of `<body>`, or the whole text when there is no body tag.

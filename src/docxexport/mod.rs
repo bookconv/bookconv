@@ -1,7 +1,9 @@
 //! Native WordprocessingML output from the EPUB reading order.
 
+mod notes;
 mod package;
 mod render;
+mod styles;
 
 use crate::epub::{parse_xml, Book, Destination};
 use crate::util::{raster_type, xml_escape};
@@ -18,7 +20,12 @@ const SVG: &str = "http://www.w3.org/2000/svg";
 
 struct Page {
     path: String,
-    text: String,
+    content: Content,
+}
+
+enum Content {
+    Markup(String),
+    Raster,
 }
 
 struct Image {
@@ -31,6 +38,7 @@ struct Image {
 struct Export<'a> {
     book: &'a mut Book,
     bookmarks: HashMap<Destination, usize>,
+    notes: HashMap<Destination, notes::Kind>,
     images: Vec<Image>,
     image_paths: HashMap<String, Option<usize>>,
     image_bytes: usize,
@@ -115,9 +123,32 @@ pub(crate) fn export(input: &Path, output: &Path) -> Result<String> {
     let mut book = Book::open(input)?;
     let mut bookmarks = HashMap::new();
     let mut pages = Vec::new();
+    let mut note_index = notes::Index::default();
     let mut total = 0;
     for i in book.spine.clone() {
         let path = book.manifest[i].path.clone();
+        let destination = Destination {
+            path: path.clone(),
+            fragment: String::new(),
+        };
+        let id = bookmarks.len() + 1;
+        let first_occurrence = match bookmarks.entry(destination) {
+            Entry::Vacant(entry) => {
+                entry.insert(id);
+                true
+            }
+            Entry::Occupied(_) => false,
+        };
+        if matches!(
+            book.manifest[i].media_type.as_str(),
+            "image/jpeg" | "image/png" | "image/gif"
+        ) {
+            pages.push(Page {
+                path,
+                content: Content::Raster,
+            });
+            continue;
+        }
         let bytes = book.read_bytes_limited(&path, CHAPTER_LIMIT)?;
         total += bytes.len();
         ensure!(total <= TOTAL_LIMIT, "DOCX chapters exceed the size limit");
@@ -132,18 +163,8 @@ pub(crate) fn export(input: &Path, output: &Path) -> Result<String> {
             parents.push(node.range().end);
             ensure!(parents.len() <= 128, "XHTML in {path} is nested too deeply");
         }
-        if !bookmarks.contains_key(&Destination {
-            path: path.clone(),
-            fragment: String::new(),
-        }) {
-            let id = bookmarks.len() + 1;
-            bookmarks.insert(
-                Destination {
-                    path: path.clone(),
-                    fragment: String::new(),
-                },
-                id,
-            );
+        if first_occurrence {
+            note_index.scan(&path, root);
             for node in root
                 .descendants()
                 .filter(Node::is_element)
@@ -162,13 +183,14 @@ pub(crate) fn export(input: &Path, output: &Path) -> Result<String> {
         }
         pages.push(Page {
             path,
-            text: text.into_owned(),
+            content: Content::Markup(text.into_owned()),
         });
     }
 
     let mut export = Export {
         book: &mut book,
         bookmarks,
+        notes: note_index.used(),
         images: Vec::new(),
         image_paths: HashMap::new(),
         image_bytes: 0,

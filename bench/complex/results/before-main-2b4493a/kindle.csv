@@ -1,0 +1,117 @@
+file,origin,source,format,convert,detail,seconds,errors,errors_in_source,warnings,codes,text_retention,markdown
+eloquent-javascript.mobi,publisher,eloquent-javascript.epub,MOBI (old format),ok,,0.104,0,0,0,,1.0,ok
+progit.mobi,publisher,progit.epub,MOBI + KF8 (combo),ok,,0.155,20,0,0,RSC-005x20,0.9999,ok
+GhV-oeb-page.azw3.azw3,calibre,GhV-oeb-page.epub,AZW3 (KF8),ok,,0.036,12,0,0,RSC-005x12,1.0,ok
+GhV-oeb-page.combo.mobi,calibre,GhV-oeb-page.epub,MOBI + KF8 (combo),ok,,0.032,12,0,0,RSC-005x12,1.0,ok
+GhV-oeb-page.mobi6.mobi,calibre,GhV-oeb-page.epub,MOBI (old format),ok,,0.044,0,0,0,,0.9982,ok
+WCAG.azw3.azw3,calibre,WCAG.epub,AZW3 (KF8),ok,,0.023,81,0,0,RSC-005x81,1.0,ok
+WCAG.combo.mobi,calibre,WCAG.epub,MOBI + KF8 (combo),ok,,0.017,81,0,0,RSC-005x81,1.0,ok
+WCAG.mobi6.mobi,calibre,WCAG.epub,MOBI (old format),ok,,0.054,0,0,0,,0.9532,ok
+accessible_epub_3.azw3.azw3,calibre,accessible_epub_3.epub,AZW3 (KF8),ok,,0.041,19,0,0,RSC-005x19,1.0,ok
+accessible_epub_3.combo.mobi,calibre,accessible_epub_3.epub,MOBI + KF8 (combo),ok,,0.036,19,0,0,RSC-005x19,1.0,ok
+accessible_epub_3.mobi6.mobi,calibre,accessible_epub_3.epub,MOBI (old format),ok,,0.027,0,0,0,,1.0,ok
+cc-shared-culture.azw3.azw3,calibre,cc-shared-culture.epub,AZW3 (KF8),ok,,0.017,30,2,0,OPF-014x1 RSC-005x13 RSC-007x16,1.0,ok
+cc-shared-culture.combo.mobi,calibre,cc-shared-culture.epub,MOBI + KF8 (combo),ok,,0.019,30,2,0,OPF-014x1 RSC-005x13 RSC-007x16,1.0,ok
+cc-shared-culture.mobi6.mobi,calibre,cc-shared-culture.epub,MOBI (old format),ok,,0.018,0,0,0,,1.0,ok
+childrens-literature.azw3.azw3,calibre,childrens-literature.epub,AZW3 (KF8),ok,,0.031,48,0,2,NAV-011x2 OPF-014x1 RSC-005x47,1.0,ok
+childrens-literature.combo.mobi,calibre,childrens-literature.epub,MOBI + KF8 (combo),ok,,0.029,48,0,2,NAV-011x2 OPF-014x1 RSC-005x47,1.0,ok
+childrens-literature.mobi6.mobi,calibre,childrens-literature.epub,MOBI (old format),ok,,0.038,0,0,0,,0.999,ok
+childrens-media-query.azw3.azw3,calibre,childrens-media-query.epub,AZW3 (KF8),ok,,0.014,1,0,0,RSC-005x1,1.0,ok
+childrens-media-query.combo.mobi,calibre,childrens-media-query.epub,MOBI + KF8 (combo),ok,,0.011,1,0,0,RSC-005x1,1.0,ok
+childrens-media-query.mobi6.mobi,calibre,childrens-media-query.epub,MOBI (old format),ok,,0.014,0,0,0,,1.0,ok
+cole-voyage-of-life-tol.azw3.azw3,calibre,cole-voyage-of-life-tol.epub,AZW3 (KF8),ok,,0.019,12,0,0,OPF-014x4 RSC-007x8,1.0,ok
+cole-voyage-of-life-tol.combo.mobi,calibre,cole-voyage-of-life-tol.epub,MOBI + KF8 (combo),ok,,0.014,12,0,0,OPF-014x4 RSC-007x8,1.0,ok
+cole-voyage-of-life-tol.mobi6.mobi,calibre,cole-voyage-of-life-tol.epub,MOBI (old format),ok,,0.023,0,0,0,,1.0,ok
+cole-voyage-of-life.azw3.azw3,calibre,cole-voyage-of-life.epub,AZW3 (KF8),ok,,0.02,0,0,0,,1.0,ok
+cole-voyage-of-life.combo.mobi,calibre,cole-voyage-of-life.epub,MOBI + KF8 (combo),ok,,0.019,0,0,0,,1.0,ok
+cole-voyage-of-life.mobi6.mobi,calibre,cole-voyage-of-life.epub,MOBI (old format),ok,,0.011,0,0,0,,1.0,ok
+eloquent-javascript.azw3.azw3,calibre,eloquent-javascript.epub,AZW3 (KF8),ok,,0.068,37,36,10,OPF-014x10 RSC-005x26 RSC-008x1 RSC-031x10,1.0,ok
+eloquent-javascript.combo.mobi,calibre,eloquent-javascript.epub,MOBI + KF8 (combo),ok,,0.073,37,36,10,OPF-014x10 RSC-005x26 RSC-008x1 RSC-031x10,1.0,ok
+eloquent-javascript.mobi6.mobi,calibre,eloquent-javascript.epub,MOBI (old format),ok,,0.087,0,0,0,,1.0,ok
+epub30-spec.azw3.azw3,calibre,epub30-spec.epub,AZW3 (KF8),ok,,0.049,8,0,0,RSC-005x8,1.0,ok
+epub30-spec.combo.mobi,calibre,epub30-spec.epub,MOBI + KF8 (combo),ok,,0.04,8,0,0,RSC-005x8,1.0,ok
+epub30-spec.mobi6.mobi,calibre,epub30-spec.epub,MOBI (old format),ok,,0.086,0,0,0,,1.0,ok
+figure-gallery-bindings.azw3.azw3,calibre,figure-gallery-bindings.epub,AZW3 (KF8),ok,,0.01,1,0,0,RSC-007x1,1.0,ok
+figure-gallery-bindings.combo.mobi,calibre,figure-gallery-bindings.epub,MOBI + KF8 (combo),ok,,0.015,1,0,0,RSC-007x1,1.0,ok
+figure-gallery-bindings.mobi6.mobi,calibre,figure-gallery-bindings.epub,MOBI (old format),ok,,0.016,0,0,0,,1.0,ok
+georgia-cfi.azw3.azw3,calibre,georgia-cfi.epub,AZW3 (KF8),ok,,0.021,91,0,0,RSC-005x91,1.0,ok
+georgia-cfi.combo.mobi,calibre,georgia-cfi.epub,MOBI + KF8 (combo),ok,,0.021,91,0,0,RSC-005x91,1.0,ok
+georgia-cfi.mobi6.mobi,calibre,georgia-cfi.epub,MOBI (old format),ok,,0.023,0,0,0,,1.0,ok
+haruko-ahl.azw3.azw3,calibre,haruko-ahl.epub,AZW3 (KF8),ok,,0.016,17,0,0,RSC-005x15 RSC-007x2,1.0,ok
+haruko-ahl.combo.mobi,calibre,haruko-ahl.epub,MOBI + KF8 (combo),ok,,0.016,17,0,0,RSC-005x15 RSC-007x2,1.0,ok
+haruko-ahl.mobi6.mobi,calibre,haruko-ahl.epub,MOBI (old format),ok,,0.017,0,0,0,,1.0,ok
+haruko-html-jpeg.azw3.azw3,calibre,haruko-html-jpeg.epub,AZW3 (KF8),ok,,0.021,17,0,0,RSC-005x15 RSC-007x2,1.0,ok
+haruko-html-jpeg.combo.mobi,calibre,haruko-html-jpeg.epub,MOBI + KF8 (combo),ok,,0.021,17,0,0,RSC-005x15 RSC-007x2,1.0,ok
+haruko-html-jpeg.mobi6.mobi,calibre,haruko-html-jpeg.epub,MOBI (old format),ok,,0.018,0,0,0,,1.0,ok
+hefty-water.azw3.azw3,calibre,hefty-water.epub,AZW3 (KF8),ok,,0.014,1,0,0,RSC-005x1,1.0,ok
+hefty-water.combo.mobi,calibre,hefty-water.epub,MOBI + KF8 (combo),ok,,0.01,1,0,0,RSC-005x1,1.0,ok
+hefty-water.mobi6.mobi,calibre,hefty-water.epub,MOBI (old format),ok,,0.017,0,0,0,,0.9946,ok
+horizontally-scrollable-emakimono.azw3.azw3,calibre,horizontally-scrollable-emakimono.epub,AZW3 (KF8),ok,,0.027,3,0,0,RSC-005x1 RSC-006x2,1.0,ok
+horizontally-scrollable-emakimono.combo.mobi,calibre,horizontally-scrollable-emakimono.epub,MOBI + KF8 (combo),ok,,0.021,3,0,0,RSC-005x1 RSC-006x2,1.0,ok
+horizontally-scrollable-emakimono.mobi6.mobi,calibre,horizontally-scrollable-emakimono.epub,MOBI (old format),ok,,0.02,0,0,0,,1.0,ok
+indexing-for-eds-and-auths-3f.azw3.azw3,calibre,indexing-for-eds-and-auths-3f.epub,AZW3 (KF8),ok,,0.047,145,0,0,RSC-005x123 RSC-007x22,1.0,ok
+indexing-for-eds-and-auths-3f.combo.mobi,calibre,indexing-for-eds-and-auths-3f.epub,MOBI + KF8 (combo),ok,,0.045,145,0,0,RSC-005x123 RSC-007x22,1.0,ok
+indexing-for-eds-and-auths-3f.mobi6.mobi,calibre,indexing-for-eds-and-auths-3f.epub,MOBI (old format),ok,,0.05,0,0,0,,0.997,ok
+internallinks.azw3.azw3,calibre,internallinks.epub,AZW3 (KF8),ok,,0.017,0,0,0,,1.0,ok
+internallinks.combo.mobi,calibre,internallinks.epub,MOBI + KF8 (combo),ok,,0.017,0,0,0,,1.0,ok
+internallinks.mobi6.mobi,calibre,internallinks.epub,MOBI (old format),ok,,0.017,0,0,0,,0.9669,ok
+israelsailing.azw3.azw3,calibre,israelsailing.epub,AZW3 (KF8),ok,,0.021,2,0,0,CSS-008x2,1.0,ok
+israelsailing.combo.mobi,calibre,israelsailing.epub,MOBI + KF8 (combo),ok,,0.024,2,0,0,CSS-008x2,1.0,ok
+israelsailing.mobi6.mobi,calibre,israelsailing.epub,MOBI (old format),ok,,0.022,0,0,0,,1.0,ok
+jlreq-in-english.azw3.azw3,calibre,jlreq-in-english.epub,AZW3 (KF8),ok,,0.089,0,0,0,,1.0,ok
+jlreq-in-english.combo.mobi,calibre,jlreq-in-english.epub,MOBI + KF8 (combo),ok,,0.079,0,0,0,,1.0,ok
+jlreq-in-english.mobi6.mobi,calibre,jlreq-in-english.epub,MOBI (old format),ok,,0.121,0,0,0,,1.0,ok
+jlreq-in-japanese.azw3.azw3,calibre,jlreq-in-japanese.epub,AZW3 (KF8),ok,,0.166,0,0,0,,1.0,ok
+jlreq-in-japanese.combo.mobi,calibre,jlreq-in-japanese.epub,MOBI + KF8 (combo),ok,,0.082,0,0,0,,1.0,ok
+jlreq-in-japanese.mobi6.mobi,calibre,jlreq-in-japanese.epub,MOBI (old format),ok,,0.108,0,0,0,,1.0,ok
+kusamakura-japanese-vertical-writing.azw3.azw3,calibre,kusamakura-japanese-vertical-writing.epub,AZW3 (KF8),ok,,0.037,74,0,0,RSC-005x57 RSC-007x17,1.0,ok
+kusamakura-japanese-vertical-writing.combo.mobi,calibre,kusamakura-japanese-vertical-writing.epub,MOBI + KF8 (combo),ok,,0.055,74,0,0,RSC-005x57 RSC-007x17,1.0,ok
+kusamakura-japanese-vertical-writing.mobi6.mobi,calibre,kusamakura-japanese-vertical-writing.epub,MOBI (old format),ok,,0.063,0,0,0,,1.0,ok
+kusamakura-preview.azw3.azw3,calibre,kusamakura-preview.epub,AZW3 (KF8),ok,,0.015,15,0,0,RSC-005x12 RSC-007x3,1.0,ok
+kusamakura-preview.combo.mobi,calibre,kusamakura-preview.epub,MOBI + KF8 (combo),ok,,0.016,15,0,0,RSC-005x12 RSC-007x3,1.0,ok
+kusamakura-preview.mobi6.mobi,calibre,kusamakura-preview.epub,MOBI (old format),ok,,0.013,0,0,0,,1.0,ok
+linear-algebra.azw3.azw3,calibre,linear-algebra.epub,AZW3 (KF8),ok,,0.473,39,0,0,RSC-005x39,1.0,ok
+linear-algebra.combo.mobi,calibre,linear-algebra.epub,MOBI + KF8 (combo),ok,,0.516,39,0,0,RSC-005x39,1.0,ok
+linear-algebra.mobi6.mobi,calibre,linear-algebra.epub,MOBI (old format),ok,,0.069,0,0,0,,0.8793,ok
+mahabharata.azw3.azw3,calibre,mahabharata.epub,AZW3 (KF8),ok,,3.671,0,0,0,,1.0,ok
+mahabharata.combo.mobi,calibre,mahabharata.epub,MOBI + KF8 (combo),ok,,2.786,0,0,0,,1.0,ok
+mahabharata.mobi6.mobi,calibre,mahabharata.epub,MOBI (old format),ok,,2.789,0,0,0,,1.0,ok
+moby-dick.azw3.azw3,calibre,moby-dick.epub,AZW3 (KF8),ok,,0.101,34,0,0,RSC-005x34,1.0,ok
+moby-dick.combo.mobi,calibre,moby-dick.epub,MOBI + KF8 (combo),ok,,0.078,34,0,0,RSC-005x34,1.0,ok
+moby-dick.mobi6.mobi,calibre,moby-dick.epub,MOBI (old format),ok,,0.095,0,0,0,,1.0,ok
+mymedia_lite.azw3.azw3,calibre,mymedia_lite.epub,AZW3 (KF8),ok,,0.022,6,0,0,RSC-007x6,1.0,ok
+mymedia_lite.combo.mobi,calibre,mymedia_lite.epub,MOBI + KF8 (combo),ok,,0.022,6,0,0,RSC-007x6,1.0,ok
+mymedia_lite.mobi6.mobi,calibre,mymedia_lite.epub,MOBI (old format),ok,,0.036,0,0,0,,1.0,ok
+page-blanche.azw3.azw3,calibre,page-blanche.epub,AZW3 (KF8),ok,,0.021,7,0,0,RSC-005x7,,ok
+page-blanche.combo.mobi,calibre,page-blanche.epub,MOBI + KF8 (combo),ok,,0.029,7,0,0,RSC-005x7,,ok
+page-blanche.mobi6.mobi,calibre,page-blanche.epub,MOBI (old format),ok,,0.015,0,0,0,,,ok
+progit.azw3.azw3,calibre,progit.epub,AZW3 (KF8),ok,,0.084,46,0,0,OPF-014x19 RSC-005x27,1.0,ok
+progit.combo.mobi,calibre,progit.epub,MOBI + KF8 (combo),ok,,0.09,46,0,0,OPF-014x19 RSC-005x27,1.0,ok
+progit.mobi6.mobi,calibre,progit.epub,MOBI (old format),ok,,0.146,0,0,0,,1.0,ok
+quiz-bindings.azw3.azw3,calibre,quiz-bindings.epub,AZW3 (KF8),ok,,0.024,1,0,0,RSC-007x1,1.0,ok
+quiz-bindings.combo.mobi,calibre,quiz-bindings.epub,MOBI + KF8 (combo),ok,,0.012,1,0,0,RSC-007x1,1.0,ok
+quiz-bindings.mobi6.mobi,calibre,quiz-bindings.epub,MOBI (old format),ok,,0.013,0,0,0,,1.0,ok
+regime-anticancer-arabic.azw3.azw3,calibre,regime-anticancer-arabic.epub,AZW3 (KF8),ok,,0.016,4,0,0,RSC-005x4,1.0,ok
+regime-anticancer-arabic.combo.mobi,calibre,regime-anticancer-arabic.epub,MOBI + KF8 (combo),ok,,0.017,4,0,0,RSC-005x4,1.0,ok
+regime-anticancer-arabic.mobi6.mobi,calibre,regime-anticancer-arabic.epub,MOBI (old format),ok,,0.018,0,0,0,,1.0,ok
+sous-le-vent.azw3.azw3,calibre,sous-le-vent.epub,AZW3 (KF8),ok,,0.019,13,0,0,RSC-005x13,0.0,ok
+sous-le-vent.combo.mobi,calibre,sous-le-vent.epub,MOBI + KF8 (combo),ok,,0.022,13,0,0,RSC-005x13,0.0,ok
+sous-le-vent.mobi6.mobi,calibre,sous-le-vent.epub,MOBI (old format),ok,,0.017,0,0,0,,0.007,ok
+trees.azw3.azw3,calibre,trees.epub,AZW3 (KF8),ok,,0.012,16,0,0,OPF-014x3 RSC-005x1 RSC-007x12,1.0,ok
+trees.combo.mobi,calibre,trees.epub,MOBI + KF8 (combo),ok,,0.016,16,0,0,OPF-014x3 RSC-005x1 RSC-007x12,1.0,ok
+trees.mobi6.mobi,calibre,trees.epub,MOBI (old format),ok,,0.016,0,0,0,,1.0,ok
+vertically-scrollable-manga.azw3.azw3,calibre,vertically-scrollable-manga.epub,AZW3 (KF8),ok,,0.017,2,0,0,RSC-005x2,1.0,ok
+vertically-scrollable-manga.combo.mobi,calibre,vertically-scrollable-manga.epub,MOBI + KF8 (combo),ok,,0.017,2,0,0,RSC-005x2,1.0,ok
+vertically-scrollable-manga.mobi6.mobi,calibre,vertically-scrollable-manga.epub,MOBI (old format),ok,,0.017,0,0,0,,1.0,ok
+wasteland-otf-obf.azw3.azw3,calibre,wasteland-otf-obf.epub,AZW3 (KF8),ok,,0.024,56,0,0,RSC-005x55 RSC-007x1,1.0,ok
+wasteland-otf-obf.combo.mobi,calibre,wasteland-otf-obf.epub,MOBI + KF8 (combo),ok,,0.025,56,0,0,RSC-005x55 RSC-007x1,1.0,ok
+wasteland-otf-obf.mobi6.mobi,calibre,wasteland-otf-obf.epub,MOBI (old format),ok,,0.02,0,0,0,,1.0,ok
+wasteland.azw3.azw3,calibre,wasteland.epub,AZW3 (KF8),ok,,0.016,56,0,0,RSC-005x55 RSC-007x1,1.0,ok
+wasteland.combo.mobi,calibre,wasteland.epub,MOBI + KF8 (combo),ok,,0.019,56,0,0,RSC-005x55 RSC-007x1,1.0,ok
+wasteland.mobi6.mobi,calibre,wasteland.epub,MOBI (old format),ok,,0.018,0,0,0,,1.0,ok
+ws-origin-of-species.azw3.azw3,calibre,ws-origin-of-species.epub,AZW3 (KF8),ok,,0.063,59,15,0,RSC-005x59,1.0,ok
+ws-origin-of-species.combo.mobi,calibre,ws-origin-of-species.epub,MOBI + KF8 (combo),ok,,0.059,59,15,0,RSC-005x59,1.0,ok
+ws-origin-of-species.mobi6.mobi,calibre,ws-origin-of-species.epub,MOBI (old format),ok,,0.073,0,0,0,,0.9998,ok
+ws-us-constitution.azw3.azw3,calibre,ws-us-constitution.epub,AZW3 (KF8),ok,,0.023,17,6,0,RSC-005x17,1.0,ok
+ws-us-constitution.combo.mobi,calibre,ws-us-constitution.epub,MOBI + KF8 (combo),ok,,0.017,17,6,0,RSC-005x17,1.0,ok
+ws-us-constitution.mobi6.mobi,calibre,ws-us-constitution.epub,MOBI (old format),ok,,0.02,0,0,0,,0.9996,ok

@@ -1,11 +1,23 @@
 use bookconv::{convert_file, md2epub::Options, mobi};
+use roxmltree::{Document, ParsingOptions};
 use std::io::Write;
 use std::path::Path;
 use zip::{write::SimpleFileOptions, ZipWriter};
 
 const PNG: &[u8] = include_bytes!("fixtures/html-survey/illustrations/river.png");
 
-fn fixture(path: &Path, missing_chapter: bool) {
+fn parse_chapter(chapter: &str) -> Document<'_> {
+    Document::parse_with_options(
+        chapter,
+        ParsingOptions {
+            allow_dtd: true,
+            ..ParsingOptions::default()
+        },
+    )
+    .unwrap()
+}
+
+fn fixture(path: &Path, missing_chapter: bool, page_list: bool) {
     let file = std::fs::File::create(path).unwrap();
     let mut zip = ZipWriter::new(file);
     let container = br#"<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
@@ -27,11 +39,22 @@ fn fixture(path: &Path, missing_chapter: bool) {
         <p>{}</p></body></html>"##,
         "Étage • café ".repeat(460)
     );
-    let nav = r##"<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops">
+    let page_nav = if page_list {
+        r##"<nav epub:type="page-list"><ol>
+        <li><a href="text/first.xhtml#quay">iv</a></li>
+        <li><a href="text/caf%C3%A9.xhtml#%C3%A9tage">12</a></li>
+        <li><a href="text/caf%C3%A9.xhtml#missing">13</a></li>
+        <li><a href="text/caf%C3%A9.xhtml#return">Appendix (A|B), Ω</a></li></ol></nav>"##
+    } else {
+        ""
+    };
+    let nav = format!(
+        r##"<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops">
       <body><nav epub:type="toc"><ol><li><a href="text/first.xhtml#quay">The quay</a>
       <ol><li><a href="text/caf%C3%A9.xhtml#%C3%A9tage">Café notes</a></li></ol></li>
-      <li><a href="text/caf%C3%A9.xhtml#return">Return</a></li></ol></nav></body></html>"##;
-    let second = r##"<html xmlns="http://www.w3.org/1999/xhtml"><body><h2 id="étage">Café notes</h2>
+      <li><a href="text/caf%C3%A9.xhtml#return">Return</a></li></ol></nav>{page_nav}</body></html>"##
+    );
+    let second = r##"<html xmlns="http://www.w3.org/1999/xhtml"><body><h2 id="étage">Café notes</h2><span role="doc-pagebreak" aria-label="23"/>
       <p id="return"><a href="first.xhtml#quay">Return</a></p></body></html>"##;
     for (name, content) in [
         ("META-INF/container.xml", container.as_slice()),
@@ -60,7 +83,7 @@ fn mobi_round_trip_keeps_bytes_links_and_nested_navigation() {
     let dir = tempfile::tempdir().unwrap();
     let epub = dir.path().join("input.epub");
     let output = dir.path().join("output.MOBI");
-    fixture(&epub, false);
+    fixture(&epub, false, true);
     let opts = Options::default();
     convert_file(&epub, &output, &opts).unwrap();
     let other = dir.path().join("other.mobi");
@@ -68,6 +91,13 @@ fn mobi_round_trip_keeps_bytes_links_and_nested_navigation() {
     let bytes = std::fs::read(&output).unwrap();
     assert_eq!(&bytes[60..68], b"BOOKMOBI");
     assert_eq!(bytes, std::fs::read(other).unwrap());
+
+    let directory = u16::from_be_bytes(bytes[76..78].try_into().unwrap()) as usize;
+    assert!((0..directory).any(|i| {
+        let position = 78 + i * 8;
+        let offset = u32::from_be_bytes(bytes[position..position + 4].try_into().unwrap());
+        bytes[offset as usize..].starts_with(b"PAGE")
+    }));
 
     let info = mobi::info(&output).unwrap();
     assert!(!info.drm);
@@ -89,6 +119,15 @@ fn mobi_round_trip_keeps_bytes_links_and_nested_navigation() {
     assert_eq!(toc, [("The quay", 0), ("Café notes", 1), ("Return", 0)]);
     let first = &book.parts[0].xhtml;
     let second = &book.parts[1].xhtml;
+    let labels = |chapter: &str| -> Vec<String> {
+        let doc = parse_chapter(chapter);
+        doc.descendants()
+            .filter(|node| node.attribute("role") == Some("doc-pagebreak"))
+            .filter_map(|node| node.attribute("aria-label").map(str::to_owned))
+            .collect()
+    };
+    assert_eq!(labels(first), ["iv"]);
+    assert_eq!(labels(second), ["12", "Appendix (A|B), Ω"]);
     assert_eq!(first.matches("Étage • café").count(), 460);
     assert!(first.contains("<i>Quoted</i>"));
     assert!(first.contains("alt=\"River map\""));
@@ -101,11 +140,29 @@ fn mobi_round_trip_keeps_bytes_links_and_nested_navigation() {
 }
 
 #[test]
+fn legacy_mobi_uses_a_chapter_page_marker_when_the_epub_has_no_page_list() {
+    let dir = tempfile::tempdir().unwrap();
+    let epub = dir.path().join("input.epub");
+    let output = dir.path().join("output.mobi");
+    fixture(&epub, false, false);
+    convert_file(&epub, &output, &Options::default()).unwrap();
+
+    let book = mobi::read(&output).unwrap();
+    let chapter = parse_chapter(&book.parts[1].xhtml);
+    let marker = chapter
+        .descendants()
+        .find(|node| node.attribute("role") == Some("doc-pagebreak"))
+        .expect("the chapter marker should survive in the binary page map");
+    assert_eq!(marker.attribute("aria-label"), Some("23"));
+    assert!(book.parts[0].xhtml.contains("The quay"));
+}
+
+#[test]
 fn missing_spine_file_keeps_existing_output_and_azw_stays_read_only() {
     let dir = tempfile::tempdir().unwrap();
     let epub = dir.path().join("input.epub");
     let output = dir.path().join("output.mobi");
-    fixture(&epub, true);
+    fixture(&epub, true, false);
     std::fs::write(&output, b"previous book").unwrap();
     assert!(convert_file(&epub, &output, &Options::default()).is_err());
     assert_eq!(std::fs::read(&output).unwrap(), b"previous book");

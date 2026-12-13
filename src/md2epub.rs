@@ -1,7 +1,8 @@
 //! Markdown to EPUB 3 writer.
 
-use crate::mobi::xhtml::markdown_body_xhtml;
-use crate::util::{content_uuid, utc_now_iso, xml_escape};
+use crate::mdexport::writing;
+use crate::mobi::xhtml::{legacy_html_tag, markdown_body_xhtml};
+use crate::util::{content_uuid, page_progression, text_direction, utc_now_iso, xml_escape};
 use anyhow::{Context, Result};
 use percent_encoding::percent_decode_str;
 use pulldown_cmark::{
@@ -26,6 +27,8 @@ pub struct Stats {
     pub images: usize,
     pub missing_images: Vec<String>,
 }
+
+const EPUB_NS_DECL: &str = r#" xmlns:epub="http://www.idpf.org/2007/ops""#;
 
 const CSS: &str = "body{line-height:1.5;margin:1em}h1,h2,h3{line-height:1.2}\
 img{max-width:100%;height:auto}pre{white-space:pre-wrap;font-size:.9em}\
@@ -80,6 +83,66 @@ fn front_matter(md: &str) -> (HashMap<String, Vec<String>>, &str) {
     (HashMap::new(), md) // unterminated: treat as ordinary text
 }
 
+enum LayoutChange {
+    Direction(Option<&'static str>),
+    Writing(writing::Layout),
+}
+
+#[derive(Default)]
+struct LayoutScope {
+    direction: Option<&'static str>,
+    writing: writing::Layout,
+}
+
+impl LayoutScope {
+    fn change(&mut self, change: LayoutChange) {
+        match change {
+            LayoutChange::Direction(value) => self.direction = value,
+            LayoutChange::Writing(value) => self.writing = value,
+        }
+    }
+
+    fn open(&self) -> Option<Event<'static>> {
+        let mut attributes = String::new();
+        if let Some(direction) = self.direction {
+            attributes.push_str(&format!(" dir=\"{direction}\""));
+        }
+        if self.writing != writing::Layout::default() {
+            let mut css = self.writing.css();
+            if self.writing.vertical() {
+                css.push_str("max-height:calc(100vh - 2em);");
+            }
+            attributes.push_str(&format!(" style=\"{css}\""));
+        }
+        (!attributes.is_empty()).then(|| Event::Html(format!("<div{attributes}>\n").into()))
+    }
+}
+
+fn layout_change(event: &Event<'_>) -> Option<LayoutChange> {
+    let Event::Html(html) = event else {
+        return None;
+    };
+    let (key, value) = html
+        .trim()
+        .strip_prefix("<!-- bookconv:")?
+        .strip_suffix(" -->")?
+        .split_once('=')?;
+    match key {
+        "dir" if value == "default" => Some(LayoutChange::Direction(None)),
+        "dir" => text_direction(value).map(|dir| LayoutChange::Direction(Some(dir))),
+        "writing" => Some(LayoutChange::Writing(writing::inline(value))),
+        _ => None,
+    }
+}
+
+fn html_block_boundary(event: &Event<'_>) -> bool {
+    matches!(event, Event::Start(Tag::HtmlBlock) | Event::End(TagEnd::HtmlBlock))
+}
+
+fn close_layout() -> Event<'static> {
+    Event::Html("</div>\n".into())
+}
+
 /// Identify document-level headings using the same parse that renders the book.
 fn headings(events: &[Event<'_>]) -> Vec<(usize, HeadingLevel, String)> {
     let mut headings = Vec::new();
@@ -130,24 +193,29 @@ fn needs_html_repair(doc: &roxmltree::Document<'_>) -> bool {
                     .ancestors()
                     .skip(1)
                     .any(|parent| parent.has_tag_name("a"));
-            old_table_attributes || nested_anchor
+            let unqualified_math = tag == "math"
+                && !node.has_tag_name(("http://www.w3.org/1998/Math/MathML", "math"));
+            legacy_html_tag(tag) || old_table_attributes || nested_anchor || unqualified_math
         })
 }
 
 /// Markdown fragments share a document. EPUB fragments are scoped to each XHTML file.
-fn relocate_fragments(bodies: &mut [String]) {
-    const PREFIX: &str = "<body>";
+fn rewrite_chapters(
+    bodies: &mut [String],
+    mut package_image: impl FnMut(&str) -> Option<String>,
+) -> HashMap<String, usize> {
+    let prefix = format!("<body{EPUB_NS_DECL}>");
     let mut targets = HashMap::new();
     let mut links = Vec::new();
     let mut edits = vec![Vec::new(); bodies.len()];
     for (chapter, body) in bodies.iter_mut().enumerate() {
-        let wrapped = format!("{PREFIX}{body}</body>");
+        let wrapped = format!("{prefix}{body}</body>");
         let repaired;
         let doc = match roxmltree::Document::parse(&wrapped) {
             Ok(doc) if !needs_html_repair(&doc) => doc,
             _ => {
                 *body = markdown_body_xhtml(body);
-                repaired = format!("{PREFIX}{body}</body>");
+                repaired = format!("{prefix}{body}</body>");
                 let Ok(doc) = roxmltree::Document::parse(&repaired) else {
                     continue;
                 };
@@ -163,14 +231,25 @@ fn relocate_fragments(bodies: &mut [String]) {
                 } else {
                     let range = attr.range();
                     edits[chapter].push((
-                        range.start - PREFIX.len()..range.end - PREFIX.len(),
+                        range.start - prefix.len()..range.end - prefix.len(),
                         String::new(),
                     ));
                 }
             }
+            if node.has_tag_name("img") {
+                if let Some(attr) = node.attribute_node("src") {
+                    if let Some(name) = package_image(attr.value()) {
+                        let range = attr.range_value();
+                        edits[chapter].push((
+                            range.start - prefix.len()..range.end - prefix.len(),
+                            xml_escape(&name),
+                        ));
+                    }
+                }
+            }
             if let Some(attr) = node.attribute_node("href") {
                 if let Some(fragment) = attr.value().strip_prefix('#').filter(|id| !id.is_empty()) {
-                    let offset = attr.range_value().start - PREFIX.len();
+                    let offset = attr.range_value().start - prefix.len();
                     let id = percent_decode_str(fragment)
                         .decode_utf8_lossy()
                         .into_owned();
@@ -193,6 +272,7 @@ fn relocate_fragments(bodies: &mut [String]) {
             body.replace_range(range, &replacement);
         }
     }
+    targets
 }
 
 pub(crate) fn media_type(ext: &str) -> Option<&'static str> {
@@ -204,6 +284,25 @@ pub(crate) fn media_type(ext: &str) -> Option<&'static str> {
         "webp" => "image/webp",
         _ => return None,
     })
+}
+
+/// Media type and extension of an image, judged from its first bytes.
+fn sniff_image(bytes: &[u8]) -> Option<(&'static str, String)> {
+    let head = &bytes[..bytes.len().min(512)];
+    let found = if head.starts_with(b"\x89PNG\r\n\x1a\n") {
+        ("image/png", "png")
+    } else if head.starts_with(b"\xff\xd8\xff") {
+        ("image/jpeg", "jpg")
+    } else if head.starts_with(b"GIF87a") || head.starts_with(b"GIF89a") {
+        ("image/gif", "gif")
+    } else if head.len() >= 12 && &head[..4] == b"RIFF" && &head[8..12] == b"WEBP" {
+        ("image/webp", "webp")
+    } else if String::from_utf8_lossy(head).contains("<svg") {
+        ("image/svg+xml", "svg")
+    } else {
+        return None;
+    };
+    Some((found.0, found.1.to_string()))
 }
 
 pub fn convert(
@@ -269,7 +368,11 @@ pub fn convert(
         })
         .peekable();
     let mut chapters = Vec::new();
-    if !matches!(starts.peek(), Some((0, _))) {
+    if starts.peek().is_none_or(|(index, _)| {
+        events[..*index]
+            .iter()
+            .any(|event| !html_block_boundary(event) && layout_change(event).is_none())
+    }) {
         chapters.push(Chapter {
             title: title.clone(),
         });
@@ -288,7 +391,26 @@ pub fn convert(
     let mut missing: Vec<String> = Vec::new();
 
     let mut rendered = String::new();
+    let mut layout = LayoutScope::default();
+    let mut layout_open = false;
+    let mut depth = 0usize;
+    let has_layout = text.contains("<!-- bookconv:dir=") || text.contains("<!-- bookconv:writing=");
     let events = events.into_iter().enumerate().flat_map(|(index, event)| {
+        if has_layout && !html_block_boundary(&event) {
+            if depth == 0 {
+                if let Some(next) = layout_change(&event) {
+                    let closing = layout_open.then(close_layout);
+                    layout_open = false;
+                    layout.change(next);
+                    return [closing, None, None, None].into_iter().flatten();
+                }
+            }
+            match event {
+                Event::Start(_) => depth += 1,
+                Event::End(_) => depth -= 1,
+                _ => {}
+            }
+        }
         let mut separator = None;
         if starts.peek().is_some_and(|(start, _)| *start == index) {
             if !chapters.is_empty() {
@@ -296,53 +418,57 @@ pub fn convert(
             }
             chapters.push(starts.next().unwrap().1);
         }
-        separator.into_iter().chain(std::iter::once(event))
+        // The renderer divides its XHTML at the separator after all events
+        // are processed. Close the scope before a split and resume it after.
+        let closing = if separator.is_some() && layout_open {
+            layout_open = false;
+            Some(close_layout())
+        } else {
+            None
+        };
+        let opening = if !layout_open && !html_block_boundary(&event) {
+            let event = layout.open();
+            layout_open = event.is_some();
+            event
+        } else {
+            None
+        };
+        [closing, separator, opening, Some(event)]
+            .into_iter()
+            .flatten()
     });
-    let parser = events.map(|ev| match ev {
-        Event::Start(Tag::Image {
-            link_type,
-            dest_url,
-            title,
-            id,
-        }) => {
-            let src = dest_url.to_string();
-            let remote = src.contains("://") || src.starts_with("data:");
-            let mut new_dest = dest_url;
-            if !remote {
-                if let Some(name) = image_names.get(&src) {
-                    new_dest = CowStr::from(name.clone());
-                } else {
-                    let decoded = percent_decode_str(&src).decode_utf8_lossy().to_string();
-                    let path = base_dir.join(&decoded);
-                    let ext = path
-                        .extension()
-                        .and_then(|e| e.to_str())
-                        .unwrap_or("")
-                        .to_lowercase();
-                    match (media_type(&ext), std::fs::read(&path)) {
-                        (Some(mt), Ok(bytes)) => {
-                            let name = format!("images/img{:04}.{}", images.len() + 1, ext);
-                            images.push((name.clone(), mt, bytes));
-                            image_names.insert(src.clone(), name.clone());
-                            new_dest = CowStr::from(name);
-                        }
-                        _ => missing.push(src.clone()),
-                    }
-                }
-            }
-            Event::Start(Tag::Image {
-                link_type,
-                dest_url: new_dest,
-                title,
-                id,
-            })
-        }
-        other => other,
-    });
-    html::push_html(&mut rendered, parser);
+    html::push_html(&mut rendered, events);
+    if layout_open {
+        rendered.push_str("</div>\n");
+    }
     let mut rendered: Vec<_> = rendered.split(&marker).map(str::to_owned).collect();
     debug_assert_eq!(rendered.len(), chapters.len());
-    relocate_fragments(&mut rendered);
+    let targets = rewrite_chapters(&mut rendered, |src| {
+        if src.contains("://") || src.starts_with("//") || src.starts_with("data:") {
+            return None;
+        }
+        if let Some(name) = image_names.get(src) {
+            return Some(name.clone());
+        }
+        let decoded = percent_decode_str(src).decode_utf8_lossy();
+        let path = base_dir.join(decoded.as_ref());
+        let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_lowercase();
+        let found = std::fs::read(path).ok().and_then(|bytes| {
+            let (media, ext) = match media_type(&ext) {
+                Some(media) => (media, ext),
+                None => sniff_image(&bytes)?,
+            };
+            Some((media, ext, bytes))
+        });
+        let Some((media, ext, bytes)) = found else {
+            missing.push(src.to_owned());
+            return None;
+        };
+        let name = format!("images/img{:04}.{ext}", images.len() + 1);
+        image_names.insert(src.to_owned(), name.clone());
+        images.push((name.clone(), media, bytes));
+        Some(name)
+    });
 
     let file = File::create(out).with_context(|| format!("cannot create {}", out.display()))?;
     let mut zip = ZipWriter::new(file);
@@ -397,7 +523,7 @@ pub fn convert(
         utc_now_iso()
     ));
     for (i, body) in rendered.iter().enumerate() {
-        let wrapped = format!("<body xmlns=\"http://www.w3.org/1999/xhtml\">{body}</body>");
+        let wrapped = format!("<body xmlns=\"http://www.w3.org/1999/xhtml\"{EPUB_NS_DECL}>{body}</body>");
         let properties = crate::epubwrite::content_properties(&wrapped);
         opf.push_str(&format!(
             "<item id=\"ch{0}\" href=\"ch{0:04}.xhtml\" media-type=\"application/xhtml+xml\"{1}/>\n",
@@ -417,7 +543,14 @@ pub fn convert(
             mt
         ));
     }
-    opf.push_str("</manifest>\n<spine toc=\"ncx\">\n");
+    opf.push_str("</manifest>\n<spine toc=\"ncx\"");
+    if let Some(direction) = value("page-progression-direction")
+        .as_deref()
+        .and_then(page_progression)
+    {
+        opf.push_str(&format!(" page-progression-direction=\"{direction}\""));
+    }
+    opf.push_str(">\n");
     for i in 0..chapters.len() {
         opf.push_str(&format!("<itemref idref=\"ch{}\"/>\n", i + 1));
     }
@@ -451,7 +584,25 @@ pub fn convert(
             t
         ));
     }
-    nav.push_str("</ol></nav>\n</body>\n</html>\n");
+    nav.push_str("</ol></nav>\n");
+    let mut pages = fm.get("page-list").into_iter().flatten().filter_map(|page| {
+        let (id, label) = page.split_once(' ')?;
+        let chapter = *targets.get(id)?;
+        Some((chapter, id, label))
+    }).peekable();
+    if pages.peek().is_some() {
+        nav.push_str("<nav epub:type=\"page-list\" hidden=\"\"><h2>Pages</h2><ol>\n");
+        for (chapter, id, label) in pages {
+            nav.push_str(&format!(
+                "<li><a href=\"{}#{}\">{}</a></li>\n",
+                chapter_file(chapter),
+                xml_escape(id),
+                xml_escape(label)
+            ));
+        }
+        nav.push_str("</ol></nav>\n");
+    }
+    nav.push_str("</body>\n</html>\n");
     ncx.push_str("</navMap>\n</ncx>\n");
     zip.start_file("OEBPS/nav.xhtml", deflated)?;
     zip.write_all(nav.as_bytes())?;
@@ -461,9 +612,14 @@ pub fn convert(
     zip.write_all(CSS.as_bytes())?;
 
     for (i, (ch, body)) in chapters.iter().zip(&rendered).enumerate() {
+        let epub_namespace = if body.contains("epub:") {
+            EPUB_NS_DECL
+        } else {
+            ""
+        };
         let page = format!(
             "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<!DOCTYPE html>\n\
-<html xmlns=\"http://www.w3.org/1999/xhtml\" lang=\"{elang}\">\n\
+<html xmlns=\"http://www.w3.org/1999/xhtml\"{epub_namespace} lang=\"{elang}\">\n\
 <head><meta charset=\"utf-8\"/><title>{}</title>\
 <link rel=\"stylesheet\" type=\"text/css\" href=\"style.css\"/></head>\n<body>\n{}</body>\n</html>\n",
             xml_escape(&ch.title),
@@ -472,9 +628,10 @@ pub fn convert(
         zip.start_file(format!("OEBPS/ch{:04}.xhtml", i + 1), deflated)?;
         zip.write_all(page.as_bytes())?;
     }
-    for (name, _, bytes) in &images {
-        // Images are already compressed; storing them is faster.
-        zip.start_file(format!("OEBPS/{name}"), stored)?;
+    for (name, media, bytes) in &images {
+        // SVG is text and often contains long, compressible data URIs.
+        let compression = if *media == "image/svg+xml" { deflated } else { stored };
+        zip.start_file(format!("OEBPS/{name}"), compression)?;
         zip.write_all(bytes)?;
     }
     zip.finish()?;
@@ -486,4 +643,19 @@ pub fn convert(
         images: images.len(),
         missing_images: missing,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn images_are_recognised_by_content() {
+        assert_eq!(sniff_image(b"\x89PNG\r\n\x1a\n....").unwrap().0, "image/png");
+        assert_eq!(sniff_image(b"\xff\xd8\xff\xe0").unwrap().0, "image/jpeg");
+        assert_eq!(sniff_image(b"GIF89a").unwrap().0, "image/gif");
+        assert_eq!(sniff_image(b"RIFF\0\0\0\0WEBPVP8 ").unwrap().0, "image/webp");
+        assert_eq!(sniff_image(b"<?xml version=\"1.0\"?><svg xmlns=\"x\"/>").unwrap().0, "image/svg+xml");
+        assert!(sniff_image(b"plain text").is_none() && sniff_image(b"").is_none());
+    }
 }

@@ -1,0 +1,30 @@
+{
+  "comparison_base": "d4e88d69a0477e17e1cf4c00f116d5785282ce97",
+  "baseline_build_commit": "c4a4a1c816d9545303d0a7eb3beed840c37db331",
+  "candidate_build_commit": "76539ed7da581c1a48e9e763de1d576467feb047",
+  "baseline_sha256": "49a284a63498bf5e396364fa7a9a3021e87af52cea61427bb4b3a27a25b4ff02",
+  "candidate_sha256": "165c63ff874ebbd9389f8d5eef38cb50f8200f993811e1ae1639abbbbb79843b",
+  "calibre": "ebook-convert (calibre 9.20.0)",
+  "calibre_full_corpus_options": "../markdown-tables/run.json",
+  "calibre_wine_guide_markdown_args": [
+    "--txt-output-formatting",
+    "markdown",
+    "--keep-image-references"
+  ],
+  "calibre_wine_guide_epub_args": [
+    "--epub-version",
+    "3",
+    "--formatting-type",
+    "markdown",
+    "--paragraph-type",
+    "off",
+    "--markdown-extensions",
+    "footnotes,tables,toc,fenced_code,attr_list"
+  ],
+  "epubcheck": "5.4.0",
+  "fixture_source_character_count": 107531,
+  "fixture_retained_source_characters": {
+    "baseline": 107287,
+    "candidate": 107287
+  }
+}

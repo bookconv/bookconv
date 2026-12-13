@@ -44,6 +44,7 @@ pub(super) struct Content<'a> {
     pub flow_starts: &'a [usize],
     pub headings: &'a [Heading],
     pub destinations: &'a [(usize, usize)],
+    pub pages: &'a [(usize, String)],
     pub resources: &'a [Vec<u8>],
 }
 
@@ -84,7 +85,8 @@ pub(super) fn write(path: &Path, book: Content<'_>, mut metadata: Metadata<'_>) 
     let nav_index = skeleton_index + skeletons.len();
     let first_resource = nav_index + nav.len();
     let fdst_index = first_resource + book.resources.len();
-    let flis = fdst_index + 1;
+    let page_map = super::pages::record(book.pages);
+    let flis = fdst_index + 1 + usize::from(page_map.is_some());
     let fcis = flis + 1;
     ensure!(
         fcis + 2 <= u16::MAX as usize,
@@ -180,12 +182,9 @@ pub(super) fn write(path: &Path, book: Content<'_>, mut metadata: Metadata<'_>) 
                 .chain(book.resources)
                 .map(Vec::as_slice),
         )
-        .chain([
-            fdst.as_slice(),
-            FLIS.as_slice(),
-            fcis_data.as_slice(),
-            b"\xe9\x8e\x0d\x0a",
-        ])
+        .chain([fdst.as_slice()])
+        .chain(page_map.as_deref())
+        .chain([FLIS.as_slice(), fcis_data.as_slice(), b"\xe9\x8e\x0d\x0a"])
         .collect();
     write_envelope(path, metadata.title, &records)
 }

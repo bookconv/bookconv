@@ -1,0 +1,22 @@
+{
+  "route": "EPUB to DOCX",
+  "baseline_source_commit": "98b3fd4d05a3e139059a5b7e35023e4bc59b38d6",
+  "baseline_sha256": "994b0f221b30daba35161d0467fb9eb1c4f57605052f146b5b35aa84b4c09bad",
+  "candidate_sha256": "9fbcb96e3de952fee9558a33855c3923373b507ed1f6add22b56bbcd429b0f84",
+  "calibre_version": "ebook-convert (calibre 9.20.0)",
+  "calibre_sha256": "c6710891e5a2806300d398c0c4b7fba3724dacb521f06e07fa75b8c7bc13a195",
+  "chromium_version": "Google Chrome for Testing 160.0.8195.19",
+  "openxml_sdk_version": "3.3.0",
+  "gutenberg_corpus_manifest": "corpus/manifest.csv",
+  "complex_corpus_manifest": "bench/complex/manifest.csv",
+  "selection": "The 47 EPUBs whose normalized DOCX packages changed among 347 EPUBs available locally.",
+  "baseline_and_candidate_options": [
+    "convert",
+    "INPUT.epub",
+    "OUTPUT.docx"
+  ],
+  "calibre_options": [
+    "INPUT.epub",
+    "OUTPUT.docx"
+  ]
+}

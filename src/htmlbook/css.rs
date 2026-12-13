@@ -2,7 +2,7 @@
 
 use cssparser::{ParseError, Parser, ParserInput, Token};
 
-pub(super) fn rewrite(css: &str, resolve: &mut impl FnMut(&str) -> Option<String>) -> String {
+pub(crate) fn rewrite(css: &str, resolve: &mut impl FnMut(&str) -> Option<String>) -> String {
     let mut input = ParserInput::new(css);
     rewrite_block(&mut Parser::new(&mut input), resolve, 0)
 }

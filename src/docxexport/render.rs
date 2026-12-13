@@ -1,13 +1,16 @@
-use super::{anchor, body, Export, Page, SVG};
+use super::notes::{self, Kind, Reference};
+use super::styles::{PageStyles, Stylesheets};
+use super::{anchor, body, Content, Export, Page, SVG};
 use crate::epub::{destination, parse_xml, Destination};
+use crate::mdexport::list_style::Marker;
 use crate::util::xml_escape;
 use anyhow::{ensure, Context, Result};
 use roxmltree::Node;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fmt::Write;
 
 const WORD: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
-const DRAW: &str = "http://schemas.openxmlformats.org/drawingml/2006/main";
+pub(super) const DRAW: &str = "http://schemas.openxmlformats.org/drawingml/2006/main";
 
 fn tag<'a>(node: Node<'a, '_>) -> &'a str {
     node.tag_name().name()
@@ -42,6 +45,7 @@ struct Font {
     underline: bool,
     strike: bool,
     mono: bool,
+    hidden: bool,
     vertical: Option<&'static str>,
 }
 
@@ -77,6 +81,9 @@ impl Font {
         if self.underline {
             out.push_str(r#"<w:u w:val="single"/>"#);
         }
+        if self.hidden {
+            out.push_str("<w:vanish/>");
+        }
         if let Some(value) = self.vertical {
             write!(out, r#"<w:vertAlign w:val="{value}"/>"#).unwrap();
         }
@@ -90,6 +97,7 @@ struct Paragraph {
     style: Option<&'static str>,
     number: Option<usize>,
     right_to_left: bool,
+    page_break_before: bool,
     alignment: Option<&'static str>,
     pre: bool,
     pending_space: bool,
@@ -152,6 +160,9 @@ impl Paragraph {
         if let Some(style) = self.style {
             write!(out, r#"<w:pStyle w:val="{style}"/>"#).unwrap();
         }
+        if std::mem::take(&mut self.page_break_before) {
+            out.push_str("<w:pageBreakBefore/>");
+        }
         if let Some(number) = self.number.take() {
             write!(
                 out,
@@ -176,15 +187,56 @@ impl Paragraph {
 }
 
 pub(super) struct List {
-    pub ordered: bool,
+    pub marker: Marker,
     pub start: i32,
     pub depth: usize,
+}
+
+impl List {
+    pub(super) fn word_marker(&self) -> (&str, String) {
+        let decimal = ("decimal", "%1.".to_owned());
+        let format = match self.marker {
+            Marker::Decimal => return decimal,
+            Marker::LowerLetter | Marker::UpperLetter if self.start > 26 => {
+                // Word repeats letters after Z. HTML uses a positional alphabet.
+                let first = if self.marker == Marker::LowerLetter {
+                    b'a'
+                } else {
+                    b'A'
+                };
+                let mut value = self.start;
+                let mut letters = Vec::new();
+                while value > 0 {
+                    value -= 1;
+                    letters.push(char::from(first + (value % 26) as u8));
+                    value /= 26;
+                }
+                let mut label: String = letters.into_iter().rev().collect();
+                label.push('.');
+                return ("decimal", label);
+            }
+            Marker::LowerLetter if self.start > 0 => "lowerLetter",
+            Marker::UpperLetter if self.start > 0 => "upperLetter",
+            Marker::LowerRoman if (1..=3999).contains(&self.start) => "lowerRoman",
+            Marker::UpperRoman if (1..=3999).contains(&self.start) => "upperRoman",
+            Marker::Disc => return ("bullet", "•".to_owned()),
+            Marker::Circle => return ("bullet", "◦".to_owned()),
+            Marker::Square => return ("bullet", "▪".to_owned()),
+            Marker::None => return ("none", String::new()),
+            _ => return decimal,
+        };
+        (format, "%1.".to_owned())
+    }
 }
 
 struct Renderer<'a, 'b> {
     export: &'a mut Export<'b>,
     emitted: HashSet<usize>,
     path: &'a str,
+    styles: PageStyles,
+    in_note: bool,
+    references: HashMap<Destination, Vec<Reference>>,
+    next_note_id: usize,
 }
 
 impl Renderer<'_, '_> {
@@ -205,6 +257,88 @@ impl Renderer<'_, '_> {
         if let Some(fragment) = anchor(node) {
             self.mark(fragment, p);
         }
+    }
+
+    fn note_reference(&mut self, node: Node<'_, '_>, p: &mut Paragraph, font: Font) -> bool {
+        if self.in_note {
+            return false;
+        }
+        let Some(target) = notes::target(node, self.path) else {
+            return false;
+        };
+        let Some(&kind) = self.export.notes.get(&target) else {
+            return false;
+        };
+        let id = self.next_note_id;
+        self.next_note_id += 1;
+        let label = notes::label(node);
+        if std::mem::take(&mut p.pending_space) {
+            p.runs
+                .push_str(r#"<w:r><w:t xml:space="preserve"> </w:t></w:r>"#);
+        }
+        font.with_tag("sup").run(&mut p.runs);
+        let tag = kind.tag();
+        write!(p.runs, r#"<w:{tag}Reference w:id="{id}""#).unwrap();
+        if label.is_empty() {
+            p.runs.push_str("/>");
+        } else {
+            write!(
+                p.runs,
+                r#" w:customMarkFollows="1"/><w:t>{}</w:t>"#,
+                xml_escape(&label)
+            )
+            .unwrap();
+        }
+        p.runs.push_str("</w:r>");
+        p.started = true;
+        self.references
+            .entry(target)
+            .or_default()
+            .push(Reference { id, kind, label });
+        true
+    }
+
+    fn note(&mut self, node: Node<'_, '_>, reference: &Reference) -> Result<String> {
+        let mut mark = Paragraph::default();
+        self.anchor(node, &mut mark);
+        let label_in_text = !reference.label.is_empty()
+            && node
+                .descendants()
+                .filter(Node::is_text)
+                .find_map(|node| node.text()?.split_whitespace().next())
+                .is_some_and(|first| first == reference.label);
+        if !label_in_text {
+            Font::default().with_tag("sup").run(&mut mark.runs);
+            if reference.label.is_empty() {
+                write!(mark.runs, "<w:{}Ref/>", reference.kind.tag()).unwrap();
+            } else {
+                write!(mark.runs, "<w:t>{}</w:t>", xml_escape(&reference.label)).unwrap();
+            }
+            mark.runs
+                .push_str(r#"</w:r><w:r><w:t xml:space="preserve"> </w:t></w:r>"#);
+        }
+
+        let mut text = String::new();
+        let mut paragraph = Paragraph::default();
+        for child in node.children() {
+            self.walk(child, &mut paragraph, &mut text, Font::default(), 0)?;
+        }
+        paragraph.flush(&mut text, false);
+        if let Some(end) = text
+            .strip_prefix("<w:p>")
+            .and_then(|body| body.find("</w:pPr>"))
+        {
+            text.insert_str("<w:p>".len() + end + "</w:pPr>".len(), &mark.runs);
+        } else {
+            let mut first = String::new();
+            mark.flush(&mut first, true);
+            text.insert_str(0, &first);
+        }
+        let tag = reference.kind.tag();
+        Ok(format!(
+            r#"<w:{tag} w:id="{}">{text}</w:{tag}>"#,
+            reference.id
+        ))
     }
 
     fn href(&mut self, href: &str) -> Option<String> {
@@ -230,26 +364,7 @@ impl Renderer<'_, '_> {
             return Ok(());
         };
         if let Some(id) = self.export.image(target.path.clone())? {
-            self.export.drawings += 1;
-            let occurrence = self.export.drawings;
-            let image = &self.export.images[id - 1];
-            let scale = (1.0f64)
-                .min(624.0 / image.width as f64)
-                .min(864.0 / image.height as f64);
-            let width = (image.width as f64 * scale * 9525.0).round() as u64;
-            let height = (image.height as f64 * scale * 9525.0).round() as u64;
-            let alt = xml_escape(alt);
-            write!(p.runs, concat!(
-                r#"<w:r><w:drawing><wp:inline><wp:extent cx="{width}" cy="{height}"/>"#,
-                r#"<wp:docPr id="{occurrence}" name="Image {occurrence}" descr="{alt}"/><a:graphic>"#,
-                r#"<a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture">"#,
-                r#"<pic:pic><pic:nvPicPr><pic:cNvPr id="0" name="Image {id}" descr="{alt}"/><pic:cNvPicPr/></pic:nvPicPr>"#,
-                r#"<pic:blipFill><a:blip r:embed="image{id}"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill>"#,
-                r#"<pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="{width}" cy="{height}"/></a:xfrm>"#,
-                r#"<a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr>"#,
-                "</pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>",
-            ), width=width, height=height, occurrence=occurrence, alt=alt, id=id).unwrap();
-            p.started = true;
+            self.drawing(id, alt, p, 864.0);
         } else if self
             .export
             .book
@@ -269,6 +384,62 @@ impl Renderer<'_, '_> {
             p.text(alt, font);
         }
         Ok(())
+    }
+
+    fn drawing(&mut self, id: usize, alt: &str, p: &mut Paragraph, max_height: f64) {
+        self.export.drawings += 1;
+        let occurrence = self.export.drawings;
+        let image = &self.export.images[id - 1];
+        let scale = (1.0f64)
+            .min(624.0 / image.width as f64)
+            .min(max_height / image.height as f64);
+        let width = (image.width as f64 * scale * 9525.0).round() as u64;
+        let height = (image.height as f64 * scale * 9525.0).round() as u64;
+        let alt = xml_escape(alt);
+        write!(p.runs, concat!(
+            r#"<w:r><w:drawing><wp:inline><wp:extent cx="{width}" cy="{height}"/>"#,
+            r#"<wp:docPr id="{occurrence}" name="Image {occurrence}" descr="{alt}"/><a:graphic>"#,
+            r#"<a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture">"#,
+            r#"<pic:pic><pic:nvPicPr><pic:cNvPr id="0" name="Image {id}" descr="{alt}"/><pic:cNvPicPr/></pic:nvPicPr>"#,
+            r#"<pic:blipFill><a:blip r:embed="image{id}"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill>"#,
+            r#"<pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="{width}" cy="{height}"/></a:xfrm>"#,
+            r#"<a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr>"#,
+            "</pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>",
+        ), width=width, height=height, occurrence=occurrence, alt=alt, id=id).unwrap();
+        p.started = true;
+    }
+
+    fn drop_cap(&mut self, node: Node<'_, '_>, p: &mut Paragraph, font: Font) -> Result<bool> {
+        let Some((path, initial, fallback)) = self.styles.drop_cap(node, self.path) else {
+            return Ok(false);
+        };
+        let image = if self.export.book.archive.index_for_name(&path).is_some() {
+            self.export.image(path)?
+        } else {
+            None
+        };
+        self.anchor(node, p);
+        for span in initial.ancestors().take_while(|span| *span != node) {
+            self.anchor(span, p);
+        }
+        if let Some(id) = image {
+            let (prefix, letter) =
+                fallback.split_at(fallback.char_indices().next_back().unwrap().0);
+            p.text(prefix, font);
+            // The picture supplies the displayed initial. Retain the native
+            // character as hidden text for text extraction and editing.
+            p.text(
+                letter,
+                Font {
+                    hidden: true,
+                    ..font
+                },
+            );
+            self.drawing(id, letter, p, 864.0);
+        } else {
+            p.text(fallback, font);
+        }
+        Ok(true)
     }
 
     fn svg(
@@ -324,8 +495,22 @@ impl Renderer<'_, '_> {
         if !node.is_element() || hidden(node) {
             return Ok(());
         }
+        if !self.in_note
+            && !self.export.notes.is_empty()
+            && anchor(node).is_some_and(|id| {
+                self.export.notes.contains_key(&Destination {
+                    path: self.path.to_owned(),
+                    fragment: id.to_owned(),
+                })
+            })
+        {
+            return Ok(());
+        }
         let name = tag(node);
         let font = font.with_tag(name);
+        if self.drop_cap(node, p, font)? {
+            return Ok(());
+        }
         match name {
             "br" => {
                 self.anchor(node, p);
@@ -347,6 +532,9 @@ impl Renderer<'_, '_> {
             }
             "a" => {
                 self.anchor(node, p);
+                if self.note_reference(node, p, font) {
+                    return Ok(());
+                }
                 let link = (!p.inside_link)
                     .then(|| node.attribute("href").and_then(|href| self.href(href)))
                     .flatten();
@@ -416,30 +604,58 @@ impl Renderer<'_, '_> {
         depth: usize,
     ) -> Result<()> {
         let ordered = tag(node) == "ol";
+        let reversed = ordered && node.has_attribute("reversed");
+        let default_marker = if ordered {
+            Marker::Decimal
+        } else {
+            Marker::Disc
+        };
+        let marker = self.styles.marker(node).unwrap_or(default_marker);
+        let items = node
+            .children()
+            .filter(|child| child.has_tag_name("li") && !hidden(*child));
         let mut start = node
             .attribute("start")
-            .and_then(|value| value.parse().ok())
-            .unwrap_or(1);
+            .and_then(|value| value.trim().parse().ok())
+            .unwrap_or_else(|| {
+                if reversed {
+                    items.clone().count() as i32
+                } else {
+                    1
+                }
+            });
+        let mut previous = marker;
         let mut number = None;
-        for child in node
-            .children()
-            .filter(|child| child.has_tag_name("li") && !hidden(*child))
-        {
-            if let Some(value) = child
-                .attribute("value")
-                .and_then(|value| value.parse().ok())
+        for child in items {
+            if let Some(value) = ordered
+                .then(|| child.attribute("value")?.trim().parse::<i32>().ok())
+                .flatten()
             {
                 start = value;
                 number = None;
             }
+            let item_marker = self.styles.marker(child).unwrap_or(marker);
+            let one_item = match item_marker {
+                Marker::LowerLetter | Marker::UpperLetter => start <= 0 || start > 26,
+                Marker::LowerRoman | Marker::UpperRoman => !(1..=3999).contains(&start),
+                _ => false,
+            };
+            if reversed || item_marker != previous || one_item {
+                number = None;
+            }
             let id = *number.get_or_insert_with(|| {
                 self.export.lists.push(List {
-                    ordered,
+                    marker: item_marker,
                     start,
                     depth: depth.min(8),
                 });
                 self.export.lists.len()
             });
+            if one_item {
+                number = None;
+            }
+            previous = item_marker;
+            start = start.saturating_add(if reversed { -1 } else { 1 });
             let mut paragraph = Paragraph {
                 number: Some(id),
                 ..Paragraph::default()
@@ -670,7 +886,12 @@ fn is_block(name: &str) -> bool {
     )
 }
 
-pub(super) fn document(pages: &[Page], export: &mut Export<'_>) -> Result<String> {
+pub(super) struct Document {
+    pub(super) main: String,
+    pub(super) notes: Vec<(Kind, String)>,
+}
+
+pub(super) fn document(pages: &[Page], export: &mut Export<'_>) -> Result<Document> {
     let mut out = format!(
         concat!(
             r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
@@ -680,24 +901,49 @@ pub(super) fn document(pages: &[Page], export: &mut Export<'_>) -> Result<String
         ),
         WORD, DRAW
     );
+    let mut sheets = Stylesheets::new(export.book);
     let mut renderer = Renderer {
         export,
         emitted: HashSet::new(),
         path: "",
+        styles: PageStyles::default(),
+        in_note: false,
+        references: HashMap::new(),
+        next_note_id: 1,
     };
-    for page in pages {
-        let tree = parse_xml(&page.text).with_context(|| format!("cannot read {}", page.path))?;
-        let root = body(&tree).context("missing chapter body")?;
+    let mut previous_raster = false;
+    for (index, page) in pages.iter().enumerate() {
         renderer.path = &page.path;
         let mut paragraph = Paragraph {
-            right_to_left: root
-                .ancestors()
-                .find_map(|node| node.attribute("dir"))
-                .is_some_and(|dir| dir.eq_ignore_ascii_case("rtl")),
+            page_break_before: previous_raster,
             ..Paragraph::default()
         };
         renderer.mark("", &mut paragraph);
-        renderer.walk(root, &mut paragraph, &mut out, Font::default(), 0)?;
+        match &page.content {
+            Content::Markup(text) => {
+                let tree = parse_xml(text).with_context(|| format!("cannot read {}", page.path))?;
+                let root = body(&tree).context("missing chapter body")?;
+                renderer.styles =
+                    sheets.page(tree.root_element(), &page.path, renderer.export.book);
+                paragraph.right_to_left = root
+                    .ancestors()
+                    .find_map(|node| node.attribute("dir"))
+                    .is_some_and(|dir| dir.eq_ignore_ascii_case("rtl"));
+                renderer.walk(root, &mut paragraph, &mut out, Font::default(), 0)?;
+                previous_raster = false;
+            }
+            Content::Raster => {
+                let image = renderer
+                    .export
+                    .image(page.path.clone())?
+                    .with_context(|| format!("cannot embed spine image {}", page.path))?;
+                paragraph.page_break_before = index > 0;
+                paragraph.alignment = Some("center");
+                // Reserve room for line spacing within the printable page.
+                renderer.drawing(image, "", &mut paragraph, 832.0);
+                previous_raster = true;
+            }
+        }
         paragraph.flush(&mut out, false);
         ensure!(
             out.len() <= 256 << 20,
@@ -705,5 +951,54 @@ pub(super) fn document(pages: &[Page], export: &mut Export<'_>) -> Result<String
         );
     }
     out.push_str(r#"<w:sectPr><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720" w:gutter="0"/></w:sectPr></w:body></w:document>"#);
-    Ok(out)
+    let mut notes = Vec::new();
+    let mut note_bytes = 0usize;
+    let mut paths: HashSet<_> = renderer
+        .references
+        .keys()
+        .map(|target| target.path.clone())
+        .collect();
+    renderer.in_note = true;
+    for page in pages {
+        if !paths.remove(&page.path) {
+            continue;
+        }
+        let Content::Markup(text) = &page.content else {
+            continue;
+        };
+        let tree = parse_xml(text)?;
+        let root = body(&tree).context("missing chapter body")?;
+        renderer.path = &page.path;
+        renderer.styles = sheets.page(tree.root_element(), &page.path, renderer.export.book);
+        for node in root.descendants().filter(Node::is_element) {
+            let Some(id) = anchor(node) else { continue };
+            let target = Destination {
+                path: page.path.clone(),
+                fragment: id.to_owned(),
+            };
+            if let Some(references) = renderer.references.remove(&target) {
+                for reference in references {
+                    let text = renderer.note(node, &reference)?;
+                    note_bytes += text.len();
+                    ensure!(
+                        note_bytes <= 256 << 20,
+                        "DOCX note markup exceeds the size limit"
+                    );
+                    notes.push((reference.kind, reference.id, text));
+                }
+            }
+        }
+    }
+    notes.sort_by_key(|(kind, id, _)| (*kind, *id));
+    let mut parts = Vec::new();
+    for (kind, _, text) in notes {
+        if parts.last().is_none_or(|(previous, _)| *previous != kind) {
+            parts.push((kind, String::new()));
+        }
+        parts.last_mut().unwrap().1.push_str(&text);
+    }
+    Ok(Document {
+        main: out,
+        notes: parts,
+    })
 }

@@ -1,0 +1,42 @@
+{
+  "chromium": "160.0.8195.19",
+  "bookconv_sha256": "815845bb0a8c862cff0936446f2ba4114710668b230647d0025baa431ea83186",
+  "pages": [
+    {
+      "source_epub": "svg-in-spine.epub",
+      "source_member": "OPS/Images/p002.svg",
+      "exported_svg": "p002.svg",
+      "source_svg_sha256": "b3cc029566a62b392ee2a927dba4d1b5f4b4fdc2cdeb9ae526e7334a22098dd0",
+      "exported_svg_sha256": "c7670d9bccd591f0f45d11bc7a686a9c9f3d4a639d684034dc1d3723939e2a68",
+      "width": 800,
+      "height": 1200,
+      "mismatched_pixels": 0,
+      "loaded_fonts": []
+    },
+    {
+      "source_epub": "sous-le-vent_svg-in-spine.epub",
+      "source_member": "EPUB/Content/pageNum-10.svg",
+      "exported_svg": "pageNum-10.svg",
+      "source_svg_sha256": "08f92a4493809aa470c936907f0430077f8842a3b21133d95406e1bbfdc8ff4a",
+      "exported_svg_sha256": "8914ebeb00dbbff6a1b74b3fb6e103c6452b820fd72e7bb55fc322f17357eaea",
+      "width": 800,
+      "height": 1200,
+      "mismatched_pixels": 0,
+      "loaded_fonts": []
+    },
+    {
+      "source_epub": "sous-le-vent_svg-in-spine.epub",
+      "source_member": "EPUB/Content/pageNum-3.svg",
+      "exported_svg": "pageNum-3.svg",
+      "source_svg_sha256": "21ac1766bb0f7c5de746c6d9472157385cbea205f1848bdb3630dcc4591cad66",
+      "exported_svg_sha256": "0cd14a1eda6ff862f8654e5b235234c8d0cf6a1c55682fd1e2a45395c02830ec",
+      "width": 800,
+      "height": 1200,
+      "mismatched_pixels": 0,
+      "loaded_fonts": [
+        "AGaramondPro-Regular-0908",
+        "AGaramondPro-Italic-0855"
+      ]
+    }
+  ]
+}

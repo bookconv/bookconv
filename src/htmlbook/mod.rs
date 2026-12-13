@@ -1,6 +1,6 @@
 //! Import a local HTML publication or a portable HTMLZ bundle.
 
-mod css;
+pub(crate) mod css;
 mod source;
 mod vector;
 

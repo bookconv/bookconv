@@ -1,0 +1,3 @@
+input,sha256,source_characters,bookconv_before,bookconv_after,calibre_epub3,source_body_token_sequence_matches,errors,warnings,warning_code
+calibre/hefty-water.azw3.azw3,5c986adf807bfbb7ee1f4a76f62f7274a93a010c76bca46851f16c9458bba5dc,2429,2424,2429,2429,yes,0,1,RSC-017
+calibre/hefty-water.combo.mobi,e98442091ddd5d6bd054cbc07de35ad4c21e90c93fd531aa311389ba79194033,2429,2424,2429,2429,yes,0,1,RSC-017

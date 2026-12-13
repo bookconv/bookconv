@@ -22,9 +22,9 @@ fn fixture(path: &Path) {
         <item id="svg" href="art/map.svg" media-type="image/svg+xml"/>
         <item id="font" href="art/fixture.ttf" media-type="font/ttf"/>
         </manifest><spine><itemref idref="p1"/><itemref idref="p2"/></spine></package>"#;
-    let first = r##"<html xmlns="http://www.w3.org/1999/xhtml" lang="fr-CA"><head><title>First</title><link rel="stylesheet" href="../styles/base.css"/></head><body><h1 id="quay">From the quay</h1><p class="art">A <a href="caf%C3%A9.xhtml#%C3%A9tage">follow the trail</a>.</p><img src="../art/map.svg" alt="Map"/></body></html>"##;
-    let second = r##"<html xmlns="http://www.w3.org/1999/xhtml" lang="fr-CA"><head><title>Second</title></head><body><h2 id="étage">Café notes</h2><p><a href="one.xhtml#quay">Return</a></p></body></html>"##;
-    let nav = r##"<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><head><title>Contents</title></head><body><nav epub:type="toc"><ol><li><a href="chapters/one.xhtml#quay">Quay</a><ol><li><a href="chapters/caf%C3%A9.xhtml#%C3%A9tage">Café notes</a></li></ol></li></ol></nav></body></html>"##;
+    let first = r##"<html xmlns="http://www.w3.org/1999/xhtml" lang="fr-CA"><head><title>First</title><link rel="stylesheet" href="../styles/base.css"/></head><body><h1 id="quay" role="doc-pagebreak" aria-label="iv">From the quay</h1><p class="art">A <a href="caf%C3%A9.xhtml#%C3%A9tage">follow the trail</a>.</p><img src="../art/map.svg" alt="Map"/></body></html>"##;
+    let second = r##"<html xmlns="http://www.w3.org/1999/xhtml" lang="fr-CA"><head><title>Second</title></head><body><h2 id="étage">Café notes</h2><p id="trail">The next page.</p><p><a href="one.xhtml#quay">Return</a></p></body></html>"##;
+    let nav = r##"<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><head><title>Contents</title></head><body><nav epub:type="toc"><ol><li><a href="chapters/one.xhtml#quay">Quay</a><ol><li><a href="chapters/caf%C3%A9.xhtml#%C3%A9tage">Café notes</a></li></ol></li></ol></nav><nav epub:type="page-list"><ol><li><a href="chapters/one.xhtml#quay">iv</a></li><li><a href="chapters/caf%C3%A9.xhtml#%C3%A9tage">1</a></li><li><a href="chapters/caf%C3%A9.xhtml#trail">Appendix Ω (A|B), &amp; &quot;notes&quot;</a></li></ol></nav></body></html>"##;
     let svg = br##"<svg xmlns="http://www.w3.org/2000/svg" width="50" height="50"><rect width="50" height="50" fill="#47a"/><path d="M4 8 L10 20 L36 30" stroke="white"/></svg>"##;
     for (name, bytes) in [
         ("META-INF/container.xml", container.as_slice()),
@@ -63,6 +63,39 @@ fn azw3_keeps_chapters_links_styles_fonts_and_artwork() {
         .contains("href=\"part0002.xhtml#étage\""));
     assert!(book.parts[1].xhtml.contains("href=\"part0001.xhtml#quay\""));
     assert!(book.parts[0].xhtml.contains("src=\"flow0003.svg\""));
+    let bytes = std::fs::read(&azw3).unwrap();
+    let records = u16::from_be_bytes(bytes[76..78].try_into().unwrap()) as usize;
+    let page_record = (0..records)
+        .map(|record| {
+            let at = 78 + 8 * record;
+            u32::from_be_bytes(bytes[at..at + 4].try_into().unwrap()) as usize
+        })
+        .find(|&at| bytes[at..].starts_with(b"PAGE"))
+        .expect("AZW3 should contain a native page map");
+    let revision_length = u32::from_be_bytes(
+        bytes[page_record + 16..page_record + 20]
+            .try_into()
+            .unwrap(),
+    ) as usize;
+    let map = page_record + 20 + revision_length;
+    assert_eq!(&bytes[map + 4..map + 8], &[0, 3, 0, 16]);
+    assert_eq!(book.parts[0].xhtml.matches("doc-pagebreak").count(), 1);
+    let chapter = roxmltree::Document::parse(&book.parts[1].xhtml).unwrap();
+    for (page, text) in [
+        ("1", "Café notes"),
+        ("Appendix Ω (A|B), & \"notes\"", "The next page."),
+    ] {
+        let marker = chapter
+            .descendants()
+            .find(|node| node.attribute("aria-label") == Some(page))
+            .expect("the PAGE offset should have a semantic marker");
+        assert_eq!(marker.attribute("role"), Some("doc-pagebreak"));
+        assert_eq!(
+            marker.next_sibling().and_then(|node| node.text()),
+            Some(text)
+        );
+    }
+
     let toc: Vec<_> = book
         .toc
         .iter()

@@ -1,0 +1,3 @@
+file,source_pages,output_drawings,ordered_image_bytes_match,page_breaks_before_drawings,expected_page_breaks_match
+haruko-jpeg.epub,13,13,True,12,True
+page-blanche-bitmaps-in-spine.epub,9,9,True,8,True

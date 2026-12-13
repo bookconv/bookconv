@@ -1,7 +1,7 @@
 //! KF8 (AZW3): rebuild the original XHTML files from skeletons and fragments,
 //! and turn `kindle:` links back into ordinary file links.
 
-use super::index::{read_index, toc_order};
+use super::index::{place_unlinked, read_index, toc_order};
 use super::{kf8_resources, metadata, raw_text, u32be, Container, Header, NONE};
 use crate::publication::{Part, Publication, Style, TocEntry};
 use crate::util::xml_escape;
@@ -162,6 +162,26 @@ mod assemble_tests {
         // In-order fragments never touch the budget.
         let ordered: Vec<(usize, &[u8])> = (0..100).map(|i| (i * 3, &b"f"[..])).collect();
         assert!(assemble(&skel, &ordered, &mut 0).is_some());
+    }
+}
+
+#[cfg(test)]
+mod head_tests {
+    use super::normalize_document;
+
+    #[test]
+    fn normalizes_kindlegen_content_type_without_discarding_other_metadata() {
+        let document = r#"<html xmlns="http://www.w3.org/1999/xhtml"><head><meta http-equiv="Content-Type" content="application/xml+xhtml; charset=UTF-8"/><meta name="generator" content="x"/><title>T</title></head><body><p>x</p></body></html>"#;
+        let xhtml = normalize_document(document, "Test");
+        assert!(xhtml.contains(r#"<meta charset="utf-8"/>"#));
+        assert!(!xhtml.contains("http-equiv"));
+        assert!(xhtml.contains(r#"<meta name="generator" content="x"/>"#));
+
+        let valid = r#"<html xmlns="http://www.w3.org/1999/xhtml"><head><meta content='text/html; charset=UTF-8' http-equiv='content-type'/><title>T</title></head><body/></html>"#;
+        assert_eq!(normalize_document(valid, "Test"), valid.replace(
+            "<meta content='text/html; charset=UTF-8' http-equiv='content-type'/>",
+            r#"<meta charset="utf-8"/>"#,
+        ));
     }
 }
 
@@ -699,9 +719,44 @@ pub(super) fn build(c: &Container, main: &Header, h: &Header) -> Result<Publicat
 
     // Decide each extra flow's file name from how it is referenced, else from its content.
     let mut flow_ext: Vec<Option<&'static str>> = vec![None; flows.len()];
+    let pages = super::pages::read(c, h);
     let decoded_parts: Vec<String> = parts
         .iter()
-        .map(|p| String::from_utf8_lossy(p).into_owned())
+        .zip(&spans)
+        .map(|(part, &(base, end))| {
+            let first = pages.partition_point(|page| page.offset < base);
+            let last = first + pages[first..].partition_point(|page| page.offset < end);
+            let page_slice = &pages[first..last];
+            let mut points = super::pages::positions(part, page_slice, base, true);
+            if !points.is_empty() && part.windows(9).any(|bytes| bytes == b"pagebreak") {
+                // An exporter can write a native PAGE record for a chapter's
+                // existing EPUB marker. Leave that element and its ID intact.
+                if let Ok(raw) = std::str::from_utf8(part) {
+                    let xml = raw.trim_start_matches('\u{feff}');
+                    if let Ok(document) = crate::epub::parse_xml(xml) {
+                        let bom = raw.len() - xml.len();
+                        let marks: std::collections::HashMap<_, _> = document.descendants()
+                            .filter(|node| node.is_element())
+                            .filter_map(|node| {
+                                Some((base + bom + node.range().start, crate::epubwrite::pages::marker_label(node)?))
+                            }).collect();
+                        points.retain(|(_, page)| marks.get(&page.offset) != Some(&page.label));
+                    }
+                }
+            }
+            if points.is_empty() {
+                return String::from_utf8_lossy(part).into_owned();
+            }
+            let mut marked = Vec::with_capacity(part.len());
+            let mut from = 0;
+            for (at, page) in points {
+                marked.extend_from_slice(&part[from..at]);
+                marked.extend_from_slice(page.marker().as_bytes());
+                from = at;
+            }
+            marked.extend_from_slice(&part[from..]);
+            String::from_utf8_lossy(&marked).into_owned()
+        })
         .collect();
     let decoded_flows: Vec<String> = flows
         .iter()
@@ -803,7 +858,14 @@ pub(super) fn build(c: &Container, main: &Header, h: &Header) -> Result<Publicat
     let mut toc = Vec::new();
     if h.ncx_index != NONE {
         if let Ok(ncx) = read_index(c, h.start + h.ncx_index as usize) {
-            for (i, depth) in toc_order(&ncx.entries) {
+            // The target of the latest entry at each depth.
+            let mut trail: Vec<String> = Vec::new();
+            let positions: Vec<Option<(usize, usize)>> = ncx
+                .entries
+                .iter()
+                .map(|e| Some((e.tag(6, 0)?, e.tag(6, 1)?)))
+                .collect();
+            for (i, depth, position) in place_unlinked(&toc_order(&ncx.entries), &positions) {
                 let e = &ncx.entries[i];
                 let label = e
                     .tag(3, 0)
@@ -813,16 +875,40 @@ pub(super) fn build(c: &Container, main: &Header, h: &Header) -> Result<Publicat
                 if label.is_empty() {
                     continue;
                 }
-                let href = match (e.tag(6, 0), e.tag(6, 1)) {
-                    (Some(fid), Some(off)) => resolve(fid, off),
-                    _ => continue,
+                let href = match position {
+                    Some((fid, off)) => resolve(fid, off),
+                    // An unlinked label with nothing under it shares its parent's target.
+                    None if depth > 0 && trail.len() >= depth => trail[depth - 1].clone(),
+                    None => continue,
                 };
+                trail.truncate(depth);
+                while trail.len() < depth {
+                    trail.push(href.clone());
+                }
+                trail.push(href.clone());
                 toc.push(TocEntry {
                     label,
                     href,
                     depth,
                 });
             }
+        }
+    }
+
+    // Restore dropped namespace prefixes and remove references to files the book lacks.
+    let names: std::collections::HashSet<String> = out_parts
+        .iter()
+        .map(|part| part.name.clone())
+        .chain(styles.iter().map(|style| style.name.clone()))
+        .chain(res.items.iter().map(|resource| resource.name.clone()))
+        .collect();
+    let (mut out_parts, mut styles) = (out_parts, styles);
+    for part in &mut out_parts {
+        super::repair::repair_document(&mut part.xhtml, &part.name, &|name| names.contains(name));
+    }
+    for style in styles.iter_mut().filter(|style| style.media_type == "text/css") {
+        if style.content.contains("url()") {
+            style.content = super::repair::repair_css(&style.content);
         }
     }
 

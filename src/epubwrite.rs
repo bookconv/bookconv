@@ -1,10 +1,14 @@
 //! Write a `Publication` as an EPUB 3 file.
 
+pub(crate) mod pages;
+mod remote_fonts;
+
 use crate::publication::{Publication, TocEntry};
 use crate::util::{content_uuid, utc_now_iso, xml_escape};
 use anyhow::{Context, Result};
 use std::fs::File;
 use std::io::Write;
+use std::collections::HashMap;
 use std::path::Path;
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipWriter};
@@ -12,7 +16,10 @@ use zip::{CompressionMethod, ZipWriter};
 pub(crate) fn content_properties(xhtml: &str) -> Vec<&'static str> {
     const MATHML: &str = "http://www.w3.org/1998/Math/MathML";
     const SVG: &str = "http://www.w3.org/2000/svg";
-    if !xhtml.contains(MATHML) && !xhtml.contains(SVG) {
+    const OPS: &str = "http://www.idpf.org/2007/ops";
+    if !xhtml.contains(MATHML) && !xhtml.contains(SVG) && !xhtml.contains("<script")
+        && !(xhtml.contains(OPS) && xhtml.contains("switch"))
+    {
         return Vec::new();
     }
     let Ok(document) = roxmltree::Document::parse_with_options(
@@ -26,19 +33,28 @@ pub(crate) fn content_properties(xhtml: &str) -> Vec<&'static str> {
     };
     let mut mathml = false;
     let mut svg = false;
+    let mut scripted = false;
+    let mut switch = false;
     for node in document.descendants().filter(|node| node.is_element()) {
         match node.tag_name().namespace() {
             Some(MATHML) => mathml = true,
             Some(SVG) => svg = true,
-            _ => {}
+            Some(OPS) if node.tag_name().name() == "switch" => switch = true,
+            _ => scripted |= node.tag_name().name() == "script",
         }
     }
     let mut properties = Vec::new();
     if mathml {
         properties.push("mathml");
     }
+    if scripted {
+        properties.push("scripted");
+    }
     if svg {
         properties.push("svg");
+    }
+    if switch {
+        properties.push("switch");
     }
     properties
 }
@@ -146,8 +162,14 @@ pub(crate) fn write_package(
 <item id=\"ncx\" href=\"toc.ncx\" media-type=\"application/x-dtbncx+xml\"/>\n",
         utc_now_iso()
     ));
+    let mut external_fonts = remote_fonts::Fonts::new();
     for (i, p) in book.parts.iter().enumerate() {
-        let properties = content_properties(&p.xhtml);
+        let mut properties = content_properties(&p.xhtml);
+        let fonts = remote_fonts::markup(&p.xhtml);
+        if !fonts.is_empty() {
+            properties.push("remote-resources");
+            external_fonts.extend(fonts);
+        }
         opf.push_str(&format!(
             "<item id=\"p{}\" href=\"{}\" media-type=\"application/xhtml+xml\"{}/>\n",
             i + 1,
@@ -160,24 +182,55 @@ pub(crate) fn write_package(
         ));
     }
     for (i, s) in book.styles.iter().enumerate() {
+        let fonts = match s.media_type {
+            "text/css" => remote_fonts::css(&s.content),
+            "image/svg+xml" => remote_fonts::markup(&s.content),
+            _ => remote_fonts::Fonts::new(),
+        };
+        let properties = if fonts.is_empty() {
+            ""
+        } else {
+            " properties=\"remote-resources\""
+        };
+        external_fonts.extend(fonts);
         opf.push_str(&format!(
-            "<item id=\"s{}\" href=\"{}\" media-type=\"{}\"/>\n",
+            "<item id=\"s{}\" href=\"{}\" media-type=\"{}\"{properties}/>\n",
             i + 1,
             xml_escape(&s.name),
             s.media_type
         ));
     }
     for (i, r) in book.resources.iter().enumerate() {
+        let mut properties = Vec::new();
+        if r.cover {
+            properties.push("cover-image");
+        }
+        if r.media_type == "image/svg+xml" {
+            if let Ok(markup) = std::str::from_utf8(&r.data) {
+                let fonts = remote_fonts::markup(markup);
+                if !fonts.is_empty() {
+                    properties.push("remote-resources");
+                    external_fonts.extend(fonts);
+                }
+            }
+        }
         opf.push_str(&format!(
             "<item id=\"r{}\" href=\"{}\" media-type=\"{}\"{}/>\n",
             i + 1,
             xml_escape(&r.name),
             r.media_type,
-            if r.cover {
-                " properties=\"cover-image\""
+            if properties.is_empty() {
+                String::new()
             } else {
-                ""
+                format!(" properties=\"{}\"", properties.join(" "))
             }
+        ));
+    }
+    for (i, (href, media_type)) in external_fonts.iter().enumerate() {
+        opf.push_str(&format!(
+            "<item id=\"remote-font{}\" href=\"{}\" media-type=\"{media_type}\"/>\n",
+            i + 1,
+            xml_escape(href),
         ));
     }
     let direction = match layout {
@@ -216,6 +269,7 @@ pub(crate) fn write_package(
 <docTitle><text>{etitle}</text></docTitle>\n<navMap>\n"
     );
     let mut open = 0;
+    let mut play_order: HashMap<&str, usize> = HashMap::new();
     for (i, entry) in toc.iter().enumerate() {
         // A missing parent in a damaged index cannot create an empty navigation node.
         let depth = entry.depth.min(open);
@@ -232,12 +286,16 @@ pub(crate) fn write_package(
         }
         let (l, h) = (xml_escape(&entry.label), xml_escape(&entry.href));
         nav.push_str(&format!("<li><a href=\"{h}\">{l}</a>"));
+        // NCX requires entries with the same target to share one playOrder.
+        let next = play_order.len() + 1;
+        let order = *play_order.entry(entry.href.as_str()).or_insert(next);
         ncx.push_str(&format!(
-            "<navPoint id=\"n{0}\" playOrder=\"{0}\"><navLabel><text>{1}</text></navLabel>\
+            "<navPoint id=\"n{0}\" playOrder=\"{3}\"><navLabel><text>{1}</text></navLabel>\
 <content src=\"{2}\"/>\n",
             i + 1,
             l,
-            h
+            h,
+            order
         ));
         open = depth + 1;
     }
@@ -249,6 +307,30 @@ pub(crate) fn write_package(
     nav.push_str("</li>\n");
     ncx.push_str("</navPoint>\n");
     nav.push_str("</ol></nav>\n");
+    let authored_pages = if layout.is_none() {
+        pages::authored(&book.parts)
+    } else {
+        Vec::new()
+    };
+    let marked_pages = if layout.is_none() && authored_pages.is_empty() {
+        book.parts.iter().map(|part| pages::collect(&part.name, &part.xhtml)).collect::<Vec<_>>()
+    } else {
+        Vec::new()
+    };
+    let page_links = authored_pages
+        .iter()
+        .chain(marked_pages.iter().flat_map(|part| &part.links));
+    if page_links.clone().next().is_some() {
+        nav.push_str("<nav epub:type=\"page-list\" hidden=\"\"><h2>Pages</h2><ol>\n");
+        for (label, href) in page_links {
+            nav.push_str(&format!(
+                "<li><a href=\"{}\">{}</a></li>\n",
+                xml_escape(href),
+                xml_escape(label)
+            ));
+        }
+        nav.push_str("</ol></nav>\n");
+    }
     if let Some(fixed) = layout {
         nav.push_str("<nav epub:type=\"page-list\"><h2>Pages</h2><ol>\n");
         for (i, page) in book.parts.iter().enumerate() {
@@ -267,9 +349,10 @@ pub(crate) fn write_package(
     zip.start_file("OEBPS/toc.ncx", deflated)?;
     zip.write_all(ncx.as_bytes())?;
 
-    for p in &book.parts {
+    for (i, p) in book.parts.iter().enumerate() {
         zip.start_file(format!("OEBPS/{}", p.name), deflated)?;
-        zip.write_all(p.xhtml.as_bytes())?;
+        let xhtml = marked_pages.get(i).map_or(p.xhtml.as_str(), |part| &part.xhtml);
+        zip.write_all(xhtml.as_bytes())?;
     }
     for s in &book.styles {
         zip.start_file(format!("OEBPS/{}", s.name), deflated)?;
@@ -281,4 +364,128 @@ pub(crate) fn write_package(
     }
     zip.finish()?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::publication::{Part, TocEntry};
+    use std::io::Read;
+
+    fn part(name: &str, body: &str) -> Part {
+        Part {
+            name: name.to_string(),
+            xhtml: format!(
+                "<html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title>T</title></head><body>{body}</body></html>"
+            ),
+        }
+    }
+
+    #[test]
+    fn declares_manifest_properties_and_shares_play_order_between_equal_targets() {
+        let entry = |label: &str, href: &str, depth| TocEntry {
+            label: label.to_string(),
+            href: href.to_string(),
+            depth,
+        };
+        let book = Publication {
+            title: "T".to_string(),
+            authors: Vec::new(),
+            language: "en".to_string(),
+            identifier: None,
+            metadata: Default::default(),
+            parts: vec![
+                part("part0000.xhtml", "<p>plain &lt;math&gt; in text</p>"),
+                part(
+                    "part0001.xhtml",
+                    "<p><math xmlns=\"http://www.w3.org/1998/Math/MathML\"><mi>x</mi></math><svg xmlns=\"http://www.w3.org/2000/svg\"/></p><script>1</script>",
+                ),
+            ],
+            styles: Vec::new(),
+            resources: Vec::new(),
+            // A group label and its first child point at the same place.
+            toc: vec![
+                entry("Group", "part0000.xhtml", 0),
+                entry("First", "part0000.xhtml", 1),
+                entry("Second", "part0001.xhtml", 1),
+            ],
+        };
+        let path = std::env::temp_dir().join(format!("bookconv-epubwrite-{}.epub", std::process::id()));
+        write(&book, &path).unwrap();
+        let mut zip = zip::ZipArchive::new(File::open(&path).unwrap()).unwrap();
+        let mut read = |suffix: &str| {
+            let name = zip.file_names().find(|n| n.ends_with(suffix)).unwrap().to_string();
+            let mut text = String::new();
+            zip.by_name(&name).unwrap().read_to_string(&mut text).unwrap();
+            text
+        };
+        let opf = read(".opf");
+        let item = |name: &str| {
+            let at = opf.find(&format!("href=\"{name}\"")).unwrap();
+            let start = opf[..at].rfind("<item").unwrap();
+            opf[start..start + opf[start..].find("/>").unwrap()].to_string()
+        };
+        assert!(!item("part0000.xhtml").contains("properties"), "{opf}");
+        assert!(item("part0001.xhtml").contains("properties=\"mathml scripted svg\""), "{opf}");
+        let ncx = read(".ncx");
+        let orders: Vec<&str> = ncx
+            .split("playOrder=\"")
+            .skip(1)
+            .map(|rest| &rest[..rest.find('"').unwrap()])
+            .collect();
+        assert_eq!(orders, ["1", "1", "2"], "{ncx}");
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn page_navigation_uses_labels_and_resolves_reading_order_targets() {
+        let book = Publication {
+            title: "With pages".into(),
+            language: "en".into(),
+            authors: Vec::new(),
+            identifier: None,
+            metadata: Default::default(),
+            parts: vec![
+                part("start.xhtml", r#"
+                    <p id="bookconv-page-1">Before the first marker.
+                    <span xmlns:e="http://www.idpf.org/2007/ops" e:type="pagebreak" id="p-iv" title="iv"/>
+                    <span role="doc-pagebreak" aria-label="1 &amp; 2" title="ignored"/>
+                    <span role="doc-pagebreak" id="unnamed"/>
+                    <span role="doc-pagebreak" id="p%é"> 3 </span></p>
+                "#),
+                part("last.xhtml", r#"<p><span role="doc-pagebreak" title="4" id="p4"/></p>"#),
+            ],
+            resources: Vec::new(),
+            styles: Vec::new(),
+            toc: Vec::new(),
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("pages.epub");
+        write(&book, &path).unwrap();
+        let mut archive = zip::ZipArchive::new(File::open(path).unwrap()).unwrap();
+        let mut read = |name: &str| {
+            let mut text = String::new();
+            archive.by_name(name).unwrap().read_to_string(&mut text).unwrap();
+            text
+        };
+        let nav = read("OEBPS/nav.xhtml");
+        let tree = crate::epub::parse_xml(&nav).unwrap();
+        let pages = tree
+            .descendants()
+            .find(|node| node.attribute(("http://www.idpf.org/2007/ops", "type")) == Some("page-list"))
+            .unwrap();
+        let links: Vec<_> = pages
+            .descendants()
+            .filter_map(|node| Some((node.text()?, node.attribute("href")?)))
+            .collect();
+        assert_eq!(links, [
+            ("iv", "start.xhtml#p-iv"),
+            ("1 & 2", "start.xhtml#bookconv-page-2"),
+            ("3", "start.xhtml#p%25%C3%A9"),
+            ("4", "last.xhtml#p4"),
+        ]);
+        let start = read("OEBPS/start.xhtml");
+        assert!(start.contains(r#"<span id="bookconv-page-2" role="doc-pagebreak" aria-label="1 &amp; 2" title="ignored"/>"#));
+        assert_eq!(read("OEBPS/last.xhtml"), book.parts[1].xhtml);
+    }
 }

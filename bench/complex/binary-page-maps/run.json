@@ -1,0 +1,32 @@
+{
+  "route": "Kindle to EPUB",
+  "baseline_source_commit": "a02d730fb05df1a76bc52f99186618c1ea9dfabb",
+  "baseline_sha256": "816502b89712ba4b1a7f9e190600ad8ad0661f351309ab80b05cf96a6dad565c",
+  "candidate_sha256": "1ec9f1c58f02b41a700489dcd93193f577a72a5e715940c59916d3af22acf3c3",
+  "calibre_version": "ebook-convert (calibre 9.20.0)",
+  "calibre_sha256": "c6710891e5a2806300d398c0c4b7fba3724dacb521f06e07fa75b8c7bc13a195",
+  "epubcheck_version": "5.4.0",
+  "libmobi_fixture_commit": "906274205c11944b628da1c553b255acb1af7c55",
+  "mobitool_commit": "146227b8d2368a6bf98c35e0eac958a7507207d7",
+  "bookconv_arguments": [
+    "convert",
+    "INPUT",
+    "OUTPUT.epub"
+  ],
+  "calibre_arguments": [
+    "INPUT",
+    "OUTPUT.epub",
+    "--epub-version",
+    "3"
+  ],
+  "mobitool_arguments": [
+    "-7",
+    "-d",
+    "-t",
+    "-o",
+    "DIR",
+    "INPUT"
+  ],
+  "regression_inputs": 710,
+  "focus": "Three KindleGen combo files, their standalone KF8 editions from mobitool, and legacy editions reconstructed from records before the combo boundary."
+}

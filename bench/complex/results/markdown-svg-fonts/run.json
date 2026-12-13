@@ -1,0 +1,29 @@
+{
+  "baseline_commit": "04cc6ee377c3f7befa109a2d471678ff46a8c362",
+  "baseline_build_commit": "651bed6ecc4147937e9154d7837c405f71267d6a",
+  "candidate_commit": "743d846af1b4b48e2941fab41440349ea1e7f905",
+  "baseline_binary_sha256": "19f6fb7203c9b5632598bced14f9cafcd59cf5cc2c909c9d51185a931030cc77",
+  "candidate_binary_sha256": "f11b001b4c27ae0267e0b7d82c89d667ef2169aa8e6bb2a6082ef9c8bc0d59b7",
+  "manifest_sha256": {
+    "corpus/manifest.csv": "0430d8e9cc769ca541b400b50d48bbc0379765087e64a532bb8370d37bc30870",
+    "bench/complex/manifest.csv": "92dc99d5ef6fed4696d2c42dd7884b53da0e9db2981f2d9e1d4620c12caf8b69"
+  },
+  "timed_inputs_sha256": {
+    "linear-algebra.epub": "87e523d8e16c2d1f4b211b47c0495841687a3573c828d3ef36b1f77f91b2abd4",
+    "sous-le-vent.epub": "1ac68b0a334d19ac97338574d6ad0d7a30723315c668c6d74021540b6b3f816d",
+    "sous-le-vent_svg-in-spine.epub": "be7d9b735474f7d433e0a842f089b12647975dcaaf0314a8ef09c5ea0664f6bc"
+  },
+  "unavailable_inputs": [
+    "ws-origin-of-species.epub",
+    "ws-us-constitution.epub"
+  ],
+  "platform": "macOS-27.0-arm64-arm-64bit-Mach-O",
+  "cpu": "Apple M4",
+  "timed_repeats_per_converter": 15,
+  "browser": "Chrome 158.0.8127.108",
+  "browser_viewport": [
+    492,
+    775
+  ],
+  "epubcheck": "5.4.0"
+}

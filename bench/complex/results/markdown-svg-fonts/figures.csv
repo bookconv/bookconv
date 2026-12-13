@@ -1,0 +1,13 @@
+source,rebuilt,baseline_svg_bytes,candidate_svg_bytes,baseline_font_urls,candidate_font_urls,matched_render_sha256
+EPUB/Content/pageNum-1.xhtml,OEBPS/images/img0001.svg,536355,160083,4,1,89a1569779eef528cb1c0455cb8bf3b3279f95f69d8b55f0163a489323487c6f
+EPUB/Content/pageNum-2.xhtml,OEBPS/images/img0002.svg,548752,390036,4,3,662f10103925d738b206fd5665d50f01890ad378c1aacb73b2b1ae9999e5fd1b
+EPUB/Content/pageNum-3.xhtml,OEBPS/images/img0003.svg,544140,287447,4,2,265d7dc8e1a7b54537119fdb628378071ccea42044949fefd98b86c4f5d87669
+EPUB/Content/pageNum-4.xhtml,OEBPS/images/img0004.svg,538016,161732,4,1,77102f1058d96d43818abc169b6a9a97619cfc81a46f13e32883d22ceeea5807
+EPUB/Content/pageNum-5.xhtml,OEBPS/images/img0005.svg,544320,168048,4,1,db1eaa078aa35ef37ef8f9533c5712ff1bd7feec24fca8e45d6603b9587cbbd9
+EPUB/Content/pageNum-9.xhtml,OEBPS/images/img0006.svg,536235,159963,4,1,0333912ca5dfb0c6d9ea4a1bfacb73de43cdffec699a8b17aa1f2c0aefc9dafb
+EPUB/Content/pageNum-10.xhtml,OEBPS/images/img0007.svg,948565,413565,4,0,0355e4cedf92f306cb24ab489cdb428308d94880963ddd93134337c47687a43d
+EPUB/Content/pageNum-11.xhtml,OEBPS/images/img0008.svg,545623,169351,4,1,672188ed4ca9471db6ba5543820f34204c22457ba6b0699b24a74a9f4372192b
+EPUB/Content/pageNum-12.xhtml,OEBPS/images/img0009.svg,548937,172665,4,1,13baaf8bb033a721f29d52c5ed5d5bd475b089ed9a1aa3127d29959728af29ef
+EPUB/Content/pageNum-13.xhtml,OEBPS/images/img0010.svg,893895,358895,4,0,58d2cc84c7e9a2f19149c2db881e1b0c718df723579160b848c3ec9858421cce
+EPUB/Content/pageNum-14.xhtml,OEBPS/images/img0011.svg,549586,173314,4,1,4fa056a5bcd21bf8874ba3dbaf687c55fee850eb98e7cf138e7e3dacf23cabe4
+EPUB/Content/pageNum-15.xhtml,OEBPS/images/img0012.svg,543660,167388,4,1,9de3f8ec7cc3e04163cd798ea27af4b541675f7e49c64d99f2f872f6100eba49

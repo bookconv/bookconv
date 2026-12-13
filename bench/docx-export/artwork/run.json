@@ -1,0 +1,24 @@
+{
+  "route": "EPUB to DOCX",
+  "bookconv_baseline_commit": "433b382",
+  "baseline_sha256": "827d4802457e03a84eecbe956ada5a53ccc593d183d6a1e611bfdb11b33537a8",
+  "candidate_sha256": "88e91f3294bd68230f295f91401d885a57ca7e5808c7ab4f71d0a2967a49f8f0",
+  "calibre_version": "ebook-convert (calibre 9.20.0)",
+  "calibre_sha256": "c6710891e5a2806300d398c0c4b7fba3724dacb521f06e07fa75b8c7bc13a195",
+  "openxml_sdk_version": "3.3.0",
+  "gutenberg_corpus_manifest": "corpus/manifest.csv",
+  "complex_corpus_manifest": "bench/complex/manifest.csv",
+  "drop_cap_book": "pg38352.epub",
+  "drop_cap_book_sha256": "7947200cc92365f127db29e05104bcd13ae05b7e993b672794101625e12d0ef2",
+  "drop_cap_image_member": "OEBPS/1488190703555276323_illus-003-2.jpg",
+  "drop_cap_textutil_opens_word": true,
+  "baseline_and_candidate_options": [
+    "convert",
+    "INPUT.epub",
+    "OUTPUT.docx"
+  ],
+  "calibre_options": [
+    "INPUT.epub",
+    "OUTPUT.docx"
+  ]
+}
