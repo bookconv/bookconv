@@ -145,6 +145,54 @@ fn old_mobi_to_epub() {
 }
 
 #[test]
+fn mobi_binary_page_labels_point_into_valid_chapter_markup() {
+    let dir = tempfile::tempdir().unwrap();
+    let src = dir.path().join("pages.mobi");
+    let epub = dir.path().join("pages.epub");
+    let markup = "<html><body><p>Before café &amp; things</p><mbp:pagebreak/><ol><li>Second arrival</li> <li>Third arrival</li></ol></body></html>";
+    let offsets = [
+        markup.find('é').unwrap() + 1,
+        markup.find("<mbp:pagebreak").unwrap(),
+        markup.find(" <li>").unwrap(),
+    ];
+    let map = r#"{"pageMap":"(1,r,4),(2,a,10),(3,c,Appendix & Ω: A=B)"}"#;
+    let mut record = vec![0; 20];
+    record[..4].copy_from_slice(b"PAGE");
+    for field in [1, map.len() as u16, offsets.len() as u16, 32] {
+        record.extend_from_slice(&field.to_be_bytes());
+    }
+    record.extend_from_slice(map.as_bytes());
+    for offset in offsets {
+        record.extend_from_slice(&(offset as u32).to_be_bytes());
+    }
+    std::fs::write(&src, build_mobi_with_images(markup.as_bytes(), 0, &[PNG, b"PAGE", &record]))
+        .unwrap();
+    convert_file(&src, &epub, &Options::default()).unwrap();
+
+    let nav = read_zip(&epub, "OEBPS/nav.xhtml");
+    assert!(nav.contains(r#"epub:type="page-list""#), "{nav}");
+    let p1 = read_zip(&epub, "OEBPS/part0001.xhtml");
+    let p2 = read_zip(&epub, "OEBPS/part0002.xhtml");
+    for (part, label, chapter, text) in [
+        (1, "iv", &p1, "</span>é &amp; things"),
+        (2, "10", &p2, "</span><ol>"),
+        (2, "Appendix &amp; Ω: A=B", &p2, "</span>Third arrival"),
+    ] {
+        let link = format!("part{part:04}.xhtml#");
+        let id = nav
+            .split("href=\"")
+            .filter_map(|entry| entry.strip_prefix(&link))
+            .filter_map(|entry| entry.split_once("\">"))
+            .find_map(|(id, title)| title.starts_with(&format!("{label}</a>")).then_some(id))
+            .unwrap_or_else(|| panic!("Missing {label} in {nav}"));
+        let (_, marker) = chapter
+            .split_once(&format!("id=\"{id}\""))
+            .unwrap_or_else(|| panic!("Missing {id} in {chapter}"));
+        assert!(marker.split_once('>').unwrap().1.starts_with(text), "{chapter}");
+    }
+}
+
+#[test]
 fn bitmap_artwork_is_losslessly_packaged_as_png() {
     let dir = tempfile::tempdir().unwrap();
     let mobi = dir.path().join("bitmap.mobi");

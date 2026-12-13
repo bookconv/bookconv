@@ -125,7 +125,7 @@ fn damaged_real_files_never_panic() {
         ("sample-cp1252.mobi", 80),
     ];
     let edges = [0u32, 1, 0x7f, 0xff, 0x7fff, 0xffff, 0x10000, 0x7fff_ffff, 0x8000_0000, 0xffff_fffe, 0xffff_ffff];
-    let magics: [&[u8]; 8] = [b"INDX", b"FDST", b"HUFF", b"CDIC", b"FONT", b"AUDI", b"VIDE", b"RESC"];
+    let magics: [&[u8]; 9] = [b"INDX", b"FDST", b"HUFF", b"CDIC", b"FONT", b"AUDI", b"VIDE", b"RESC", b"PAGE"];
     let mut state = 0x1234_5678_9abc_def1u64;
     let mut next = || {
         state ^= state << 13;

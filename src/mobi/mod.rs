@@ -9,6 +9,7 @@ mod font;
 mod index;
 mod kf8;
 mod mobi6;
+mod pages;
 mod repair;
 pub(crate) mod xhtml;
 

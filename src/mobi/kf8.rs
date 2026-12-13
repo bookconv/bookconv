@@ -719,9 +719,27 @@ pub(super) fn build(c: &Container, main: &Header, h: &Header) -> Result<Publicat
 
     // Decide each extra flow's file name from how it is referenced, else from its content.
     let mut flow_ext: Vec<Option<&'static str>> = vec![None; flows.len()];
+    let pages = super::pages::read(c, h);
     let decoded_parts: Vec<String> = parts
         .iter()
-        .map(|p| String::from_utf8_lossy(p).into_owned())
+        .zip(&spans)
+        .map(|(part, &(base, end))| {
+            let first = pages.partition_point(|page| page.offset < base);
+            let last = first + pages[first..].partition_point(|page| page.offset < end);
+            let points = super::pages::positions(part, &pages[first..last], base, true);
+            if points.is_empty() {
+                return String::from_utf8_lossy(part).into_owned();
+            }
+            let mut marked = Vec::with_capacity(part.len());
+            let mut from = 0;
+            for (at, page) in points {
+                marked.extend_from_slice(&part[from..at]);
+                marked.extend_from_slice(page.marker().as_bytes());
+                from = at;
+            }
+            marked.extend_from_slice(&part[from..]);
+            String::from_utf8_lossy(&marked).into_owned()
+        })
         .collect();
     let decoded_flows: Vec<String> = flows
         .iter()
