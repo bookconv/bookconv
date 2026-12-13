@@ -117,6 +117,8 @@ With Calibre explicitly configured to write **EPUB 3** on the same complex Kindl
 
 ## Content fidelity
 
+Bookconv and Calibre both passed all **23 static visibility cases** in a browser-checked EPUB → Markdown fixture. Bookconv also preserved the linked on-demand note. The Calibre export omitted its text and target. [Visibility audit](bench/complex/README.md#hidden-text-and-linked-notes-through-markdown)
+
 Bookconv preserved **97/97 definition lists** through EPUB → Markdown → EPUB. Calibre 9.20.0 preserved **0/97** on the same 12 books with its definition-list import extension enabled. [Definition-list fidelity audit](bench/complex/README.md#definition-lists-through-markdown)
 
 Bookconv preserved **10,281/10,281 MathML equations** and **9,605/9,605 ruby annotations** through EPUB → Markdown → EPUB. Calibre 9.20.0 preserved zero matching structures of either kind on the same six books. All 347 Bookconv outputs in the wider run passed EPUBCheck without errors or warnings. [MathML and ruby audit](bench/complex/README.md#mathml-and-ruby-through-markdown)

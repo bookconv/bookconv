@@ -119,6 +119,20 @@ The audit matches ordered term and description groups with their whitespace-norm
 
 EPUBCheck 5.4.0 found zero errors and warnings in all 347 Bookconv round trips, including the 12 definition-list inputs. Three of those 12 Calibre outputs were EPUBCheck-clean. In the complex corpus, Bookconv retained 14,470 chapter fragment links, up from 14,420, and every target resolved. All 26,185 Gutenberg fragment links still resolved. Two pinned Wikisource inputs were unavailable. [EPUBCheck results](results/markdown-definition-lists/epubcheck.csv) · [Input hashes and conversion exits](results/markdown-definition-lists/inputs.csv) · [Fragment link audit](../markdown_links.py) · [Link counts](results/markdown-definition-lists/fragment-links.csv)
 
+### Hidden text and linked notes through Markdown
+
+Bookconv applies static `display` rules from the chapter and its active local stylesheets. It omits hidden subtrees, keeps illustrated initials needed to complete words, and retains linked notes that a reading system can reveal. The filter covers inline styles, selector specificity and importance, common selectors, the HTML `hidden` attribute, and unconditional screen rules.
+
+| Converter | Default-visible markers retained | Default-hidden markers exported | On-demand note and its link retained |
+| --- | ---: | ---: | --- |
+| Previous Bookconv | 12/12 | 11/11 | Yes |
+| Current Bookconv | 12/12 | 0/11 | Yes |
+| Calibre 9.20.0 | 12/12 | 0/11 | No |
+
+Chrome rendered the authored fixture at a 1,200 × 800 viewport and confirmed that a link reveals the otherwise hidden note. The Markdown comparison counts the 23 labelled markers and checks the note's text and fragment target. The XHTML filter uses static rules. Viewport-dependent conditions, script-controlled panels, external stylesheets and malformed source XML are outside this comparison. [Authored source](fixtures/make_visibility.py) · [Audit script](audit_visibility.mjs) · [Fixture scores](results/markdown-visibility/fixture.csv)
+
+All 347 available Bookconv round trips passed EPUBCheck 5.4.0. All 39,791 exported chapter fragment links resolved. The complex set went from 14,470 to 13,606 fragment links after filtering hidden markup. The Gutenberg count stayed at 26,185. The two illustrated Gutenberg books `pg26497` and `pg38352` produced byte-identical Markdown to the baseline, including the restored drop-cap words. Two pinned Wikisource inputs were unavailable. [Corpus EPUBCheck results](results/markdown-visibility/epubcheck.csv) · [Fragment counts](results/markdown-visibility/fragment-links.csv) · [Drop-cap comparison](results/markdown-visibility/drop-caps.csv) · [Inputs and conversion exits](results/markdown-visibility/inputs.csv) · [Versions and fingerprints](results/markdown-visibility/run.json)
+
 ## What is in it
 
 | Set | Files | Where it comes from |
@@ -269,7 +283,6 @@ Each defect below was reproduced on a corpus file, fixed, and given a regression
 The [known-answer fixture](fixtures/known-answer.md) records what bookconv produces today, including these wrong or lossy renderings:
 
 - Unlabelled layout tables can be flattened into reading-order blocks. The table audit measures the work on data tables, captions, cell spans and table images.
-- Text hidden with `display: none` is exported.
 - Leading spaces in verse lines are lost.
 - Text inside an inline SVG is placed after its image as loose text.
 
