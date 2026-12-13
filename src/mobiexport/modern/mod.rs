@@ -163,6 +163,66 @@ impl Patch {
     }
 }
 
+struct SvgStylesheet {
+    instruction: Patch,
+    link: String,
+}
+
+fn svg_stylesheets(document: &Document<'_>, path: &str, assets: &Assets) -> Vec<SvgStylesheet> {
+    let mut sheets = Vec::new();
+    let root = document.root_element();
+    if !root.has_tag_name((SVG, "svg")) {
+        return sheets;
+    }
+    for node in root.prev_siblings() {
+        let Some(attributes) = node
+            .pi()
+            .filter(|pi| pi.target == "xml-stylesheet")
+            .and_then(|pi| pi.value)
+        else {
+            continue;
+        };
+        const PREFIX: &str = "<sheet ";
+        let xml = format!("{PREFIX}{attributes}/>");
+        let Ok(record) = Document::parse(&xml) else {
+            continue;
+        };
+        let sheet = record.root_element();
+        if sheet.attribute("type").is_some_and(|mime| !mime.eq_ignore_ascii_case("text/css")) {
+            continue;
+        }
+        let Some(href) = sheet.attribute_node("href") else {
+            continue;
+        };
+        let Some(url) = assets.url(path, href.value()).filter(|url| url.ends_with("?mime=text/css")) else {
+            continue;
+        };
+
+        // Preserve the processing instruction when the SVG is used as a standalone flow.
+        let range = href.range_value();
+        let before = &attributes[..range.start - PREFIX.len()];
+        let after = &attributes[range.end - PREFIX.len()..];
+        let instruction = Patch::text(node.range(), format!("<?xml-stylesheet {before}{url}{after}?>"));
+
+        // The spine SVG is embedded in XHTML, where its original prolog is unavailable.
+        let relation = if sheet.attribute("alternate") == Some("yes") {
+            "alternate stylesheet"
+        } else {
+            "stylesheet"
+        };
+        let mut link = format!("<link rel=\"{relation}\" type=\"text/css\" href=\"{url}\"");
+        for name in ["media", "title"] {
+            if let Some(value) = sheet.attribute(name) {
+                link.push_str(&format!(" {name}=\"{}\"", xml_escape(value)));
+            }
+        }
+        link.push_str("/>");
+        sheets.push(SvgStylesheet { instruction, link });
+    }
+    sheets.reverse();
+    sheets
+}
+
 struct Rewritten {
     text: String,
     checkpoints: Vec<(usize, usize)>,
@@ -338,6 +398,42 @@ mod tests {
         assert_eq!(rewritten.links[1].1.path, "book/first.xhtml");
         assert_eq!(rewritten.links[1].1.fragment, "main");
     }
+
+    #[test]
+    fn svg_stylesheets_keep_order_and_preferences_in_both_representations() {
+        let source = r#"<?xml-stylesheet href="../css/a.css" type="text/css" media="screen"?>
+            <?xml-stylesheet title="Dark &amp; blue" href='../css/b.css' alternate='yes'?>
+            <?xml-stylesheet href="../css/missing.css"?>
+            <?xml-stylesheet href="../css/a.css" type="text/xsl"?>
+            <svg xmlns="http://www.w3.org/2000/svg"><title>Drawing</title></svg>
+            <?xml-stylesheet href="../css/a.css"?>"#;
+        let assets = Assets {
+            urls: HashMap::from([
+                ("css/a.css".into(), "kindle:flow:0001?mime=text/css".into()),
+                ("css/b.css".into(), "kindle:flow:0002?mime=text/css".into()),
+            ]),
+            ..Assets::default()
+        };
+        let path = "svg/page.svg";
+        let mut packed = Packed::new(false);
+        packed.add(source, path, &assets, &HashMap::new()).unwrap();
+        let head = packed.text.split_once("</head>").unwrap().0;
+        assert!(head.ends_with(concat!(
+            "<link rel=\"stylesheet\" type=\"text/css\" href=\"kindle:flow:0001?mime=text/css\" media=\"screen\"/>",
+            "<link rel=\"alternate stylesheet\" type=\"text/css\" href=\"kindle:flow:0002?mime=text/css\" title=\"Dark &amp; blue\"/>"
+        )));
+        let document = parse_xml(source).unwrap();
+        let edits = svg_stylesheets(&document, path, &assets)
+            .into_iter()
+            .map(|sheet| sheet.instruction)
+            .collect();
+        let standalone = Rewritten::apply(source, edits).text;
+        assert!(standalone.contains("href=\"kindle:flow:0001?mime=text/css\" type=\"text/css\" media=\"screen\""));
+        assert!(standalone.contains("title=\"Dark &amp; blue\" href='kindle:flow:0002?mime=text/css' alternate='yes'"));
+        assert!(standalone.contains("href=\"../css/missing.css\""));
+        assert!(standalone.contains("href=\"../css/a.css\" type=\"text/xsl\""));
+        assert!(standalone.ends_with("<?xml-stylesheet href=\"../css/a.css\"?>"));
+    }
 }
 
 struct Packed {
@@ -392,7 +488,13 @@ impl Packed {
         let rewritten = Rewritten::apply(source, edits);
         let start = rewritten.offset(bounds.start);
         let end = rewritten.offset(bounds.end);
-        let svg_head = svg.then(|| format!("<html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title>Illustration</title></head><body aid=\"{aid}\">"));
+        let svg_head = svg.then(|| {
+            let sheets: String = svg_stylesheets(&document, path, assets)
+                .into_iter()
+                .map(|sheet| sheet.link)
+                .collect();
+            format!("<html xmlns=\"{XHTML}\"><head><title>Illustration</title>{sheets}</head><body aid=\"{aid}\">")
+        });
         let content_start = self.text.len() + svg_head.as_ref().map_or(start, String::len);
         let mut markers = self
             .page_markers
@@ -598,7 +700,8 @@ pub(super) fn export(input: &Path, output: &Path) -> Result<String> {
         } else {
             let document =
                 parse_xml(&source).with_context(|| format!("invalid EPUB SVG {path}"))?;
-            let edits = patches(&source, &document, path, &assets, &HashMap::new());
+            let mut edits = patches(&source, &document, path, &assets, &HashMap::new());
+            edits.extend(svg_stylesheets(&document, path, &assets).into_iter().map(|sheet| sheet.instruction));
             packed.text.push_str(&Rewritten::apply(&source, edits).text);
         }
         ensure!(

@@ -100,15 +100,29 @@ java -jar /path/to/epubcheck.jar REBUILT.epub
 
 ### Complex AZW3 round trips
 
-The full comparison used 47 checksum-pinned complex source EPUBs, Bookconv `d7b014a`, Calibre 9.20.0, and EPUBCheck 5.4.0. Both converters used their usual AZW3 paths, with Calibre’s inline table of contents disabled. Calibre reimported with EPUB 3 selected and size-based splitting disabled. [Source corpus and licenses](../complex/manifest.csv) · [Per-file exits and diagnostics](complex-roundtrips.csv)
+The full comparison used 47 checksum-pinned complex source EPUBs, Calibre 9.20.0, and EPUBCheck 5.4.0. Both converters used their usual AZW3 paths, with Calibre’s inline table of contents disabled. Calibre reimported with EPUB 3 selected and size-based splitting disabled. The original comparison used Bookconv `d7b014a`. The updated Bookconv result includes the SVG stylesheet repair below. [Source corpus and licenses](../complex/manifest.csv) · [Original per-file exits and diagnostics](complex-roundtrips.csv)
 
 | EPUB → AZW3 → EPUB | Bookconv | Calibre |
 | --- | ---: | ---: |
 | Round trips completed | 47/47 | 43/47 |
-| Rebuilt EPUBs with zero errors | 46/47 | 8/43 |
-| Rebuilt EPUBs with zero errors and warnings | 43/47 | 7/43 |
+| Rebuilt EPUBs with zero errors | 47/47 | 8/43 |
+| Rebuilt EPUBs with zero errors and warnings | 44/47 | 7/43 |
 
-Calibre failed with an empty-spine error on two raster-spine and two SVG-spine books. Bookconv converted all four, with one EPUBCheck error in the SVG-spine edition of *Sous le Vent*. An SVG processing instruction in that edition still points at the stylesheet’s original relative path after the exporter renames it. All ten right-to-left source EPUBs in the [page progression audit](../complex/README.md#kindle-page-progression) now pass on the Bookconv AZW3 route.
+Calibre failed with an empty-spine error on two raster-spine and two SVG-spine books. Bookconv converted all four. EPUBCheck issued warnings about deprecated EPUB elements in two other titles and about a remote font in a third. All ten right-to-left source EPUBs in the [page progression audit](../complex/README.md#kindle-page-progression) pass on the Bookconv AZW3 route.
+
+#### SVG spine stylesheets
+
+The SVG-spine edition of *Sous le Vent* associates its 13 pages with a shared stylesheet using XML processing instructions. Bookconv rebases those references when copying standalone SVGs and links the stylesheet from the XHTML chapter that carries each reading-order SVG. This preserves the CSS and its font references. [XML stylesheet associations](https://www.w3.org/TR/xml-stylesheet/) · [SVG stylesheet model](https://www.w3.org/TR/SVG2/styling.html)
+
+At a 736 × 1162 viewport in Chrome 158, **13/13** rebuilt spine pages matched the original pixels, up from **1/13**. Chrome loaded the same font families on every page. Libmobi independently found a resolving stylesheet link in all 13 AZW3 chapters. The rebuilt EPUB’s 13 standalone SVG resources also link to the bundled stylesheet. All three unique font targets resolve. The rebuilt EPUB passed EPUBCheck without errors or warnings. Calibre did not produce an AZW3 file for this edition. [Page-by-page rendering audit](svg-spine-render.csv)
+
+All 346 other AZW3 exports in the 347-input regression run were byte identical. On the 46 other complex inputs, every rebuilt EPUB entry matched the previous verified EPUB after normalizing the package modification timestamp. [Per-source export and package comparisons](svg-spine-regression.csv)
+
+Run the browser comparison on the pinned source EPUB and the two rebuilt editions using Python with Pillow and Playwright, and a local installation of Chrome.
+
+```sh
+python3 -B bench/azw3-export/audit_svg_spine.py SOURCE.epub PREVIOUS.epub REBUILT.epub svg-render.csv
+```
 
 ## Reproduce
 
