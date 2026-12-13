@@ -163,11 +163,23 @@ Bookconv reads the EPUB 3 navigation document’s page list and falls back to th
 | Semantic page-break markers with matching labels on the nine paired conversions | 396/396 | 0/396 |
 | Completed complex outputs with zero EPUBCheck errors or warnings | 11/11 | 0/9 |
 
-Across all eleven complex inputs, Bookconv preserved **476/476** ordinary page links. Seven additional links in the Georgia CFI edition target text offsets through EPUB Canonical Fragment Identifiers. Those links remain unsupported through Markdown. Two image-spine inputs failed during Calibre’s Markdown export. The audit checks ordered labels, link resolution, and marker-label counts. The authored fixture checks the local position of an inline marker and an image target. [Bookconv results](results/page-navigation/candidate.csv) · [Previous Bookconv results](results/page-navigation/baseline.csv) · [Calibre results](results/page-navigation/calibre.csv) · [Input hashes and conversion exits](results/page-navigation/exits.csv)
+Across all eleven complex inputs, Bookconv preserved **476/476** ordinary page links. The separately measured [Georgia CFI comparison](#character-offset-page-links-through-markdown) covers the seven links that target exact character offsets. Two image-spine inputs failed during Calibre’s Markdown export. The audit checks ordered labels, link resolution, and marker-label counts. The authored fixture checks the local position of an inline marker and an image target. [Bookconv results](results/page-navigation/candidate.csv) · [Previous Bookconv results](results/page-navigation/baseline.csv) · [Calibre results](results/page-navigation/calibre.csv) · [Input hashes and conversion exits](results/page-navigation/exits.csv)
 
 All 347 available corpus books completed the Bookconv round trip. The run compared Markdown bytes and all rebuilt ZIP entries after normalizing the package timestamp. The 268 matching books shared the previous output. The 69 changed Gutenberg books preserved **15,422/15,422** page labels in order with resolving targets. All 79 changed EPUBs passed EPUBCheck 5.4.0 with zero errors or warnings. Two pinned Wikisource inputs were unavailable. [Corpus comparison](results/page-navigation/corpus.csv) · [Gutenberg audit](results/page-navigation/gutenberg.csv) · [EPUBCheck results](results/page-navigation/epubcheck.csv)
 
 To reproduce, follow the [Markdown round-trip procedure](#tables-through-markdown), then run `python3 bench/complex/audit_page_navigation.py SOURCE_DIR REBUILT_DIR` for each set of rebuilt EPUBs. [Converter options and fingerprints](results/page-navigation/run.json)
+
+### Character-offset page links through Markdown
+
+The Georgia CFI EPUB’s page list points to seven UTF-16 character offsets. Bookconv follows the package and spine references, checks the source assertions, and places a labeled anchor at each resolved text boundary. The rebuilt EPUB links to those anchors. The audit compares the complete text on each side of the anchor within its containing element, with whitespace runs normalized. [EPUB CFI 1.1 specification](https://idpf.org/epub/linking/cfi/epub-cfi.html) · [Position audit](audit_cfi_navigation.py)
+
+| Measured on the Georgia CFI EPUB | Bookconv | Previous Bookconv | Calibre 9.20.0 |
+| --- | ---: | ---: | ---: |
+| Page links with the original character boundary | 7/7 | 0/7 | 0/7 |
+
+The Bookconv EPUB passed EPUBCheck 5.4.0 with zero errors or warnings. Of the 347 books that completed the corpus round trip, the Georgia CFI edition was the only output that changed after normalizing the package timestamp. This support covers package-relative text points in page lists. CFI ranges and time or image coordinates are outside the comparison. [Per-page results](results/cfi-page-navigation/bookconv.csv) · [Previous Bookconv results](results/cfi-page-navigation/baseline.csv) · [Calibre results](results/cfi-page-navigation/calibre.csv) · [Corpus comparison](results/cfi-page-navigation/corpus.csv) · [EPUBCheck results](results/cfi-page-navigation/epubcheck.csv) · [Run metadata](results/cfi-page-navigation/run.json)
+
+To reproduce, rebuild `georgia-cfi.epub` through Markdown using the [round-trip commands](#tables-through-markdown), then run `python3 bench/complex/audit_cfi_navigation.py georgia-cfi.epub REBUILT.epub`.
 
 ### MathML and ruby through Markdown
 

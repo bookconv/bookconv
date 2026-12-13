@@ -713,3 +713,62 @@ fn print_page_navigation_survives_markdown_and_back() {
         }
     }
 }
+
+#[test]
+fn cfi_print_page_navigation_preserves_the_utf16_boundary() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("point.epub");
+    let markdown = dir.path().join("point.md");
+    let output = dir.path().join("rebuilt.epub");
+    let chapter = page(r#"<h1 id="bookconv-page-1">Chapter</h1>
+        <p id="print,part">One <em>word</em>A&#x1F600;&amp;B<!-- ignored --> after.</p>"#);
+    let nav = page(r#"<nav epub:type="page-list"><ol>
+        <li><a href="content.opf#epubcfi(/6/2!/4/4[print^,part]/3:4[wordA😀&amp;,B])">12</a></li>
+        <li><a href="content.opf#epubcfi(/6/2!/4/4[print^,part]/3:6[B%20])">13</a></li>
+        <li><a href="chapter.xhtml#bookconv-page-1">Ordinary link</a></li>
+        <li><a href="content.opf#epubcfi(/6/2!/4/4/3)">Implicit zero</a></li>
+        <li><a href="content.opf#epubcfi(/6/2!/4/4/3:2)">Inside surrogate pair</a></li>
+        <li><a href="content.opf#epubcfi(/6/2!/4/4/3:4[A😀&amp;,C])">Stale assertion</a></li>
+        </ol></nav>"#);
+    write_epub(
+        &source,
+        &[
+            ("chapter.xhtml", "application/xhtml+xml", chapter.as_bytes()),
+            ("nav.xhtml", "application/xhtml+xml", nav.as_bytes()),
+        ],
+    );
+
+    convert_file(&source, &markdown, &Options::default()).unwrap();
+    let text = std::fs::read_to_string(&markdown).unwrap();
+    assert!(text.contains(r#"A😀&<span role="doc-pagebreak" id="bookconv-page-1-" aria-label="12"></span>B "#), "{text}");
+    assert!(!text.contains("Inside surrogate pair"));
+    assert!(!text.contains("Stale assertion"));
+    convert_file(&markdown, &output, &Options::default()).unwrap();
+
+    let chapter = &read_epub(&output).0[0].1;
+    let parsing = roxmltree::ParsingOptions { allow_dtd: true, ..Default::default() };
+    let document = roxmltree::Document::parse_with_options(chapter, parsing).unwrap();
+    let a = document.descendants().find(|n| n.attribute("id") == Some("bookconv-page-1-")).unwrap();
+    let b = document.descendants().find(|n| n.attribute("id") == Some("bookconv-page-2")).unwrap();
+    assert_eq!(a.prev_sibling().and_then(|n| n.text()), Some("A😀&"));
+    assert_eq!(a.next_sibling().and_then(|n| n.text()), Some("B "));
+    assert_eq!(b.next_sibling().and_then(|n| n.text()), Some("after."));
+    let zero = document.descendants().find(|n| n.attribute("id") == Some("bookconv-page-4")).unwrap();
+    assert!(zero.prev_sibling().is_some_and(|n| n.has_tag_name("em")));
+    assert_eq!(zero.next_sibling().and_then(|n| n.text()), Some("A😀&"));
+
+    let mut zip = zip::ZipArchive::new(std::fs::File::open(&output).unwrap()).unwrap();
+    let mut nav = String::new();
+    zip.by_name("OEBPS/nav.xhtml").unwrap().read_to_string(&mut nav).unwrap();
+    let doc = roxmltree::Document::parse_with_options(&nav, parsing).unwrap();
+    let ops = "http://www.idpf.org/2007/ops";
+    let pages: Vec<_> = doc.descendants().find(|n| n.attribute((ops, "type")) == Some("page-list"))
+        .unwrap().descendants().filter(|n| n.has_tag_name("a"))
+        .map(|n| (n.text().unwrap(), n.attribute("href").unwrap())).collect();
+    assert_eq!(pages, [
+        ("12", "ch0001.xhtml#bookconv-page-1-"),
+        ("13", "ch0001.xhtml#bookconv-page-2"),
+        ("Ordinary link", "ch0001.xhtml#bookconv-page-1"),
+        ("Implicit zero", "ch0001.xhtml#bookconv-page-4"),
+    ]);
+}

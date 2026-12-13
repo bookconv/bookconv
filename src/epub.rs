@@ -1,5 +1,7 @@
 //! EPUB reading: container, package document, spine, and Markdown export.
 
+mod cfi;
+
 use crate::mdexport::{visibility, writing};
 use crate::mdexport::{converter, strip_non_content, yaml_string, Backgrounds, Prep, Styles};
 use crate::util::{page_progression, resolve, text_direction};
@@ -393,6 +395,31 @@ impl Book {
         Vec::new()
     }
 
+    fn page_text_points(&mut self, pages: &[PageLink]) -> HashMap<String, Vec<(usize, cfi::TextPoint)>> {
+        let points = pages.iter().enumerate()
+            .filter(|(_, page)| page.target.path == self.package_path)
+            .filter_map(|(index, page)| Some((index, cfi::Location::parse(&page.target.fragment)?)))
+            .collect::<Vec<_>>();
+        if points.is_empty() {
+            return HashMap::new();
+        }
+        let Ok(package) = read_text(&mut self.archive, &self.package_path) else {
+            return HashMap::new();
+        };
+        let Ok(doc) = parse_xml(&package) else {
+            return HashMap::new();
+        };
+        let mut by_path: HashMap<String, Vec<_>> = HashMap::new();
+        for (index, location) in points {
+            if let Some(id) = location.item_ref(doc.root_element()) {
+                if let Some(item) = self.manifest.iter().find(|item| item.id == id) {
+                    by_path.entry(item.path.clone()).or_default().push((index, location.point));
+                }
+            }
+        }
+        by_path
+    }
+
     /// Convert the whole book to one Markdown document. Images are exported
     /// to `images_dir/<name>`, and links between chapters become links to
     /// anchors in the document.
@@ -430,7 +457,8 @@ impl Book {
         if let Some(direction) = self.page_progression {
             out.push_str(&format!("page-progression-direction: {direction}\n"));
         }
-        let page_links = self.markdown_page_links();
+        let mut page_links = self.markdown_page_links();
+        let text_points = self.page_text_points(&page_links);
 
         // Reading order: XHTML chapters, plus pages that are a bare image.
         let reading_order: Vec<(String, bool)> = self
@@ -471,6 +499,11 @@ impl Book {
         for path in &chapters {
             let bytes = self.read_bytes(path)?;
             let html = String::from_utf8_lossy(&bytes);
+            let html = if let Some(points) = text_points.get(path) {
+                insert_page_anchors(html.as_ref(), path, points, &mut page_links)
+            } else {
+                html
+            };
             let html = crate::mdexport::unprefix_mathml(&html).into_owned();
             for css in prep.embedded_css(&html) {
                 styles.add_css(css);
@@ -724,6 +757,51 @@ fn write_writing_change(out: &mut String, active: &mut writing::Layout, next: wr
         *active = next;
         out.push_str(&format!("<!-- bookconv:writing={} -->\n\n", next.css()));
     }
+}
+
+fn insert_page_anchors<'a>(
+    html: &'a str,
+    path: &str,
+    points: &[(usize, cfi::TextPoint)],
+    pages: &mut [PageLink],
+) -> std::borrow::Cow<'a, str> {
+    // XML node positions are relative to the input after stripping its BOM.
+    let xml = html.trim_start_matches('\u{feff}');
+    let Ok(doc) = parse_xml(xml) else {
+        return std::borrow::Cow::Borrowed(html);
+    };
+    let used: HashSet<_> = doc.descendants().flat_map(|node| {
+        [
+            node.attribute("id"),
+            node.attribute(("http://www.w3.org/XML/1998/namespace", "id")),
+            node.attribute("name").filter(|_| node.has_tag_name("a")),
+        ].into_iter().flatten()
+    }).collect();
+    let mut edits = Vec::new();
+    for (index, point) in points {
+        if let Some(offset) = point.xml_offset(xml, doc.root_element()) {
+            let mut id = format!("bookconv-page-{}", index + 1);
+            while used.contains(id.as_str()) {
+                id.push('-');
+            }
+            let page = &mut pages[*index];
+            let marker = format!(
+                r#"<span role="doc-pagebreak" id="{id}" aria-label="{}"></span>"#,
+                crate::util::xml_escape(&page.label)
+            );
+            edits.push((offset + html.len() - xml.len(), marker));
+            page.target = Destination { path: path.to_owned(), fragment: id };
+        }
+    }
+    if edits.is_empty() {
+        return std::borrow::Cow::Borrowed(html);
+    }
+    let mut html = html.to_owned();
+    edits.sort_by_key(|(offset, _)| *offset);
+    for (offset, marker) in edits.into_iter().rev() {
+        html.insert_str(offset, &marker);
+    }
+    std::borrow::Cow::Owned(html)
 }
 
 /// The inside of `<body>`, or the whole text when there is no body tag.
