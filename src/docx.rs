@@ -652,7 +652,9 @@ impl Writer<'_> {
                     let mark = attr(node, "customMarkFollows")
                         .filter(|value| matches!(*value, "1" | "true" | "on"))
                         .and_then(|_| node.next_sibling_element())
-                        .filter(|text| word(*text, "t") && text.text().is_some_and(|value| !value.is_empty()));
+                        .filter(|text| {
+                            word(*text, "t") && text.text().is_some_and(|value| !value.is_empty())
+                        });
                     if self.notes.contains_key(&key) {
                         self.note_reference(key, mark.and_then(|node| node.text()), out);
                         consumed_mark = mark;
@@ -709,7 +711,8 @@ impl Writer<'_> {
     fn note_reference(&mut self, key: (bool, i64), label: Option<&str>, out: &mut String) {
         let index = *self.note_numbers.entry(key).or_insert_with(|| {
             let (endnote, id) = key;
-            self.note_order.push((endnote, id, Vec::new(), label.is_some()));
+            self.note_order
+                .push((endnote, id, Vec::new(), label.is_some()));
             self.note_order.len() - 1
         });
         let references = &mut self.note_order[index].2;
