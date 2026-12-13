@@ -32,11 +32,7 @@ def signature(node, *, root=True):
     )
 
 
-def inspect(path):
-    math = Counter()
-    ruby = Counter()
-    math_documents = 0
-    declared = 0
+def spine_documents(path):
     with ZipFile(path) as archive:
         container = ET.fromstring(archive.read("META-INF/container.xml"))
         package = container.find(".//{*}rootfile").attrib["full-path"]
@@ -51,14 +47,22 @@ def inspect(path):
             ))
             document = ET.fromstring(archive.read(file))
             body = document.find(XHTML + "body")
-            if body is None:
-                continue
-            equations = list(body.iter(MATH))
-            if equations:
-                math_documents += 1
-                declared += "mathml" in item.get("properties", "").split()
-            math.update(signature(node) for node in equations)
-            ruby.update(signature(node) for node in body.iter(XHTML + "ruby"))
+            if body is not None:
+                yield item, body
+
+
+def inspect(path):
+    math = Counter()
+    ruby = Counter()
+    math_documents = 0
+    declared = 0
+    for item, body in spine_documents(path):
+        equations = list(body.iter(MATH))
+        if equations:
+            math_documents += 1
+            declared += "mathml" in item.get("properties", "").split()
+        math.update(signature(node) for node in equations)
+        ruby.update(signature(node) for node in body.iter(XHTML + "ruby"))
     return math, ruby, math_documents, declared
 
 

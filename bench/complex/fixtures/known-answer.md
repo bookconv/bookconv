@@ -65,9 +65,7 @@ fn main() {
 
 Inline ``a `b` c`` and Ctrl.
 
-Term A Definition A
-
-Term B Definition B
+<dl><dt>Term A</dt><dd>Definition A</dd><dt>Term B</dt><dd>Definition B</dd></dl>
 
 3.  three
     *   nested bullet

@@ -27,6 +27,8 @@ pub struct Stats {
     pub missing_images: Vec<String>,
 }
 
+const EPUB_NS_DECL: &str = r#" xmlns:epub="http://www.idpf.org/2007/ops""#;
+
 const CSS: &str = "body{line-height:1.5;margin:1em}h1,h2,h3{line-height:1.2}\
 img{max-width:100%;height:auto}pre{white-space:pre-wrap;font-size:.9em}\
 blockquote{margin-left:1em;padding-left:1em;border-left:2px solid #999}\
@@ -138,18 +140,18 @@ fn needs_html_repair(doc: &roxmltree::Document<'_>) -> bool {
 
 /// Markdown fragments share a document. EPUB fragments are scoped to each XHTML file.
 fn rewrite_chapters(bodies: &mut [String], mut package_image: impl FnMut(&str) -> Option<String>) {
-    const PREFIX: &str = "<body>";
+    let prefix = format!("<body{EPUB_NS_DECL}>");
     let mut targets = HashMap::new();
     let mut links = Vec::new();
     let mut edits = vec![Vec::new(); bodies.len()];
     for (chapter, body) in bodies.iter_mut().enumerate() {
-        let wrapped = format!("{PREFIX}{body}</body>");
+        let wrapped = format!("{prefix}{body}</body>");
         let repaired;
         let doc = match roxmltree::Document::parse(&wrapped) {
             Ok(doc) if !needs_html_repair(&doc) => doc,
             _ => {
                 *body = markdown_body_xhtml(body);
-                repaired = format!("{PREFIX}{body}</body>");
+                repaired = format!("{prefix}{body}</body>");
                 let Ok(doc) = roxmltree::Document::parse(&repaired) else {
                     continue;
                 };
@@ -165,7 +167,7 @@ fn rewrite_chapters(bodies: &mut [String], mut package_image: impl FnMut(&str) -
                 } else {
                     let range = attr.range();
                     edits[chapter].push((
-                        range.start - PREFIX.len()..range.end - PREFIX.len(),
+                        range.start - prefix.len()..range.end - prefix.len(),
                         String::new(),
                     ));
                 }
@@ -175,7 +177,7 @@ fn rewrite_chapters(bodies: &mut [String], mut package_image: impl FnMut(&str) -
                     if let Some(name) = package_image(attr.value()) {
                         let range = attr.range_value();
                         edits[chapter].push((
-                            range.start - PREFIX.len()..range.end - PREFIX.len(),
+                            range.start - prefix.len()..range.end - prefix.len(),
                             xml_escape(&name),
                         ));
                     }
@@ -183,7 +185,7 @@ fn rewrite_chapters(bodies: &mut [String], mut package_image: impl FnMut(&str) -
             }
             if let Some(attr) = node.attribute_node("href") {
                 if let Some(fragment) = attr.value().strip_prefix('#').filter(|id| !id.is_empty()) {
-                    let offset = attr.range_value().start - PREFIX.len();
+                    let offset = attr.range_value().start - prefix.len();
                     let id = percent_decode_str(fragment)
                         .decode_utf8_lossy()
                         .into_owned();
@@ -413,7 +415,7 @@ pub fn convert(
         utc_now_iso()
     ));
     for (i, body) in rendered.iter().enumerate() {
-        let wrapped = format!("<body xmlns=\"http://www.w3.org/1999/xhtml\">{body}</body>");
+        let wrapped = format!("<body xmlns=\"http://www.w3.org/1999/xhtml\"{EPUB_NS_DECL}>{body}</body>");
         let properties = crate::epubwrite::content_properties(&wrapped);
         opf.push_str(&format!(
             "<item id=\"ch{0}\" href=\"ch{0:04}.xhtml\" media-type=\"application/xhtml+xml\"{1}/>\n",
@@ -477,9 +479,14 @@ pub fn convert(
     zip.write_all(CSS.as_bytes())?;
 
     for (i, (ch, body)) in chapters.iter().zip(&rendered).enumerate() {
+        let epub_namespace = if body.contains("epub:") {
+            EPUB_NS_DECL
+        } else {
+            ""
+        };
         let page = format!(
             "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<!DOCTYPE html>\n\
-<html xmlns=\"http://www.w3.org/1999/xhtml\" lang=\"{elang}\">\n\
+<html xmlns=\"http://www.w3.org/1999/xhtml\"{epub_namespace} lang=\"{elang}\">\n\
 <head><meta charset=\"utf-8\"/><title>{}</title>\
 <link rel=\"stylesheet\" type=\"text/css\" href=\"style.css\"/></head>\n<body>\n{}</body>\n</html>\n",
             xml_escape(&ch.title),
