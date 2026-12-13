@@ -280,7 +280,26 @@ function tooLarge() {
 
 const activeDirs = new Set();
 
-async function withWorkDir(fn) {
+/**
+ * Requests that hold a work folder: uploading, waiting for a slot, or
+ * converting. Requests that never start the converter (Markdown info) are
+ * counted apart, so they are still answered while the converter is busy.
+ */
+const openWork = { converter: 0, light: 0 };
+
+async function withWorkDir(fn, kind = "converter") {
+  // An upload takes its place here, before its body arrives. Counting only
+  // finished uploads would let any number of them fill the disk at once.
+  if (openWork[kind] >= CONCURRENCY + QUEUE_LIMIT) throw busyError();
+  openWork[kind]++;
+  try {
+    return await inWorkDir(fn);
+  } finally {
+    openWork[kind]--;
+  }
+}
+
+async function inWorkDir(fn) {
   const dir = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "bookconv-web-")));
   activeDirs.add(dir);
   try {
@@ -640,7 +659,7 @@ async function apiInfo(req, res, query, signal) {
       fields = parseInfo(result.stdout.split(inPath).join(upload.safeName));
     }
     sendJson(res, 200, { name: upload.name, format: upload.format, sizeBytes, fields, targets: TARGETS[upload.format] });
-  });
+  }, upload.format === "markdown" ? "light" : "converter");
 }
 
 /** The text in brackets after "<input> -> <output>", without the trailing timing. */

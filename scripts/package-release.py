@@ -5,9 +5,11 @@ import argparse
 import json
 import os
 from pathlib import Path
+import posixpath
 import re
 import shutil
 import subprocess
+import sys
 import tarfile
 import tempfile
 import time
@@ -24,6 +26,9 @@ def smoke_test(archive, version, binary, scratch, has_web):
     shutil.unpack_archive(archive, unpacked)
     bundle = next(unpacked.iterdir())
     executable = bundle / binary
+    for required in (binary, "LICENSE", "README.md", "THIRD-PARTY-LICENSES.txt"):
+        if not (bundle / required).is_file() or (bundle / required).stat().st_size == 0:
+            raise ValueError(f"archive is missing {required}")
     actual = subprocess.check_output([executable, "--version"], text=True).strip()
     if actual != f"bookconv {version}":
         raise ValueError(f"unexpected version: {actual}")
@@ -85,6 +90,48 @@ def smoke_web(bundle, version, scratch):
                 server.wait()
 
 
+def absolute_links(path, version, folder):
+    """A README for the archive: links to files that are not shipped point at the tagged source."""
+    base = f"https://github.com/bookconv/bookconv/blob/v{version}/"
+    shipped = ("web/README.md", "LICENSE", "README.md")
+
+    def rewrite(match):
+        target = match.group(2)
+        if re.match(r"[a-z][a-z0-9+.-]*:|#", target):
+            return match.group(0)
+        resolved = posixpath.normpath(posixpath.join(folder, target.split("#", 1)[0]))
+        if resolved in shipped:
+            return match.group(0)
+        anchor = "#" + target.split("#", 1)[1] if "#" in target else ""
+        return f"{match.group(1)}({base}{resolved}{anchor})"
+
+    return re.sub(r"(\[[^\]]*\])\(([^)\s]+)\)", rewrite, path.read_text(encoding="utf-8"))
+
+
+def copy_public(source, destination):
+    """Copy the browser files that are tracked by git, so stray local files never ship."""
+    try:
+        listed = subprocess.check_output(
+            ["git", "ls-files", "-z", "--", str(source)], cwd=ROOT, text=True, stderr=subprocess.DEVNULL
+        )
+        files = [ROOT / name for name in listed.split("\0") if name]
+    except (OSError, subprocess.CalledProcessError):
+        files = []
+    if not files:  # a source archive without git metadata
+        files = [file for file in sorted(source.rglob("*")) if file.is_file()]
+    for file in files:
+        target = destination / file.relative_to(source)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(file, target)
+
+
+def anonymous(member):
+    """Keep the builder's user name and id out of the archive."""
+    member.uid = member.gid = 0
+    member.uname = member.gname = ""
+    return member
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("platform", choices=PLATFORMS)
@@ -118,14 +165,19 @@ def main():
         bundle.mkdir()
         shutil.copy2(args.binary_dir / binary, bundle)
         shutil.copy2(ROOT / "LICENSE", bundle)
-        shutil.copy2(ROOT / "README.md", bundle)
+        # The binary links its dependencies statically, so their notices ship with it.
+        subprocess.run(
+            [sys.executable, str(ROOT / "scripts" / "third-party-licenses.py"), str(bundle / "THIRD-PARTY-LICENSES.txt")],
+            check=True,
+        )
+        (bundle / "README.md").write_text(absolute_links(ROOT / "README.md", version, ""), encoding="utf-8")
         if has_web:
             web = bundle / "web"
             web.mkdir()
             shutil.copy2(server_source, web)
-            shutil.copytree(public_source, web / "public")
+            copy_public(public_source, web / "public")
             if (ROOT / "web" / "README.md").is_file():
-                shutil.copy2(ROOT / "web" / "README.md", web)
+                (web / "README.md").write_text(absolute_links(ROOT / "web" / "README.md", version, "web/"), encoding="utf-8")
 
         candidate = scratch / (name + suffix)
         if windows:
@@ -135,7 +187,7 @@ def main():
                         package.write(file, file.relative_to(scratch))
         else:
             with tarfile.open(candidate, "w:gz") as package:
-                package.add(bundle, arcname=name)
+                package.add(bundle, arcname=name, filter=anonymous)
         if args.smoke_test:
             smoke_test(candidate, version, binary, scratch, has_web)
         os.replace(candidate, destination)
