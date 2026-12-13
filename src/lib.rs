@@ -135,13 +135,13 @@ fn convert_file_impl(
             let markdown = util::temporary_output(output)?;
             std::fs::write(markdown.path(), &export.markdown)
                 .with_context(|| format!("cannot write {}", output.display()))?;
-            if !export.images.is_empty() {
+            if !export.images.is_empty() || !export.fonts.is_empty() {
                 let dir = output.with_file_name(&images_dir);
                 std::fs::create_dir_all(&dir)
                     .with_context(|| format!("cannot create {}", dir.display()))?;
-                for (name, bytes) in &export.images {
+                for (name, bytes) in export.images.iter().chain(&export.fonts) {
                     std::fs::write(dir.join(name), bytes)
-                        .with_context(|| format!("cannot write image {name}"))?;
+                        .with_context(|| format!("cannot write asset {name}"))?;
                 }
             }
             markdown.persist(output).with_context(|| format!("cannot write {}", output.display()))?;

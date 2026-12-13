@@ -1,5 +1,7 @@
 //! Markdown to EPUB 3 writer.
 
+mod fonts;
+
 use crate::mdexport::writing;
 use crate::mobi::xhtml::{legacy_html_tag, markdown_body_xhtml};
 use crate::util::{content_uuid, page_progression, text_direction, utc_now_iso, xml_escape};
@@ -107,12 +109,14 @@ fn front_matter(md: &str) -> (HashMap<String, Vec<String>>, &str) {
 enum LayoutChange {
     Direction(Option<&'static str>),
     Writing(writing::Layout),
+    Family(usize),
 }
 
 #[derive(Default)]
 struct LayoutScope {
     direction: Option<&'static str>,
     writing: writing::Layout,
+    family: usize,
 }
 
 impl LayoutScope {
@@ -120,11 +124,15 @@ impl LayoutScope {
         match change {
             LayoutChange::Direction(value) => self.direction = value,
             LayoutChange::Writing(value) => self.writing = value,
+            LayoutChange::Family(value) => self.family = value,
         }
     }
 
     fn open(&self) -> Option<Event<'static>> {
         let mut attributes = String::new();
+        if self.family != 0 {
+            attributes.push_str(&format!(" class=\"bookconv-font-{}\"", self.family));
+        }
         if let Some(direction) = self.direction {
             attributes.push_str(&format!(" dir=\"{direction}\""));
         }
@@ -152,6 +160,7 @@ fn layout_change(event: &Event<'_>) -> Option<LayoutChange> {
         "dir" if value == "default" => Some(LayoutChange::Direction(None)),
         "dir" => text_direction(value).map(|dir| LayoutChange::Direction(Some(dir))),
         "writing" => Some(LayoutChange::Writing(writing::inline(value))),
+        "font-family" => value.parse().ok().map(LayoutChange::Family),
         _ => None,
     }
 }
@@ -430,7 +439,8 @@ pub(crate) fn convert_impl(
     let mut layout = LayoutScope::default();
     let mut layout_open = false;
     let mut depth = 0usize;
-    let has_layout = text.contains("<!-- bookconv:dir=") || text.contains("<!-- bookconv:writing=");
+    let has_layout = ["dir", "writing", "font-family"]
+        .iter().any(|key| text.contains(&format!("<!-- bookconv:{key}=")));
     let events = events.into_iter().enumerate().flat_map(|(index, event)| {
         if has_layout && !html_block_boundary(&event) {
             if depth == 0 {
@@ -531,6 +541,17 @@ pub(crate) fn convert_impl(
         !blocked_upload_reference,
         "This Markdown file refers to image files on this computer. The web app converts the text only; use the bookconv command line to include local images."
     );
+    let (font_css, font_files) = if uploaded_markdown {
+        // Browser uploads contain a single file and cannot resolve local companions.
+        (String::new(), Vec::new())
+    } else {
+        let front_sequence = |key| fm.get(key).map(Vec::as_slice).unwrap_or_default();
+        fonts::restore(
+            base_dir,
+            front_sequence("font-faces"),
+            front_sequence("font-families"),
+        )
+    };
     let mut file = crate::util::temporary_output(out)?;
     let mut zip = ZipWriter::new(file.as_file_mut());
     let stored = SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
@@ -594,6 +615,12 @@ pub(crate) fn convert_impl(
             } else {
                 format!(" properties=\"{}\"", properties.join(" "))
             }
+        ));
+    }
+    for (index, font) in font_files.iter().enumerate() {
+        opf.push_str(&format!(
+            "<item id=\"font-{}\" href=\"{}\" media-type=\"{}\"/>\n",
+            index + 1, font.path, font.media_type,
         ));
     }
     for (i, (name, mt, _)) in images.iter().enumerate() {
@@ -671,6 +698,7 @@ pub(crate) fn convert_impl(
     zip.write_all(ncx.as_bytes())?;
     zip.start_file("OEBPS/style.css", deflated)?;
     zip.write_all(CSS.as_bytes())?;
+    zip.write_all(font_css.as_bytes())?;
 
     for (i, (ch, body)) in chapters.iter().zip(&rendered).enumerate() {
         let epub_namespace = if body.contains("epub:") {
@@ -694,6 +722,10 @@ pub(crate) fn convert_impl(
         let compression = if *media == "image/svg+xml" { deflated } else { stored };
         zip.start_file(format!("OEBPS/{name}"), compression)?;
         zip.write_all(bytes)?;
+    }
+    for font in font_files {
+        zip.start_file(format!("OEBPS/{}", font.path), deflated)?;
+        zip.write_all(&font.bytes)?;
     }
     zip.finish()?;
     file.persist(out).with_context(|| format!("cannot write {}", out.display()))?;

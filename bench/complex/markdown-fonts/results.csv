@@ -1,0 +1,17 @@
+input,measure,expected,bookconv,calibre,baseline,bookconv-repeat
+wasteland-otf.epub,font bytes,3,3,0,0,3
+wasteland-otf.epub,bold OldStandardTT-Bold,1,1,0,0,1
+wasteland-otf.epub,regular OldStandardTT-Regular,1,1,0,0,1
+wasteland-otf.epub,italic OldStandardTT-Italic,1,1,0,0,1
+wasteland-otf-obf.epub,font bytes,3,3,0,0,3
+wasteland-otf-obf.epub,bold OldStandardTT-Bold,1,1,0,0,1
+wasteland-otf-obf.epub,regular OldStandardTT-Regular,1,1,0,0,1
+wasteland-otf-obf.epub,italic OldStandardTT-Italic,1,1,0,0,1
+wasteland-woff.epub,font bytes,3,3,0,0,3
+wasteland-woff.epub,bold OldStandardTT-Bold,1,1,0,0,1
+wasteland-woff.epub,regular OldStandardTT-Regular,1,1,0,0,1
+wasteland-woff.epub,italic OldStandardTT-Italic,1,1,0,0,1
+wasteland-woff-obf.epub,font bytes,3,3,0,0,3
+wasteland-woff-obf.epub,bold OldStandardTT-Bold,1,1,0,0,1
+wasteland-woff-obf.epub,regular OldStandardTT-Regular,1,1,0,0,1
+wasteland-woff-obf.epub,italic OldStandardTT-Italic,1,1,0,0,1

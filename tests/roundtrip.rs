@@ -50,6 +50,48 @@ fn markdown_to_epub_and_back() {
 }
 
 #[test]
+fn markdown_font_companions_are_available_only_to_local_conversion() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("notes.md");
+    let companions = dir.path().join("notes_images");
+    std::fs::create_dir(&companions).unwrap();
+    std::fs::write(
+        companions.join("bookconv-font-0001.ttf"),
+        include_bytes!("fixtures/bookconv-fixture.ttf"),
+    )
+    .unwrap();
+    std::fs::write(
+        &source,
+        r#"---
+title: Notes
+font-faces:
+  - '@font-face{font-family:Fixture;src:url(notes_images/bookconv-font-0001.ttf)}'
+font-families:
+  - Fixture, serif
+---
+
+<!-- bookconv:font-family=1 -->
+
+# Reading notes
+"#,
+    )
+    .unwrap();
+
+    let local = dir.path().join("local.epub");
+    let uploaded = dir.path().join("uploaded.epub");
+    let options = Options::default();
+    convert_file(&source, &local, &options).unwrap();
+    bookconv::convert_uploaded_markdown(&source, &uploaded, &options).unwrap();
+
+    let local = Book::open(&local).unwrap();
+    let uploaded = Book::open(&uploaded).unwrap();
+    assert!(local.manifest.iter().any(|entry| entry.path.ends_with("/font0001.ttf")));
+    assert!(!uploaded.manifest.iter().any(|entry| entry.path.ends_with(".ttf")));
+    assert_eq!(uploaded.title.as_deref(), Some("Notes"));
+    assert_eq!(uploaded.spine.len(), 1);
+}
+
+#[test]
 fn markdown_chapters_share_references_and_footnotes() {
     use std::io::Read;
 
