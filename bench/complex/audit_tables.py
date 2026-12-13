@@ -31,19 +31,20 @@ def table_shape(table):
     )
 
 
-def table_image_sources(table):
-    stack = list(table)
+def cell_images(container):
+    stack = list(reversed(container))
     while stack:
         child = stack.pop()
         if child.tag == XHTML + "img":
-            yield child.get("src", "")
+            yield child
         if child.tag != XHTML + "table":
-            stack.extend(child)
+            stack.extend(reversed(child))
 
 
 def inspect(epub):
     shapes = Counter()
     images = Counter()
+    illustrated = Counter()
     metrics = Counter()
     with ZipFile(epub) as archive:
         names = set(archive.namelist())
@@ -52,6 +53,17 @@ def inspect(epub):
         opf = ElementTree.fromstring(archive.read(opf_path))
         items = {item.get("id"): item for item in opf.findall("./{*}manifest/{*}item")}
         image_hashes = {}
+        def image_hash(document, src):
+            path = urlsplit(src)
+            if path.scheme or path.netloc or not path.path:
+                return None
+            target = posixpath.normpath(posixpath.join(
+                posixpath.dirname(document), unquote(path.path)
+            ))
+            if target not in image_hashes:
+                image_hashes[target] = hashlib.sha256(archive.read(target)).hexdigest() if target in names else None
+            return image_hashes[target]
+
         for item in opf.findall("./{*}spine/{*}itemref"):
             entry = items[item.get("idref")]
             if entry.get("media-type") != "application/xhtml+xml":
@@ -70,19 +82,28 @@ def inspect(epub):
                 shape = table_shape(table)
                 if any(col != "1" or row != "1" for cells in shape for _, col, row in cells):
                     shapes[shape] += 1
-                for src in table_image_sources(table):
+                has_packaged_image = False
+                for image in cell_images(table):
+                    src = image.get("src", "")
                     path = urlsplit(src)
                     if path.scheme or path.netloc or not path.path:
                         continue
                     metrics["local_table_images"] += 1
-                    target = posixpath.normpath(posixpath.join(
-                        posixpath.dirname(document), unquote(path.path)
-                    ))
-                    if target in names:
-                        if target not in image_hashes:
-                            image_hashes[target] = hashlib.sha256(archive.read(target)).hexdigest()
-                        images[image_hashes[target]] += 1
-    return shapes, images, metrics
+                    if digest := image_hash(document, src):
+                        images[digest] += 1
+                        has_packaged_image = True
+                if not has_packaged_image:
+                    continue
+                grid = tuple(
+                    tuple((" ".join("".join(cell.itertext()).split()), tuple(
+                        (image_hash(document, image.get("src", "")), image.get("alt", ""))
+                        for image in cell_images(cell)
+                    )) for cell in row if cell.tag in (XHTML + "td", XHTML + "th"))
+                    for row in rows(table)
+                )
+                if any(digest for row in grid for _, refs in row for digest, _ in refs):
+                    illustrated[(shape, grid)] += 1
+    return shapes, images, metrics, illustrated
 
 
 def main():
@@ -94,17 +115,18 @@ def main():
     output = csv.writer(sys.stdout, lineterminator="\n")
     output.writerow(("file", "status", "source_spanning_tables", "matched_spanning_tables",
                      "source_packaged_table_images", "converted_packaged_table_images",
-                     "matched_table_images_by_bytes",
+                     "matched_table_images_by_bytes", "source_illustrated_grids", "matched_illustrated_grids",
                      *(f"{mode}_{field}" for mode in ("source", "output") for field in fields)))
     for source in sorted(args.source.glob("*.epub")):
-        original_shapes, original_images, original_counts = inspect(source)
+        original_shapes, original_images, original_counts, original_grids = inspect(source)
         target = args.converted / source.name
         if not target.is_file():
             output.writerow((source.name, "missing"))
             continue
-        shapes, images, converted_counts = inspect(target)
+        shapes, images, converted_counts, grids = inspect(target)
         output.writerow((source.name, "ok", original_shapes.total(), (original_shapes & shapes).total(),
                          original_images.total(), images.total(), (original_images & images).total(),
+                         original_grids.total(), (original_grids & grids).total(),
                          *(counts[field] for counts in (original_counts, converted_counts)
                            for field in fields)))
 
