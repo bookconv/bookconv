@@ -31,6 +31,27 @@ The audit used `mobitool` from libmobi 0.12 at commit `906274205c11944b628da1c55
 
 For Gutenberg title 1012, Calibre and Bookconv both read the Bookconv MOBI. Calibre inferred four entries on EPUB reimport. Libmobi and Bookconv read all 105 entries from the native index. The Bookconv reimport passed EPUBCheck 5.4.0 with zero errors or warnings.
 
+## Print-page navigation
+
+The MOBI writer stores EPUB print labels with offsets into the decompressed legacy HTML stream. It reads EPUB 3 page lists, EPUB 2 NCX page targets, and labelled chapter markers when there is no declared list. It resolves supported EPUB CFIs before rendering. [Kindle PAGE record format](https://wiki.mobileread.com/wiki/APNX#An_example)
+
+| Source EPUBs | Source print pages | Matching Bookconv page entries | Calibre 9.20.0 PAGE entries |
+| --- | ---: | ---: | ---: |
+| 69 Gutenberg EPUB 2 books with NCX page lists | 15,422 | 15,422 | 0 |
+| Four complex EPUBs | 269 | 269 | 0 |
+| Total | 15,691 | 15,691 | 0 |
+
+Both tools completed all 73 exports. KindleUnpack decoded the PAGE labels and decompressed the MOBI text. The audit matched text on both sides of 15,684 fragment destinations. A separate comparison verified the seven Georgia CFI destinations at their exact character boundaries after reimport. Bookconv recovered the complete ordered page list with resolving targets on all 73 EPUB round trips. These tests cover embedded records and file round trips. Kindle device display was outside the test. [Per-file results](page-maps/pages.csv) · [CFI text boundaries](page-maps/cfi.csv) · [Pinned inputs and versions](page-maps/run.json)
+
+EPUBCheck 5.4.0 passed 50 of the 73 reimports. The other 23 reported the same XHTML content-model diagnostics on both builds, including the same count of affected locations. The PAGE feature added zero diagnostics in this comparison. The 231 Gutenberg books without page maps produced identical MOBI files. All 304 AZW3 exports stayed byte-identical, and all 710 Kindle reimports matched after normalizing the package modification timestamp. [EPUBCheck comparison](page-maps/epubcheck.csv) · [AZW3 regression](page-maps/azw3-regression.csv) · [Kindle reimport regression](page-maps/kindle-regression.csv)
+
+Export each input with Bookconv and with Calibre using `--mobi-file-type old --no-inline-toc`. Run the audit against both MOBI files. [Pinned KindleUnpack revision](https://github.com/kevinhendricks/KindleUnpack/tree/bf0ca6ece4e73494625e7950be3e259b6260774c)
+
+```sh
+python3 -B bench/complex/audit_mobi_pages.py INPUT.epub BOOKCONV.mobi CALIBRE.mobi \
+  --kindleunpack /path/to/KindleUnpack
+```
+
 ## Reproduce
 
 Restore the pinned EPUBs and use the Python dependencies listed in the fidelity guide. Build `mobitool` from the revision above. [Fidelity audit dependencies](../FIDELITY.md#reproduce)

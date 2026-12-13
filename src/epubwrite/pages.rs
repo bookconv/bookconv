@@ -15,7 +15,7 @@ const FRAGMENT: &AsciiSet = &NON_ALPHANUMERIC
     .remove(b'_')
     .remove(b'~');
 
-pub(super) struct Pages<'a> {
+pub(crate) struct Pages<'a> {
     pub xhtml: Cow<'a, str>,
     pub links: Vec<(String, String)>,
 }
@@ -145,16 +145,17 @@ fn label(node: Node<'_, '_>) -> String {
     normalized(text)
 }
 
-pub(super) fn collect(part: &Part) -> Pages<'_> {
+pub(crate) fn collect<'a>(path: &str, xhtml: &'a str) -> Pages<'a> {
     let mut result = Pages {
-        xhtml: Cow::Borrowed(&part.xhtml),
+        xhtml: Cow::Borrowed(xhtml),
         links: Vec::new(),
     };
-    if !part.xhtml.contains("pagebreak") {
+    if !xhtml.contains("pagebreak") {
         return result;
     }
-    let xhtml = part.xhtml.trim_start_matches('\u{feff}');
-    let prefix = part.xhtml.len() - xhtml.len();
+    let original = xhtml;
+    let xhtml = original.trim_start_matches('\u{feff}');
+    let prefix = original.len() - xhtml.len();
     let Ok(tree) = parse_xml(xhtml) else {
         return result;
     };
@@ -210,17 +211,17 @@ pub(super) fn collect(part: &Part) -> Pages<'_> {
         let encoded = utf8_percent_encode(&fragment, FRAGMENT);
         result
             .links
-            .push((label, format!("{}#{encoded}", part.name)));
+            .push((label, format!("{}#{encoded}", path)));
     }
     if !edits.is_empty() {
-        let mut rewritten = String::with_capacity(part.xhtml.len());
+        let mut rewritten = String::with_capacity(original.len());
         let mut from = 0;
         for (to, attr) in edits {
-            rewritten.push_str(&part.xhtml[from..to]);
+            rewritten.push_str(&original[from..to]);
             rewritten.push_str(&attr);
             from = to;
         }
-        rewritten.push_str(&part.xhtml[from..]);
+        rewritten.push_str(&original[from..]);
         result.xhtml = Cow::Owned(rewritten);
     }
     result

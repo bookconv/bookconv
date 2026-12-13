@@ -1,0 +1,27 @@
+{
+  "route": "EPUB to legacy MOBI",
+  "baseline_source_commit": "870b6e208f004c76c8a08d9e5803ebcd0d9bb3d1",
+  "baseline_sha256": "cdddff7d2c0285fb8dbf14d71b55692984d3c4b56c211f902d028151512d0792",
+  "candidate_sha256": "e67bee14de6ab21cb5057bcc8b75d19101a93f3c56b9f82b8847be474ee2703b",
+  "calibre_version": "ebook-convert (calibre 9.20.0)",
+  "calibre_sha256": "c6710891e5a2806300d398c0c4b7fba3724dacb521f06e07fa75b8c7bc13a195",
+  "kindleunpack_commit": "bf0ca6ece4e73494625e7950be3e259b6260774c",
+  "epubcheck_version": "5.4.0",
+  "bookconv_arguments": [
+    "convert",
+    "INPUT.epub",
+    "OUTPUT.mobi"
+  ],
+  "calibre_arguments": [
+    "INPUT.epub",
+    "OUTPUT.mobi",
+    "--mobi-file-type",
+    "old",
+    "--no-inline-toc"
+  ],
+  "gutenberg_inputs": 300,
+  "complex_inputs": 4,
+  "paired_mobi_exports": 73,
+  "regression_kindle_inputs": 710,
+  "regression_azw3_exports": 304
+}
