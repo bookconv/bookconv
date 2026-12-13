@@ -1,8 +1,8 @@
 use bookconv::{convert_file, md2epub::Options, mobi};
 use roxmltree::{Document, ParsingOptions};
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::Path;
-use zip::{write::SimpleFileOptions, ZipWriter};
+use zip::{write::SimpleFileOptions, ZipArchive, ZipWriter};
 
 const PNG: &[u8] = include_bytes!("fixtures/html-survey/illustrations/river.png");
 
@@ -181,7 +181,7 @@ fn kindle_exports_keep_raster_spine_pages_and_their_navigation() {
       <item id="image" href="art/caf%C3%A9%20map.png" media-type="image/png" properties="cover-image"/>
       <item id="text" href="text.xhtml" media-type="application/xhtml+xml"/>
       <item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>
-      </manifest><spine><itemref idref="image"/><itemref idref="text"/><itemref idref="image"/></spine></package>"#;
+      </manifest><spine page-progression-direction="rtl"><itemref idref="image"/><itemref idref="text"/><itemref idref="image"/></spine></package>"#;
     let text = br#"<html xmlns="http://www.w3.org/1999/xhtml"><head><title>Caption</title></head><body><p><a href="art/caf%C3%A9%20map.png">See the original image</a></p></body></html>"#;
     let nav = br#"<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><head><title>Contents</title></head><body>
       <nav epub:type="toc"><ol><li><a href="art/caf%C3%A9%20map.png">Map</a></li><li><a href="text.xhtml">Caption</a></li></ol></nav>
@@ -222,5 +222,13 @@ fn kindle_exports_keep_raster_spine_pages_and_their_navigation() {
         assert!(parse_chapter(&book.parts[0].xhtml).descendants().any(|node| {
             node.attribute("role") == Some("doc-pagebreak") && node.attribute("aria-label") == Some("1")
         }), "{extension}");
+        let rebuilt = dir.path().join(format!("rebuilt-{extension}.epub"));
+        convert_file(&output, &rebuilt, &Options::default()).unwrap();
+        let mut package = String::new();
+        ZipArchive::new(std::fs::File::open(rebuilt).unwrap()).unwrap()
+            .by_name("OEBPS/content.opf").unwrap().read_to_string(&mut package).unwrap();
+        let opf = Document::parse(&package).unwrap();
+        let spine = opf.descendants().find(|node| node.has_tag_name("spine")).unwrap();
+        assert_eq!(spine.attribute("page-progression-direction"), Some("rtl"), "{extension}");
     }
 }

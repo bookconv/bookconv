@@ -14,6 +14,7 @@ mod repair;
 pub(crate) mod xhtml;
 
 use crate::publication::{Publication, Resource};
+use crate::util::page_progression;
 use anyhow::{anyhow, bail, Context, Result};
 use image::codecs::{bmp::BmpDecoder, png::PngEncoder};
 use image::{ImageDecoder, ImageEncoder};
@@ -21,6 +22,8 @@ use std::io::Cursor;
 use std::path::Path;
 
 pub(crate) const NONE: u32 = 0xffff_ffff;
+pub(crate) const EXTH_PAGE_PROGRESSION: u32 = 527;
+const EXTH_PRIMARY_WRITING_MODE: u32 = 525;
 
 pub(crate) fn u16be(d: &[u8], o: usize) -> Result<u16> {
     d.get(o..o.wrapping_add(2))
@@ -737,6 +740,21 @@ pub(crate) fn first_resource(c: &Container, main: &Header, kf8: Option<&Header>)
         .unwrap_or(c.count())
 }
 
+fn kindle_page_progression(main: &Header, selected: &Header) -> Option<&'static str> {
+    [selected, main]
+        .into_iter()
+        .flat_map(|header| header.exth_strings(EXTH_PAGE_PROGRESSION))
+        .find_map(|value| page_progression(&value))
+        .or_else(|| {
+            // Older files can signal right-to-left page turns with a writing mode.
+            [selected, main]
+                .into_iter()
+                .flat_map(|header| header.exth_strings(EXTH_PRIMARY_WRITING_MODE))
+                .any(|mode| matches!(mode.as_str(), "horizontal-rl" | "vertical-rl"))
+                .then_some("rtl")
+        })
+}
+
 pub(crate) fn metadata(main: &Header, h: &Header) -> (String, Vec<String>, String, Option<String>) {
     let title = if h.title.is_empty() { main.title.clone() } else { h.title.clone() };
     let mut authors = h.exth_strings(100);
@@ -793,6 +811,21 @@ mod resource_tests {
             title: String::new(),
             exth: cover.map(|c| (201, c.to_be_bytes().to_vec())).into_iter().collect(),
         }
+    }
+
+    #[test]
+    fn explicit_kindle_spine_direction_takes_precedence_over_writing_mode() {
+        let mut main = header(0, 2, None);
+        let mut selected = header(8, 2, None);
+        assert_eq!(kindle_page_progression(&main, &selected), None);
+        selected.exth.push((EXTH_PRIMARY_WRITING_MODE, b"vertical-rl".to_vec()));
+        assert_eq!(kindle_page_progression(&main, &selected), Some("rtl"));
+        main.exth.push((EXTH_PAGE_PROGRESSION, b"ltr".to_vec()));
+        assert_eq!(kindle_page_progression(&main, &selected), Some("ltr"));
+        selected.exth.push((EXTH_PAGE_PROGRESSION, b"unknown".to_vec()));
+        assert_eq!(kindle_page_progression(&main, &selected), Some("ltr"));
+        selected.exth.last_mut().unwrap().1 = b"default".to_vec();
+        assert_eq!(kindle_page_progression(&main, &selected), Some("default"));
     }
 
     fn media_record(magic: &[u8], payload: &[u8]) -> Vec<u8> {

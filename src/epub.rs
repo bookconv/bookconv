@@ -97,7 +97,7 @@ pub struct Book {
     pub manifest: Vec<ManifestItem>,
     /// Indices into `manifest`, in reading order.
     pub spine: Vec<usize>,
-    page_progression: Option<&'static str>,
+    pub(crate) page_progression: Option<&'static str>,
     navigation: Option<String>,
     ncx: Option<String>,
     pub(crate) package_path: String,

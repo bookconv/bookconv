@@ -451,6 +451,9 @@ fn metadata(
     if let Some(id) = &book.identifier {
         metadata.push((113, id.as_bytes().to_vec()));
     }
+    if let Some(direction) = book.page_progression {
+        metadata.push((crate::mobi::EXTH_PAGE_PROGRESSION as usize, direction.as_bytes().to_vec()));
+    }
     for (kind, local) in [
         (101, "publisher"),
         (103, "description"),

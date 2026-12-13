@@ -122,6 +122,28 @@ python3 -B bench/complex/audit_kindle_binary_pages.py INPUTS --prepare-from LIBM
 python3 -B bench/complex/audit_kindle_binary_pages.py INPUTS BOOKCONV_OUTPUTS CALIBRE_OUTPUTS
 ```
 
+### Kindle page progression
+
+Ten of the 347 available source EPUBs explicitly declare right-to-left page turns. Bookconv carries that declaration into the native Kindle metadata and restores it on reimport. On import it also recognizes older Kindle writing-mode metadata that signals right-to-left page turns. The audit reads the source and rebuilt EPUB spines and uses KindleUnpack to inspect the Kindle header. [EPUB spine direction](https://www.w3.org/TR/epub-33/#attrdef-spine-page-progression-direction) · [Pinned KindleUnpack decoder](https://github.com/kevinhendricks/KindleUnpack/blob/bf0ca6ece4e73494625e7950be3e259b6260774c/lib/mobi_header.py)
+
+| Route | Bookconv exports | Bookconv native RTL | Bookconv rebuilt EPUB RTL | Calibre 9.20.0 exports | Calibre native RTL | Calibre rebuilt EPUB RTL |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Legacy MOBI | 10/10 | 10/10 | 10/10 | 9/10 | 0/9 | 2/9 |
+| AZW3 | 10/10 | 10/10 | 10/10 | 9/10 | 9/9 | 9/9 |
+
+The previous Bookconv build (`9e0c2a3`) wrote no page-turn declaration in either format. Calibre returned an empty-spine error on the raster-spine `haruko-jpeg.epub` in both formats. EPUBCheck 5.4.0 reported zero errors and warnings on all ten Bookconv MOBI round trips and eight of the ten AZW3 round trips. The Japanese scroll sample still has unresolved relative web links after conversion, and the `israelsailing` AZW3 round trip still has a missing font reference. Both produced identical EPUBCheck diagnostics before and after the direction change. [Per-file input hashes, metadata, exit codes, and EPUBCheck counts](results/kindle-page-progression.csv)
+
+Both export formats were byte identical to the previous build for all 337 source EPUBs without a declared direction. On 710 hash-verified Kindle inputs, the only change after normalizing the EPUB modification timestamp was the addition of `rtl` to 16 complex KF8 and combo package spines.
+
+To reproduce, repeat the commands with the source and route in each CSV row. For Calibre, use `--no-inline-toc` on both Kindle exports, adding `--mobi-file-type old` for legacy MOBI. Reimport with `--epub-version 3 --flow-size 0`.
+
+```sh
+bookconv convert INPUT.epub OUTPUT.azw3
+bookconv convert OUTPUT.azw3 REBUILT.epub
+python3 -B bench/complex/audit_kindle_direction.py INPUT.epub OUTPUT.azw3 REBUILT.epub \
+  --kindleunpack /path/to/KindleUnpack
+```
+
 ### Tables through Markdown
 
 Bookconv uses pipe tables for simple grids with a single header row. It keeps HTML for features that pipe tables cannot represent, including merged cells, captions, row headers and complex cells in data tables. A link to a table row stays on that row. The EPUB writer packages images inside HTML tables alongside images written with ordinary Markdown syntax.

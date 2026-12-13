@@ -495,6 +495,7 @@ pub fn read(input: &Path, opts: &Options) -> Result<Publication> {
                     .collect::<Vec<_>>()
             })
             .collect(),
+        ..PublicationMetadata::default()
     };
 
     let mut renderer = Renderer {
