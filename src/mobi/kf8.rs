@@ -3,6 +3,7 @@
 
 use super::index::{place_unlinked, read_index, toc_order};
 use super::{kf8_resources, metadata, raw_text, u32be, Container, Header, NONE};
+use crate::media_overlays;
 use crate::publication::{Part, Publication, Style, TocEntry};
 use crate::util::xml_escape;
 use anyhow::Result;
@@ -783,7 +784,7 @@ pub(super) fn build(c: &Container, main: &Header, h: &Header) -> Result<Publicat
     let caption_types: Vec<_> = decoded_flows.iter().map(|flow| caption_type(flow)).collect();
     // Caption cue text is opaque, including strings that resemble Kindle links.
     let other_flows = decoded_flows.iter().zip(&caption_types)
-        .filter_map(|(flow, caption)| caption.is_none().then_some(flow));
+        .filter_map(|(flow, caption)| (caption.is_none() && !media_overlays::is_private_flow(flow)).then_some(flow));
     for text in decoded_parts.iter().chain(other_flows) {
         for m in flow_re.captures_iter(text) {
             let i = b32(&m[1]);
@@ -798,7 +799,7 @@ pub(super) fn build(c: &Container, main: &Header, h: &Header) -> Result<Publicat
         }
     }
     let flow_name = |i: usize| -> Option<String> {
-        if i == 0 || i >= flows.len() {
+        if i == 0 || i >= flows.len() || media_overlays::is_private_flow(&decoded_flows[i - 1]) {
             return None;
         }
         let ext = flow_ext[i].or(caption_types[i - 1]).unwrap_or_else(|| {
@@ -951,9 +952,16 @@ pub(super) fn build(c: &Container, main: &Header, h: &Header) -> Result<Publicat
         }
     }
 
+    let media_overlays = decoded_flows
+        .iter()
+        .find(|flow| media_overlays::is_private_flow(flow))
+        .and_then(|flow| media_overlays::decode(flow, &out_parts, &res.names, &res.items))
+        .unwrap_or_default();
+
     Ok(Publication {
         metadata: crate::publication::PublicationMetadata {
             page_progression: super::kindle_page_progression(main, h),
+            media_overlays,
             ..Default::default()
         },
         title,

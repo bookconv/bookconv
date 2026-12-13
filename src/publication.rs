@@ -28,12 +28,30 @@ pub struct TocEntry {
 }
 
 #[derive(Default)]
+pub struct MediaOverlays {
+    pub documents: Vec<Overlay>,
+    pub metadata: Vec<OverlayMetadata>,
+}
+
+pub struct Overlay {
+    pub chapters: Vec<usize>,
+    pub smil: String,
+}
+
+pub struct OverlayMetadata {
+    pub property: String,
+    pub refines: Option<usize>,
+    pub value: String,
+}
+
+#[derive(Default)]
 pub struct PublicationMetadata {
     pub translators: Vec<String>,
     pub publisher: Option<String>,
     pub description: Option<String>,
     pub subjects: Vec<String>,
     pub page_progression: Option<&'static str>,
+    pub media_overlays: MediaOverlays,
 }
 
 pub struct Publication {
