@@ -39,11 +39,61 @@ fn finds_raster_in_an_image_only_svg_wrapper() {
     assert!(raster_wrapper(&svg.replace("</svg>", "<rect/></svg>")).is_none());
 }
 
-fn find(hay: &[u8], needle: u8, from: usize) -> Option<usize> {
-    hay.get(from..)?
-        .iter()
-        .position(|&b| b == needle)
-        .map(|p| p + from)
+/// Deepest element nesting the XML parser is given; it recurses once per level.
+/// Real books stay under a tenth of this.
+const MAX_NESTING: usize = 256;
+
+/// How deeply elements nest in `markup`, never less than an XML parser would
+/// find. Tags inside a DOCTYPE count, so markup held in entities is included.
+fn nesting(markup: &[u8]) -> usize {
+    let skip = |from: usize, end: &[u8]| {
+        markup[from..]
+            .windows(end.len())
+            .position(|window| window == end)
+            .map_or(markup.len(), |at| from + at + end.len())
+    };
+    let (mut depth, mut deepest) = (0usize, 0usize);
+    let mut i = 0;
+    while let Some(lt) = markup[i..].iter().position(|&b| b == b'<').map(|at| i + at) {
+        let rest = &markup[lt..];
+        i = if rest.starts_with(b"<!--") {
+            skip(lt + 4, b"-->")
+        } else if rest.starts_with(b"<![CDATA[") {
+            skip(lt + 9, b"]]>")
+        } else if rest.starts_with(b"<?") {
+            skip(lt + 2, b"?>")
+        } else if rest.starts_with(b"</") {
+            depth = depth.saturating_sub(1);
+            lt + 2
+        } else if rest
+            .get(1)
+            .is_some_and(|&b| b.is_ascii_alphabetic() || b == b'_' || b == b':' || b >= 0x80)
+        {
+            let mut quote = None;
+            let end = rest.iter().position(|&b| match quote {
+                Some(open) => {
+                    if b == open {
+                        quote = None;
+                    }
+                    false
+                }
+                None if b == b'"' || b == b'\'' => {
+                    quote = Some(b);
+                    false
+                }
+                None => b == b'>',
+            });
+            let Some(end) = end else { break };
+            if rest[end - 1] != b'/' {
+                depth += 1;
+                deepest = deepest.max(depth);
+            }
+            lt + end + 1
+        } else {
+            lt + 1
+        };
+    }
+    deepest
 }
 
 /// Build one file from its skeleton and fragments.
@@ -618,12 +668,22 @@ pub(super) fn build(c: &Container, main: &Header, h: &Header) -> Result<Publicat
     let mut parts: Vec<Vec<u8>> = Vec::new();
     let mut spans: Vec<(usize, usize)> = Vec::new(); // position range of each part in flow 0
     let mut frag_rows: Vec<(usize, usize)> = Vec::new(); // (insert position, part number)
-    let skel = (h.skeleton_index != NONE)
-        .then(|| read_index(c, h.start + h.skeleton_index as usize).ok())
-        .flatten();
-    let frag = (h.fragment_index != NONE)
-        .then(|| read_index(c, h.start + h.fragment_index as usize).ok())
-        .flatten();
+    // A book that names these tables needs both: without them its files cannot be
+    // told apart, and the text would come out as one malformed document.
+    let table = |index: u32, name: &str| -> Result<Option<super::index::Index>> {
+        if index == NONE {
+            return Ok(None);
+        }
+        match read_index(c, h.start + index as usize) {
+            Ok(index) => Ok(Some(index)),
+            Err(e) => anyhow::bail!("Kindle book is corrupt ({name} table: {e})"),
+        }
+    };
+    let skel = table(h.skeleton_index, "skeleton")?;
+    let frag = table(h.fragment_index, "fragment")?;
+    if skel.is_some() != frag.is_some() {
+        anyhow::bail!("Kindle book is corrupt (skeleton or fragment table is missing)");
+    }
     if let (Some(skel), Some(frag)) = (&skel, &frag) {
         let mut fragptr = 0;
         let mut assembled = 0usize;
@@ -632,6 +692,10 @@ pub(super) fn build(c: &Container, main: &Header, h: &Header) -> Result<Publicat
         for e in &skel.entries {
             let fragcnt = e.tag(1, 0).unwrap_or(0);
             let skelpos = e.tag(6, 0).unwrap_or(0).min(text.len());
+            // Each file starts where the one before it ended.
+            if spans.last().is_some_and(|&(_, end)| skelpos < end) {
+                anyhow::bail!("Kindle book is corrupt (skeleton entries overlap)");
+            }
             let skellen = e.tag(6, 1).unwrap_or(0);
             let mut baseptr = skelpos.saturating_add(skellen).min(text.len());
             let skel = &text[skelpos..baseptr];
@@ -659,6 +723,9 @@ pub(super) fn build(c: &Container, main: &Header, h: &Header) -> Result<Publicat
             if assembled > text.len().saturating_mul(2).saturating_add(1 << 20) {
                 anyhow::bail!("Kindle book is corrupt (skeleton entries overlap)");
             }
+            if skeleton.is_empty() {
+                anyhow::bail!("Kindle book is corrupt (skeleton entry is empty)");
+            }
             spans.push((skelpos, baseptr));
             parts.push(skeleton);
         }
@@ -667,16 +734,26 @@ pub(super) fn build(c: &Container, main: &Header, h: &Header) -> Result<Publicat
         spans.push((0, text.len()));
         parts.push(text.to_vec());
     }
+    let markup = parts.iter().map(|part| part.as_slice()).chain(flows[1..].iter().copied());
+    if markup.into_iter().any(|markup| nesting(markup) > MAX_NESTING) {
+        anyhow::bail!(
+            "Kindle book cannot be converted (markup is nested more than {MAX_NESTING} elements deep)"
+        );
+    }
     let part_name = |i: usize| format!("part{:04}.xhtml", i + 1);
 
-    // Every id attribute in each part, by the position where it ends.
+    // Every id attribute in each part's body, by the position where it ends.
+    // An id in the head names an element that is never shown.
     let anchor_re =
         bytes::Regex::new(r#"<[^<>]*\sid\s*=\s*["']([^"']*)["']"#).unwrap();
+    let body_re = bytes::Regex::new(r"(?i)<body\b").unwrap();
     let anchors: Vec<Vec<(usize, String)>> = parts
         .iter()
         .map(|p| {
+            let body = body_re.find(p).map_or(0, |m| m.start());
             anchor_re
                 .captures_iter(p)
+                .filter(|m| m.get(0).unwrap().start() >= body)
                 .map(|m| {
                     (
                         m.get(0).unwrap().end(),
@@ -687,18 +764,30 @@ pub(super) fn build(c: &Container, main: &Header, h: &Header) -> Result<Publicat
         })
         .collect();
 
+    // Where each part's tags open and close, found once for a part that is linked to.
+    let brackets: Vec<std::cell::OnceCell<[Vec<usize>; 2]>> =
+        parts.iter().map(|_| Default::default()).collect();
+
     // kindle:pos:fid:X:off:Y  ->  file name plus the nearest anchor at or before the target.
     let resolve = |fid: usize, off: usize| -> String {
         let Some(&(insertpos, fpart)) = frag_rows.get(fid) else {
             return part_name(0);
         };
         let pos = insertpos.saturating_add(off);
-        let Some(pi) = spans.iter().position(|&(s, e)| pos >= s && pos < e) else {
+        // The spans are in order and do not overlap.
+        let pi = spans.partition_point(|&(_, e)| e <= pos);
+        if !spans.get(pi).is_some_and(|&(s, _)| pos >= s) {
             return part_name(fpart);
-        };
+        }
         let block = &parts[pi];
         let mut npos = (pos - spans[pi].0).min(block.len());
-        match (find(block, b'<', npos), find(block, b'>', npos)) {
+        let [opens, closes] = brackets[pi].get_or_init(|| {
+            [b'<', b'>'].map(|bracket| {
+                (0..block.len()).filter(|&i| block[i] == bracket).collect()
+            })
+        });
+        let find = |list: &[usize]| list.get(list.partition_point(|&p| p < npos)).copied();
+        match (find(opens), find(closes)) {
             (Some(l), Some(g)) if l == npos || g < l => npos = g + 1,
             (None, Some(g)) => npos = g + 1,
             _ => {}
@@ -857,41 +946,43 @@ pub(super) fn build(c: &Container, main: &Header, h: &Header) -> Result<Publicat
     // Table of contents from the NCX index.
     let mut toc = Vec::new();
     if h.ncx_index != NONE {
-        if let Ok(ncx) = read_index(c, h.start + h.ncx_index as usize) {
-            // The target of the latest entry at each depth.
-            let mut trail: Vec<String> = Vec::new();
-            let positions: Vec<Option<(usize, usize)>> = ncx
-                .entries
-                .iter()
-                .map(|e| Some((e.tag(6, 0)?, e.tag(6, 1)?)))
-                .collect();
-            for (i, depth, position) in place_unlinked(&toc_order(&ncx.entries), &positions) {
-                let e = &ncx.entries[i];
-                let label = e
-                    .tag(3, 0)
-                    .and_then(|o| ncx.ctoc.get(&o))
-                    .map(|b| String::from_utf8_lossy(b).trim().to_string())
-                    .unwrap_or_default();
-                if label.is_empty() {
-                    continue;
-                }
-                let href = match position {
-                    Some((fid, off)) => resolve(fid, off),
-                    // An unlinked label with nothing under it shares its parent's target.
-                    None if depth > 0 && trail.len() >= depth => trail[depth - 1].clone(),
-                    None => continue,
-                };
-                trail.truncate(depth);
-                while trail.len() < depth {
-                    trail.push(href.clone());
-                }
-                trail.push(href.clone());
-                toc.push(TocEntry {
-                    label,
-                    href,
-                    depth,
-                });
+        let ncx = match read_index(c, h.start + h.ncx_index as usize) {
+            Ok(ncx) => ncx,
+            Err(e) => anyhow::bail!("Kindle book is corrupt (contents table: {e})"),
+        };
+        // The target of the latest entry at each depth.
+        let mut trail: Vec<String> = Vec::new();
+        let positions: Vec<Option<(usize, usize)>> = ncx
+            .entries
+            .iter()
+            .map(|e| Some((e.tag(6, 0)?, e.tag(6, 1)?)))
+            .collect();
+        for (i, depth, position) in place_unlinked(&toc_order(&ncx.entries), &positions) {
+            let e = &ncx.entries[i];
+            let label = e
+                .tag(3, 0)
+                .and_then(|o| ncx.ctoc.get(&o))
+                .map(|b| String::from_utf8_lossy(b).trim().to_string())
+                .unwrap_or_default();
+            if label.is_empty() {
+                continue;
             }
+            let href = match position {
+                Some((fid, off)) => resolve(fid, off),
+                // An unlinked label with nothing under it shares its parent's target.
+                None if depth > 0 && trail.len() >= depth => trail[depth - 1].clone(),
+                None => continue,
+            };
+            trail.truncate(depth);
+            while trail.len() < depth {
+                trail.push(href.clone());
+            }
+            trail.push(href.clone());
+            toc.push(TocEntry {
+                label,
+                href,
+                depth,
+            });
         }
     }
 
