@@ -75,6 +75,29 @@ Bookconv reimported all 300 Bookconv AZW3 outputs as EPUB. EPUBCheck 5.4.0 repor
 
 The same build converted all 600 pinned Gutenberg Kindle files to EPUB without EPUBCheck errors or warnings. Compared with the reader in the timing build, all 600 EPUBs retained identical normalized reading-order body text and byte-identical packaged assets. Every internal body and navigation link resolved. [Kindle regression audit](kindle-regression.csv) · [Pinned Kindle inputs](../kindle-baseline/inputs.csv)
 
+### Relative web links and invalid font sources
+
+The Japanese scroll sample uses an HTML base URL for 32 relative web-link occurrences. Bookconv resolves those links while retaining in-book chapter and resource targets. The sailing sample contains four valid TrueType files and a fifth file with an invalid font header. Bookconv removes the unusable source from the CSS font list and keeps the other fallback candidates in order. [HTML base element](https://html.spec.whatwg.org/multipage/semantics.html#the-base-element) · [CSS font source lists](https://www.w3.org/TR/css-fonts-4/#src-desc)
+
+| Measure after EPUB → AZW3 → EPUB | Bookconv | Previous Bookconv (`def904a`) | Calibre 9.20.0 |
+| --- | ---: | ---: | ---: |
+| Web links with the correct destination | 32/32 | 0/32 | 0/32 |
+| Valid sailing fonts with matching raw font bytes | 4/4 | 4/4 | 4/4 |
+| EPUBs with zero errors and warnings | 2/2 | 0/2 | 1/2 |
+
+Libmobi independently recovered the 32 links and four valid fonts from the new AZW3 files. The EPUB audit uses FontTools to verify font-table checksums and reverses standard IDPF font obfuscation before comparing font hashes. The previous Bookconv EPUBCheck 5.4.0 reports contained 22 missing-resource diagnostics for the scroll and one for the sailing font. Calibre’s scroll EPUB had three errors, and its sailing EPUB generated informational diagnostics. [Per-file results and pinned source hashes](roundtrip-resources.csv)
+
+All 347 checksum-pinned EPUB inputs exported in the regression run. Outside these two repaired samples, all 345 AZW3 outputs matched the previous build byte for byte. [Per-file regression results](resource-regression.csv)
+
+Use the pinned source EPUBs, `--no-inline-toc` on Calibre’s AZW3 export, and `--epub-version 3 --flow-size 0` on its EPUB reimport. The audit requires FontTools.
+
+```sh
+bookconv convert INPUT.epub OUTPUT.azw3
+bookconv convert OUTPUT.azw3 REBUILT.epub
+python3 -B bench/azw3-export/audit_roundtrip_resources.py INPUT.epub REBUILT.epub
+java -jar /path/to/epubcheck.jar REBUILT.epub
+```
+
 ## Reproduce
 
 Restore the pinned EPUBs and build `mobitool` from the revision above. [Fidelity audit dependencies](../FIDELITY.md#reproduce)
