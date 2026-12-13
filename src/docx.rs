@@ -4,7 +4,7 @@ use crate::md2epub::Options;
 use crate::publication::{Part, Publication, Resource, Style, TocEntry};
 use crate::util::{resolve, xml_escape};
 use anyhow::{anyhow, ensure, Context, Result};
-use roxmltree::{Document, Node};
+use roxmltree::{Document, Node, ParsingOptions};
 use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::fs::File;
@@ -19,6 +19,8 @@ const STRICT_REL: &str = "http://purl.oclc.org/ooxml/officeDocument/relationship
 const MAX_XML: u64 = 32 * 1024 * 1024;
 const MAX_IMAGE: u64 = 64 * 1024 * 1024;
 const MAX_IMAGES: usize = 256 * 1024 * 1024;
+const MAX_NESTING: usize = 256;
+const MAX_NODES: u32 = 8_000_000;
 const PAGE: &str = "document.xhtml";
 const CSS: &str = "img{max-width:100%;height:auto}table{border-collapse:collapse}td,th{border:1px solid;padding:.3em}p,li{white-space:pre-wrap}";
 
@@ -68,7 +70,7 @@ fn read_part(zip: &mut ZipArchive<File>, path: &str, limit: u64) -> Result<Optio
 fn xml_part(zip: &mut ZipArchive<File>, path: &str) -> Result<Option<String>> {
     read_part(zip, path, MAX_XML)?
         .map(|bytes| {
-            if let Some((little, body)) = bytes
+            let text = if let Some((little, body)) = bytes
                 .strip_prefix(&[0xff, 0xfe])
                 .map(|b| (true, b))
                 .or_else(|| bytes.strip_prefix(&[0xfe, 0xff]).map(|b| (false, b)))
@@ -90,9 +92,24 @@ fn xml_part(zip: &mut ZipArchive<File>, path: &str) -> Result<Option<String>> {
             } else {
                 String::from_utf8(bytes)
                     .with_context(|| format!("invalid UTF-8 in DOCX part {path}"))
-            }
+            }?;
+            ensure!(
+                crate::plain::xml_nesting(&text).is_none_or(|depth| depth <= MAX_NESTING),
+                "DOCX part nests its XML too deeply: {path}"
+            );
+            Ok(text)
         })
         .transpose()
+}
+
+fn parse_xml<'a>(xml: &'a str, nodes: &mut u32) -> Result<Document<'a>, roxmltree::Error> {
+    let options = ParsingOptions {
+        nodes_limit: *nodes,
+        ..ParsingOptions::default()
+    };
+    let document = Document::parse_with_options(xml, options)?;
+    *nodes -= document.descendants().count() as u32;
+    Ok(document)
 }
 
 #[derive(Default)]
@@ -104,7 +121,7 @@ struct Relationship {
 
 type Relations = HashMap<String, Relationship>;
 
-fn relations(zip: &mut ZipArchive<File>, owner: &str) -> Result<Relations> {
+fn relations(zip: &mut ZipArchive<File>, owner: &str, nodes: &mut u32) -> Result<Relations> {
     let path = if let Some((directory, file)) = owner.rsplit_once('/') {
         format!("{directory}/_rels/{file}.rels")
     } else {
@@ -114,7 +131,7 @@ fn relations(zip: &mut ZipArchive<File>, owner: &str) -> Result<Relations> {
         return Ok(Relations::new());
     };
     let doc =
-        Document::parse(&xml).with_context(|| format!("invalid DOCX relationships: {path}"))?;
+        parse_xml(&xml, nodes).with_context(|| format!("invalid DOCX relationships: {path}"))?;
     Ok(doc
         .root_element()
         .children()
@@ -961,43 +978,48 @@ fn allowed_link(url: &str) -> bool {
         })
 }
 
-fn parse<'a>(text: &'a Option<String>, name: &str) -> Result<Option<Document<'a>>> {
+fn parse<'a>(
+    text: &'a Option<String>,
+    name: &str,
+    nodes: &mut u32,
+) -> Result<Option<Document<'a>>> {
     text.as_deref()
-        .map(|xml| Document::parse(xml).with_context(|| format!("invalid {name} XML in DOCX")))
+        .map(|xml| parse_xml(xml, nodes).with_context(|| format!("invalid {name} XML in DOCX")))
         .transpose()
 }
 
 pub fn read(input: &Path, opts: &Options) -> Result<Publication> {
     let file = File::open(input).with_context(|| format!("cannot open {}", input.display()))?;
     let mut zip = ZipArchive::new(file).context("not a valid DOCX ZIP archive")?;
-    let package = relations(&mut zip, "")?;
+    let mut nodes = MAX_NODES;
+    let package = relations(&mut zip, "", &mut nodes)?;
     let main = package
         .values()
         .find(|rel| rel.kind == "officeDocument" && !rel.external)
         .ok_or_else(|| anyhow!("DOCX has no main document relationship"))?;
     let main_xml =
         xml_part(&mut zip, &main.target)?.context("DOCX main document part is missing")?;
-    let doc = Document::parse(&main_xml).context("invalid DOCX main document XML")?;
+    let doc = parse_xml(&main_xml, &mut nodes).context("invalid DOCX main document XML")?;
     ensure!(
         word(doc.root_element(), "document"),
         "package main part is not a WordprocessingML document"
     );
     let body = child(doc.root_element(), "body").context("DOCX main document has no body")?;
-    let links = relations(&mut zip, &main.target)?;
+    let links = relations(&mut zip, &main.target, &mut nodes)?;
     let styles_xml = related_xml(&mut zip, &links, "styles")?;
-    let styles_doc = parse(&styles_xml, "styles")?;
+    let styles_doc = parse(&styles_xml, "styles", &mut nodes)?;
     let numbering_xml = related_xml(&mut zip, &links, "numbering")?;
-    let numbering_doc = parse(&numbering_xml, "numbering")?;
+    let numbering_doc = parse(&numbering_xml, "numbering", &mut nodes)?;
     let footnote_xml = related_xml(&mut zip, &links, "footnotes")?;
-    let footnote_doc = parse(&footnote_xml, "footnotes")?;
+    let footnote_doc = parse(&footnote_xml, "footnotes", &mut nodes)?;
     let endnote_xml = related_xml(&mut zip, &links, "endnotes")?;
-    let endnote_doc = parse(&endnote_xml, "endnotes")?;
+    let endnote_doc = parse(&endnote_xml, "endnotes", &mut nodes)?;
     let footnote_links = relationship_part(&links, "footnotes")
-        .map(|path| relations(&mut zip, path))
+        .map(|path| relations(&mut zip, path, &mut nodes))
         .transpose()?
         .unwrap_or_default();
     let endnote_links = relationship_part(&links, "endnotes")
-        .map(|path| relations(&mut zip, path))
+        .map(|path| relations(&mut zip, path, &mut nodes))
         .transpose()?
         .unwrap_or_default();
     let mut notes = HashMap::new();
@@ -1017,7 +1039,7 @@ pub fn read(input: &Path, opts: &Options) -> Result<Publication> {
         }
     }
     let core_xml = related_xml(&mut zip, &package, "core-properties")?;
-    let core_doc = parse(&core_xml, "core properties")?;
+    let core_doc = parse(&core_xml, "core properties", &mut nodes)?;
     let core = |name| {
         core_doc
             .as_ref()?

@@ -114,9 +114,11 @@ function extensionOf(name) {
   return dot <= 0 ? "" : name.slice(dot + 1).toLowerCase();
 }
 
-/** The binary prints "1 images"; fix the grammar without touching the numbers. */
+/** The binary prints "1 images"; fix the grammar of the counts without touching the numbers or any file name listed after them. */
 function tidySummary(text) {
-  return text.replace(/\b1 ([a-z]+)s\b/g, "1 $1");
+  const names = text.indexOf(" (");
+  const counts = names < 0 ? text : text.slice(0, names);
+  return counts.replace(/\b1 ([a-z]+)s\b/g, "1 $1") + text.slice(counts.length);
 }
 
 // ---------------------------------------------------------------- DOM helpers
@@ -576,7 +578,7 @@ async function readInfo(row) {
       : [];
     row.info = { fields, targets, format: String(info.format ?? row.kind) };
     if (!targets.includes(row.target)) row.target = targets[0] ?? null;
-    const drm = fields.find((f) => f.label.toLowerCase() === "drm");
+    const drm = row.info.format === "kindle" ? fields.find((f) => f.label.toLowerCase() === "drm") : undefined;
     row.status = drm && /^yes\b/i.test(drm.value) ? "blocked" : targets.length ? "ready" : "blocked";
     row.error = null;
   } catch (err) {

@@ -16,6 +16,7 @@ const MAX_PAGES: usize = 4_096;
 const MAX_PAGE_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_BOOK_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 const HEADER_BYTES: u64 = 1024 * 1024;
+const MAX_NESTING: usize = 256;
 
 pub struct Comic {
     archive: ZipArchive<File>,
@@ -82,6 +83,7 @@ impl Comic {
 
         let comic_info = sidecar
             .and_then(|index| read_comic_info(&mut archive, index).ok())
+            .filter(|xml| crate::plain::xml_nesting(xml).is_none_or(|depth| depth <= MAX_NESTING))
             .unwrap_or_default();
         let document = roxmltree::Document::parse(&comic_info).ok();
         let root = document

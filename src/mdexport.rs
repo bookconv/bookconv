@@ -208,9 +208,16 @@ pub struct Links {
     remote_bases: HashMap<String, Url>,
     slugs: HashMap<(String, String), usize>,
     names: Vec<String>,
+    /// Makes the anchor placeholders of this book unlike any text in it.
+    salt: u64,
 }
 
 impl Links {
+    fn token(&self, index: usize) -> String {
+        format!("{TOKEN_PREFIX}{:016x}X{index}Z", self.salt)
+    }
+
+
     pub(crate) fn slug(&self, path: &str, id: &str) -> Option<usize> {
         self.slugs.get(&(path.to_string(), id.to_string())).copied()
     }
@@ -285,8 +292,80 @@ fn slugify(id: &str) -> String {
 
 const TOKEN_PREFIX: &str = "BCANCHOR";
 
-fn token(index: usize) -> String {
-    format!("{TOKEN_PREFIX}{index}Z")
+/// Elements that never have content, in HTML as in XHTML.
+fn is_void(name: &str) -> bool {
+    matches!(
+        name,
+        "area" | "base" | "basefont" | "bgsound" | "br" | "col" | "embed" | "frame" | "hr"
+            | "img" | "input" | "keygen" | "link" | "meta" | "param" | "source" | "track" | "wbr"
+    )
+}
+
+/// Elements an HTML parser opens again in every following block until their
+/// end tag comes.
+fn is_formatting(name: &str) -> bool {
+    matches!(
+        name,
+        "a" | "b" | "big" | "code" | "em" | "font" | "i" | "nobr" | "s" | "small" | "strike"
+            | "strong" | "tt" | "u"
+    )
+}
+
+/// How many formatting elements may wait for their end tag. An HTML parser
+/// repeats every one of them in each later block, so the tree it builds grows
+/// with the square of an unlimited count.
+const MAX_UNCLOSED_FORMATTING: usize = 16;
+
+/// Copy the text between two tags. A `<` in it that an HTML parser would read
+/// as the start of a tag this pass has not seen is written as text.
+fn push_text(out: &mut String, text: &str) {
+    let mut rest = text;
+    while let Some(at) = rest.find('<') {
+        out.push_str(&rest[..at]);
+        let stray = rest.as_bytes().get(at + 1).is_some_and(u8::is_ascii_alphabetic);
+        out.push_str(if stray { "&lt;" } else { "<" });
+        rest = &rest[at + 1..];
+    }
+    out.push_str(rest);
+}
+
+/// Code spans of one Markdown line, as byte ranges that include the backticks.
+fn code_spans(line: &str) -> Vec<(usize, usize)> {
+    let bytes = line.as_bytes();
+    let run_at = |at: usize| bytes[at..].iter().take_while(|b| **b == b'`').count();
+    let mut spans = Vec::new();
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'\\' => i += 2,
+            b'`' => {
+                let run = run_at(i);
+                let mut j = i + run;
+                let mut end = None;
+                while j < bytes.len() {
+                    if bytes[j] == b'`' {
+                        let closing = run_at(j);
+                        j += closing;
+                        if closing == run {
+                            end = Some(j);
+                            break;
+                        }
+                    } else {
+                        j += 1;
+                    }
+                }
+                match end {
+                    Some(end) => {
+                        spans.push((i, end));
+                        i = end;
+                    }
+                    None => i += run,
+                }
+            }
+            _ => i += 1,
+        }
+    }
+    spans
 }
 
 fn is_heading(name: &str) -> bool {
@@ -388,7 +467,7 @@ impl Prep {
             attr: Regex::new(r#"([A-Za-z_:][-A-Za-z0-9_:.]*)\s*=\s*(?:"([^"]*)"|'([^']*)')"#)
                 .unwrap(),
             style: Regex::new(r"(?is)<style\b[^>]*>(.*?)</style>").unwrap(),
-            token: Regex::new(r"BCANCHOR(\d+)Z").unwrap(),
+            token: Regex::new(r"BCANCHOR([0-9a-f]{16})X(\d+)Z").unwrap(),
             stylesheet: Regex::new(r"(?is)<link\b[^>]*>").unwrap(),
         }
     }
@@ -500,6 +579,7 @@ impl Prep {
 
         let mut links = Links {
             chapters,
+            salt: std::hash::BuildHasher::hash_one(&std::collections::hash_map::RandomState::new(), 0u8),
             ..Default::default()
         };
         let mut used: HashSet<String> = HashSet::new();
@@ -559,13 +639,32 @@ impl Prep {
         let mut raw_html_depth = 0usize;
         let mut verse_tags = 0usize;
         let mut verse_tag = String::new();
+        let mut svg_depth = 0usize;
+        // An SVG `<title>` or `<desc>` being left out: its name, where it starts
+        // in `out`, and the anchors met inside it.
+        let mut description: Option<(String, usize, Vec<usize>)> = None;
+        let mut unclosed: Vec<String> = Vec::new();
         for m in self.tag.captures_iter(body) {
             let whole = m.get(0).unwrap();
-            out.push_str(&body[last..whole.start()]);
+            push_text(&mut out, &body[last..whole.start()]);
             last = whole.end();
             let name = m[2].to_ascii_lowercase();
             let raw_html = matches!(name.as_str(), "math" | "ruby" | "dl");
             if &m[1] == "/" {
+                if name == "svg" {
+                    svg_depth = svg_depth.saturating_sub(1);
+                }
+                if let Some(at) = unclosed.iter().rposition(|open| *open == name) {
+                    unclosed.remove(at);
+                }
+                if description.as_ref().is_some_and(|d| d.0 == name) {
+                    let (_, start, anchors) = description.take().unwrap();
+                    out.truncate(start);
+                    for i in anchors {
+                        out.push_str(&links.token(i));
+                    }
+                    continue;
+                }
                 if verse_tags > 0 && verse_tag == name {
                     verse_tags -= 1;
                 }
@@ -593,6 +692,15 @@ impl Prep {
             }
             if raw_html && !self_closing {
                 raw_html_depth += 1;
+            }
+            if name == "svg" && !self_closing {
+                svg_depth += 1;
+            }
+            if is_formatting(&name) && !self_closing {
+                if unclosed.len() >= MAX_UNCLOSED_FORMATTING {
+                    out.push_str(&format!("</{}>", unclosed.pop().unwrap()));
+                }
+                unclosed.push(name.clone());
             }
             if is_heading(&name) {
                 in_heading = !self_closing;
@@ -648,6 +756,15 @@ impl Prep {
                                     edits.push((span.0, span.1, escape_attr(absolute.as_str())));
                                 }
                             }
+                        } else {
+                            // A link to a picture of the book goes to the exported file.
+                            let href = unescape_attr(value.trim());
+                            let file = href.split('#').next().unwrap_or_default();
+                            if !file.is_empty() && !href.starts_with("//") && !has_scheme(&href) {
+                                if let Some(new) = image(&resolve(path, file)) {
+                                    edits.push((span.0, span.1, escape_attr(&new)));
+                                }
+                            }
                         }
                     }
                     (_, "id") | ("a", "name") => {
@@ -674,6 +791,12 @@ impl Prep {
                 continue;
             }
 
+            if let Some((_, _, inside)) = &mut description {
+                inside.extend(&anchors);
+            } else if svg_depth > 0 && !self_closing && matches!(name.as_str(), "title" | "desc") {
+                description = Some((name.clone(), out.len(), anchors.clone()));
+            }
+
             let mut tag = whole.as_str().to_string();
             edits.sort_by_key(|e| std::cmp::Reverse(e.0));
             for (start, end, new) in edits {
@@ -683,10 +806,11 @@ impl Prep {
             let before = anchor_goes_before(&name) || (name == "a" && has_href);
             if before {
                 for &i in &anchors {
-                    out.push_str(&token(i));
+                    out.push_str(&links.token(i));
                 }
             }
-            if self_closing && needs_end_tag(&name) {
+            let foreign = svg_depth > 0 || raw_html_depth > 0 || matches!(name.as_str(), "svg" | "math");
+            if self_closing && (needs_end_tag(&name) || !(foreign || is_void(&name))) {
                 let open = tag.trim_end_matches('>').trim_end().trim_end_matches('/');
                 out.push_str(open.trim_end());
                 out.push_str("></");
@@ -697,7 +821,7 @@ impl Prep {
             }
             if !before {
                 for &i in &anchors {
-                    out.push_str(&token(i));
+                    out.push_str(&links.token(i));
                 }
             }
             if (class.is_some() || style.is_some()) && supports_background_image(&name, self_closing) {
@@ -710,7 +834,7 @@ impl Prep {
                 }
             }
         }
-        out.push_str(&body[last..]);
+        push_text(&mut out, &body[last..]);
         out
     }
 
@@ -727,13 +851,26 @@ impl Prep {
         let mut fence_anchors = String::new();
         let mut open_fence = ('`', 3);
         let has_tokens = md.contains(TOKEN_PREFIX);
-        let anchor_for = |c: &regex::Captures| match c[1]
-            .parse::<usize>()
-            .ok()
-            .and_then(|i| links.names.get(i))
-        {
-            Some(name) => anchor(name),
-            None => c[0].to_string(),
+        let salt = format!("{:016x}", links.salt);
+        let anchor_of = |c: &regex::Captures| {
+            (c[1] == salt)
+                .then(|| c[2].parse::<usize>().ok())
+                .flatten()
+                .and_then(|i| links.names.get(i))
+                .map(|name| anchor(name))
+        };
+        let anchor_for = |c: &regex::Captures| anchor_of(c).unwrap_or_else(|| c[0].to_string());
+        // Take the anchors out of code, where HTML would print literally.
+        let take_anchors = |code: &str, anchors: &mut String| -> String {
+            self.token
+                .replace_all(code, |c: &regex::Captures| match anchor_of(c) {
+                    Some(anchor) => {
+                        anchors.push_str(&anchor);
+                        String::new()
+                    }
+                    None => c[0].to_string(),
+                })
+                .into_owned()
         };
         for line in md.split('\n') {
             // Anchor placeholders become anchors. Inside a code block HTML
@@ -741,14 +878,27 @@ impl Prep {
             let replaced;
             let line = if has_tokens && line.contains(TOKEN_PREFIX) {
                 if in_fence {
-                    for c in self.token.captures_iter(line) {
-                        fence_anchors.push_str(&anchor_for(&c));
+                    replaced = take_anchors(line, &mut fence_anchors);
+                } else if line.contains('`') {
+                    // An anchor inside a code span goes in front of the span.
+                    let mut text = String::with_capacity(line.len() + 32);
+                    let mut at = 0;
+                    for (start, end) in code_spans(line) {
+                        text.push_str(&self.token.replace_all(&line[at..start], anchor_for));
+                        let mut anchors = String::new();
+                        let code = take_anchors(&line[start..end], &mut anchors);
+                        text.push_str(&anchors);
+                        if !code.bytes().all(|b| b == b'`' || b == b' ') {
+                            text.push_str(&code);
+                        }
+                        at = end;
                     }
-                    replaced = self.token.replace_all(line, "");
+                    text.push_str(&self.token.replace_all(&line[at..], anchor_for));
+                    replaced = text;
                 } else {
-                    replaced = self.token.replace_all(line, anchor_for);
+                    replaced = self.token.replace_all(line, anchor_for).into_owned();
                 }
-                replaced.as_ref()
+                replaced.as_str()
             } else {
                 line
             };
@@ -1517,6 +1667,11 @@ pub fn strip_non_content(body: &str) -> std::borrow::Cow<'_, str> {
         LazyLock::new(|| Regex::new(r"(?is)<style\b[^>]*>.*?</style\s*>").unwrap());
     static PRE: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"(?is)<pre\b([^>]*)>(.*?)</pre\s*>").unwrap());
+    static EMPTY_PRE: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"(?is)<pre\b([^>]*)/\s*>").unwrap());
+    static LINE_END: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?i)<br\b[^<>]*>|</(?:p|div|li)\s*>(?:\r?\n)?").unwrap()
+    });
     static TAG: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r#"</?[A-Za-z][A-Za-z0-9:_-]*(?:[^<>"']|"[^"]*"|'[^']*')*>"#).unwrap()
     });
@@ -1531,6 +1686,11 @@ pub fn strip_non_content(body: &str) -> std::borrow::Cow<'_, str> {
         if let std::borrow::Cow::Owned(cleaned) = pattern.replace_all(&text, "") {
             text = std::borrow::Cow::Owned(cleaned);
         }
+    }
+    // `<pre/>` is an empty element in XHTML; as an open tag it would take
+    // everything up to the next `</pre>` into the code block.
+    if let std::borrow::Cow::Owned(closed) = EMPTY_PRE.replace_all(&text, "<div$1></div>") {
+        text = std::borrow::Cow::Owned(closed);
     }
     let rewritten = PRE.replace_all(&text, |pre: &regex::Captures| {
         let inner = &pre[2];
@@ -1550,7 +1710,9 @@ pub fn strip_non_content(body: &str) -> std::borrow::Cow<'_, str> {
             .captures(&pre[1])
             .map(|language| format!(" class=\"language-{}\"", &language[1]))
             .unwrap_or_default();
-        format!("{anchors}<pre{}><code{class}>{}</code></pre>", &pre[1], TAG.replace_all(inner, ""))
+        // A line break written as markup is still a line break in the code.
+        let lines = LINE_END.replace_all(inner, "\n");
+        format!("{anchors}<pre{}><code{class}>{}</code></pre>", &pre[1], TAG.replace_all(&lines, ""))
     });
     match rewritten {
         std::borrow::Cow::Owned(rewritten) => std::borrow::Cow::Owned(rewritten),

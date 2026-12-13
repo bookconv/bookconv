@@ -1,5 +1,5 @@
 // Local web server for the bookconv web UI.
-// Node built-ins only. Listens on 127.0.0.1 and shells out (execFile, no shell)
+// Node built-ins only. Listens on 127.0.0.1 and shells out (spawn, no shell)
 // to the bookconv binary inside a throwaway per-request directory.
 //
 // Security model in short (see README.md): loopback only; every request must
@@ -7,12 +7,13 @@
 // private temp folder that is removed when the request ends; Markdown is
 // converted as text only, never together with image files from this computer.
 
-import { execFile } from "node:child_process";
+import { spawn } from "node:child_process";
 import { createReadStream, createWriteStream, accessSync, constants as FS, existsSync, rmSync } from "node:fs";
 import fs from "node:fs/promises";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
+import { Transform, Writable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { fileURLToPath } from "node:url";
 import zlib from "node:zlib";
@@ -39,8 +40,13 @@ const SHUTDOWN_GRACE_MS = 5_000;
 const STARTUP_PROBE_TIMEOUT_MS = 10_000;
 const MAX_NAME_CHARS = 1000;
 const MAX_SUMMARY_CHARS = 300;
-// Markdown with images is zipped in memory, so its total size is bounded.
+// Markdown with images is zipped into the request directory, so its total size is bounded.
 const MAX_ZIP_BYTES = 1024 * 1024 * 1024;
+// What the binary prints beyond this is read and dropped.
+const MAX_OUTPUT_BYTES = 4 * 1024 * 1024;
+// A Markdown file may name this many distinct image paths outside its own folder before it is refused.
+const MAX_OUTSIDE_IMAGE_PATHS = 10_000;
+const MAX_IMAGE_PATH_CHARS = 64 * 1024;
 const QUERY_KEYS = ["name", "to", "title", "author", "lang"];
 const LOCAL_IMAGES_MESSAGE =
   "This Markdown file refers to image files on this computer. The web app converts the text only; " +
@@ -360,23 +366,61 @@ function execBinary(args, { dir, signal, timeout = EXEC_TIMEOUT_MS } = {}) {
       env.TMP = tempDir;
       env.TEMP = tempDir;
     }
-    execFile(
-      BIN,
-      args,
-      {
-        cwd: dir,
-        // The binary writes its own scratch files to TMPDIR; keep those inside the request directory.
-        env,
-        timeout,
-        killSignal: "SIGKILL",
-        maxBuffer: 4 * 1024 * 1024,
-        windowsHide: true,
-        signal,
-      },
-      (error, stdout, stderr) => {
-        resolve({ error, stdout: String(stdout), stderr: String(stderr), ms: Math.round(performance.now() - started) });
-      },
-    );
+    const output = { stdout: [], stderr: [] };
+    let timedOut = false;
+    let failure = null;
+    let settled = false;
+    const finish = (error) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve({
+        error,
+        stdout: Buffer.concat(output.stdout).toString(),
+        stderr: Buffer.concat(output.stderr).toString(),
+        ms: Math.round(performance.now() - started),
+      });
+    };
+    const child = spawn(BIN, args, {
+      cwd: dir,
+      // The binary writes its own scratch files to TMPDIR; keep those inside the request directory.
+      env,
+      killSignal: "SIGKILL",
+      stdio: ["ignore", "pipe", "pipe"],
+      windowsHide: true,
+      signal,
+    });
+    // Something the binary started may still hold its output open; do not wait for that.
+    const letGo = () => {
+      child.stdout?.destroy();
+      child.stderr?.destroy();
+    };
+    const timer = setTimeout(() => {
+      timedOut = true;
+      child.kill("SIGKILL");
+      letGo();
+    }, timeout);
+    for (const name of ["stdout", "stderr"]) {
+      let kept = 0;
+      child[name].on("data", (chunk) => {
+        if (kept >= MAX_OUTPUT_BYTES) return;
+        const part = chunk.subarray(0, MAX_OUTPUT_BYTES - kept);
+        kept += part.length;
+        output[name].push(part);
+      });
+    }
+    child.on("error", (err) => {
+      failure ??= err;
+      letGo();
+      if (child.pid === undefined) finish(failure); // never started, so there is no close event to wait for
+    });
+    child.on("close", (code, killedBy) => {
+      if (failure) return finish(failure);
+      if (timedOut) return finish(Object.assign(new Error("timed out"), { timedOut: true }));
+      if (killedBy) return finish(Object.assign(new Error(`stopped by ${killedBy}`), { signal: killedBy }));
+      if (code !== 0) return finish(Object.assign(new Error(`exit code ${code}`), { code }));
+      finish(null);
+    });
   });
 }
 
@@ -384,8 +428,11 @@ function execBinary(args, { dir, signal, timeout = EXEC_TIMEOUT_MS } = {}) {
 function binaryFailure(result, replacements, dir, uploadName) {
   const { error, stderr } = result;
   if (error.name === "AbortError" || error.code === "ABORT_ERR") return new ClientAbort("client went away");
-  if (error.killed || error.signal) {
+  if (error.timedOut) {
     return new HttpError(504, `Conversion timed out after ${Math.round(EXEC_TIMEOUT_MS / 1000)} seconds.`);
+  }
+  if (error.signal) {
+    return new HttpError(422, "The converter stopped unexpectedly while reading this file, so it cannot be converted.");
   }
   if (typeof error.code !== "number") {
     return new HttpError(500, "The bookconv program could not be started.");
@@ -412,12 +459,60 @@ function binaryFailure(result, replacements, dir, uploadName) {
 
 const STORED_EXT = new Set([".jpg", ".jpeg", ".png", ".gif", ".webp", ".avif", ".zip", ".epub", ".woff", ".woff2"]);
 
+function zipStamp() {
+  const now = new Date();
+  return {
+    dosTime: (now.getHours() << 11) | (now.getMinutes() << 5) | (now.getSeconds() >> 1),
+    dosDate: (Math.max(0, now.getFullYear() - 1980) << 9) | ((now.getMonth() + 1) << 5) | now.getDate(),
+  };
+}
+
+/** The local header and central directory record of one entry (both without the name). */
+function zipRecords(nameBuf, method, crc, packed, size, offset, dosTime, dosDate) {
+  const local = Buffer.alloc(30);
+  local.writeUInt32LE(0x04034b50, 0);
+  local.writeUInt16LE(20, 4); // version needed
+  local.writeUInt16LE(0x0800, 6); // UTF-8 names
+  local.writeUInt16LE(method, 8);
+  local.writeUInt16LE(dosTime, 10);
+  local.writeUInt16LE(dosDate, 12);
+  local.writeUInt32LE(crc, 14);
+  local.writeUInt32LE(packed, 18);
+  local.writeUInt32LE(size, 22);
+  local.writeUInt16LE(nameBuf.length, 26);
+  local.writeUInt16LE(0, 28);
+
+  const cd = Buffer.alloc(46);
+  cd.writeUInt32LE(0x02014b50, 0);
+  cd.writeUInt16LE(0x0314, 4); // made by: unix, 2.0
+  cd.writeUInt16LE(20, 6);
+  cd.writeUInt16LE(0x0800, 8);
+  cd.writeUInt16LE(method, 10);
+  cd.writeUInt16LE(dosTime, 12);
+  cd.writeUInt16LE(dosDate, 14);
+  cd.writeUInt32LE(crc, 16);
+  cd.writeUInt32LE(packed, 20);
+  cd.writeUInt32LE(size, 24);
+  cd.writeUInt16LE(nameBuf.length, 28);
+  cd.writeUInt32LE((0o100644 << 16) >>> 0, 38); // external attrs: regular file rw-r--r--
+  cd.writeUInt32LE(offset, 42);
+  return { local, cd };
+}
+
+function zipEnd(count, cdSize, cdOffset) {
+  const end = Buffer.alloc(22);
+  end.writeUInt32LE(0x06054b50, 0);
+  end.writeUInt16LE(count, 8);
+  end.writeUInt16LE(count, 10);
+  end.writeUInt32LE(cdSize, 12);
+  end.writeUInt32LE(cdOffset, 16);
+  return end;
+}
+
 /** Build a zip archive (store or deflate, UTF-8 names) from [{name, data}]. */
 export function buildZip(entries) {
   if (entries.length > 0xffff) throw new Error("too many files for a zip archive");
-  const now = new Date();
-  const dosTime = (now.getHours() << 11) | (now.getMinutes() << 5) | (now.getSeconds() >> 1);
-  const dosDate = (Math.max(0, now.getFullYear() - 1980) << 9) | ((now.getMonth() + 1) << 5) | now.getDate();
+  const { dosTime, dosDate } = zipStamp();
   const parts = [];
   const central = [];
   let offset = 0;
@@ -436,46 +531,75 @@ export function buildZip(entries) {
     if (data.length > 0xfffffffe || offset + body.length > 0xfffffffe) {
       throw new Error("result is too large for a zip archive");
     }
-    const local = Buffer.alloc(30);
-    local.writeUInt32LE(0x04034b50, 0);
-    local.writeUInt16LE(20, 4); // version needed
-    local.writeUInt16LE(0x0800, 6); // UTF-8 names
-    local.writeUInt16LE(method, 8);
-    local.writeUInt16LE(dosTime, 10);
-    local.writeUInt16LE(dosDate, 12);
-    local.writeUInt32LE(crc, 14);
-    local.writeUInt32LE(body.length, 18);
-    local.writeUInt32LE(data.length, 22);
-    local.writeUInt16LE(nameBuf.length, 26);
-    local.writeUInt16LE(0, 28);
-
-    const cd = Buffer.alloc(46);
-    cd.writeUInt32LE(0x02014b50, 0);
-    cd.writeUInt16LE(0x0314, 4); // made by: unix, 2.0
-    cd.writeUInt16LE(20, 6);
-    cd.writeUInt16LE(0x0800, 8);
-    cd.writeUInt16LE(method, 10);
-    cd.writeUInt16LE(dosTime, 12);
-    cd.writeUInt16LE(dosDate, 14);
-    cd.writeUInt32LE(crc, 16);
-    cd.writeUInt32LE(body.length, 20);
-    cd.writeUInt32LE(data.length, 24);
-    cd.writeUInt16LE(nameBuf.length, 28);
-    cd.writeUInt32LE((0o100644 << 16) >>> 0, 38); // external attrs: regular file rw-r--r--
-    cd.writeUInt32LE(offset, 42);
+    const { local, cd } = zipRecords(nameBuf, method, crc, body.length, data.length, offset, dosTime, dosDate);
     central.push(cd, nameBuf);
 
     parts.push(local, nameBuf, body);
     offset += 30 + nameBuf.length + body.length;
   }
   const cdSize = central.reduce((n, b) => n + b.length, 0);
-  const end = Buffer.alloc(22);
-  end.writeUInt32LE(0x06054b50, 0);
-  end.writeUInt16LE(entries.length, 8);
-  end.writeUInt16LE(entries.length, 10);
-  end.writeUInt32LE(cdSize, 12);
-  end.writeUInt32LE(offset, 16);
-  return Buffer.concat([...parts, ...central, end]);
+  return Buffer.concat([...parts, ...central, zipEnd(entries.length, cdSize, offset)]);
+}
+
+/**
+ * Write the same kind of archive to `dest` from files on disk, [{name, file}], a chunk at a time, so a large
+ * result is neither held in memory nor compressed in one blocking call. Returns the archive's size.
+ */
+export async function writeZip(dest, entries, signal) {
+  if (entries.length > 0xffff) throw new Error("too many files for a zip archive");
+  const { dosTime, dosDate } = zipStamp();
+  const central = [];
+  let offset = 0;
+  const out = await fs.open(dest, "wx", 0o600);
+  try {
+    for (const { name, file } of entries) {
+      const nameBuf = Buffer.from(name, "utf8");
+      const start = offset + 30 + nameBuf.length;
+      let crc = 0;
+      let size = 0;
+      const copy = async (...packer) => {
+        crc = 0;
+        size = 0;
+        const sum = new Transform({
+          transform(chunk, _encoding, done) {
+            crc = zlib.crc32(chunk, crc);
+            size += chunk.length;
+            done(null, chunk);
+          },
+        });
+        let at = start;
+        const sink = new Writable({
+          write(chunk, _encoding, done) {
+            out.write(chunk, 0, chunk.length, at).then(() => {
+              at += chunk.length;
+              done();
+            }, done);
+          },
+        });
+        await pipeline(createReadStream(file), sum, ...packer, sink, { signal });
+        return at - start;
+      };
+      let method = STORED_EXT.has(path.extname(name).toLowerCase()) ? 0 : 8;
+      let packed = await copy(...(method === 8 ? [zlib.createDeflateRaw({ level: 6 })] : []));
+      if (method === 8 && packed >= size) {
+        method = 0;
+        packed = await copy();
+      }
+      if (size > 0xfffffffe || start + packed > 0xfffffffe) throw new Error("result is too large for a zip archive");
+      const { local, cd } = zipRecords(nameBuf, method, crc >>> 0, packed, size, offset, dosTime, dosDate);
+      const header = Buffer.concat([local, nameBuf]);
+      await out.write(header, 0, header.length, offset);
+      central.push(cd, nameBuf);
+      offset = start + packed;
+    }
+    const cdSize = central.reduce((n, b) => n + b.length, 0);
+    const closing = Buffer.concat([...central, zipEnd(entries.length, cdSize, offset)]);
+    await out.write(closing, 0, closing.length, offset);
+    await out.truncate(offset + closing.length);
+    return offset + closing.length;
+  } finally {
+    await out.close();
+  }
 }
 
 /** Entry names of a zip file, read from its central directory. Throws when the file is not a plain zip. */
@@ -569,6 +693,174 @@ async function listFiles(root, rel = "") {
   return found;
 }
 
+// ---------------------------------------------------------------- Markdown image check
+
+// The named character references that stand for ASCII characters, which is all a path needs.
+const ENTITY_CHARS = {
+  Tab: "\t", NewLine: "\n", excl: "!", quot: '"', QUOT: '"', num: "#", dollar: "$", percnt: "%", amp: "&", AMP: "&",
+  apos: "'", lpar: "(", rpar: ")", ast: "*", midast: "*", plus: "+", comma: ",", period: ".", sol: "/", colon: ":",
+  semi: ";", lt: "<", LT: "<", equals: "=", gt: ">", GT: ">", quest: "?", commat: "@", lsqb: "[", lbrack: "[",
+  bsol: "\\", rsqb: "]", rbrack: "]", Hat: "^", lowbar: "_", UnderBar: "_", grave: "`", DiacriticalGrave: "`",
+  lcub: "{", lbrace: "{", verbar: "|", vert: "|", VerticalLine: "|", rcub: "}", rbrace: "}", fjlig: "fj",
+};
+
+function decodeEntities(text) {
+  return text.replace(/&(?:#0*(\d{1,7});?|#[xX]0*([0-9a-fA-F]{1,6});?|([A-Za-z][A-Za-z0-9]*);)/g, (all, dec, hex, name) => {
+    if (name !== undefined) return Object.hasOwn(ENTITY_CHARS, name) ? ENTITY_CHARS[name] : all;
+    const code = dec !== undefined ? Number(dec) : parseInt(hex, 16);
+    return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : all;
+  });
+}
+
+/** Percent-decoding as the binary does it: every %XX is a byte, and the bytes are read as UTF-8. */
+function percentDecode(text) {
+  if (!text.includes("%")) return text;
+  const bytes = Buffer.from(text, "utf8");
+  const out = Buffer.alloc(bytes.length);
+  let n = 0;
+  for (let i = 0; i < bytes.length; i++) {
+    const hex = bytes[i] === 0x25 ? bytes.toString("latin1", i + 1, i + 3) : "";
+    if (/^[0-9a-fA-F]{2}$/.test(hex)) {
+      out[n++] = parseInt(hex, 16);
+      i += 2;
+    } else {
+      out[n++] = bytes[i];
+    }
+  }
+  return out.toString("utf8", 0, n);
+}
+
+const isRemote = (src) => src.includes("://") || src.startsWith("//") || src.startsWith("data:");
+
+/**
+ * The destination written after "](": `plain` is true only for the simplest complete form, `](dest)` or
+ * `](<dest>)`. Anything else might not be an inline link at all, in which case a link definition applies.
+ */
+function inlineDestination(text, at) {
+  let i = at;
+  while (i < text.length && text.charCodeAt(i) <= 0x20) i++;
+  const limit = Math.min(text.length, i + MAX_IMAGE_PATH_CHARS + 2);
+  const bracketed = text[i] === "<";
+  if (bracketed) i++;
+  let j = i;
+  let depth = 0;
+  let plain = true;
+  for (; j < limit; j++) {
+    const code = text.charCodeAt(j);
+    if (bracketed ? code === 0x3e || code === 0x0a : code <= 0x20 || (code === 0x29 && depth === 0)) break;
+    if (code === 0x28) depth++;
+    else if (code === 0x29) depth--;
+    if (code === 0x5c || code === 0x28 || code === 0x3c || code === 0x7f) plain = false;
+    if (code === 0x5c && text.charCodeAt(j + 1) > 0x20) j++;
+  }
+  let end = bracketed && text[j] === ">" ? j + 1 : j;
+  if (bracketed && text[j] !== ">") plain = false;
+  while (end < text.length && text.charCodeAt(end) <= 0x20) end++;
+  return { destination: text.slice(i, Math.min(j, limit)), plain: plain && text[end] === ")" };
+}
+
+/**
+ * Everything in a Markdown text that the binary may treat as the source of an image: inline images,
+ * link definitions when an image may refer to one, and src attributes in raw HTML. The scan errs on the
+ * side of reporting too much (it does not skip code blocks, for instance).
+ */
+async function imageSources(text, signal) {
+  const found = new Set();
+  let viaDefinition = false;
+  let open = [];
+  let openImages = 0;
+  let overflow = false;
+  let steps = 0;
+  const pause = async () => {
+    await new Promise((resolve) => setImmediate(resolve));
+    if (signal?.aborted) throw new ClientAbort("client went away");
+  };
+  const token = /\\[\s\S]|!?\[|\]|\n[ \t\r]*\n/g;
+  for (let m; (m = token.exec(text)); ) {
+    if (++steps % 20_000 === 0) await pause();
+    const t = m[0];
+    if (t === "[" || t === "![") {
+      if (open.length >= 4096) overflow = true;
+      else if (open.push(t === "![") && t === "![") openImages++;
+    } else if (t === "]") {
+      const image = overflow || open.length === 0 || openImages > 0;
+      if (open.pop()) openImages--;
+      if (!image) continue;
+      const inline = text[token.lastIndex] === "(" ? inlineDestination(text, token.lastIndex + 1) : null;
+      if (inline) found.add(inline.destination);
+      if (!inline?.plain) viaDefinition = true;
+    } else if (t[0] === "\n") {
+      open = [];
+      openImages = 0;
+      overflow = false;
+    }
+  }
+  if (viaDefinition) {
+    const definition = /\]:[ \t]*(?:\r?\n[ \t>]*)?(?:<([^<>\n]*)>|(\S+))/g;
+    for (let m; (m = definition.exec(text)); ) {
+      if (++steps % 20_000 === 0) await pause();
+      found.add(m[1] ?? m[2]);
+    }
+  }
+  const attribute = /\bsrc\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))/gi;
+  for (let m; (m = attribute.exec(text)); ) {
+    if (++steps % 20_000 === 0) await pause();
+    found.add(m[1] ?? m[2] ?? m[3]);
+  }
+  return found;
+}
+
+/**
+ * The binary looks for a Markdown file's images on disk, relative to the file or wherever an absolute or
+ * ../ path points. The upload folder holds only the Markdown file, so a path that leaves it names something
+ * else on this computer. When such a path exists the file is refused here, before the binary runs and
+ * opens it. Paths that do not exist are harmless: the binary leaves those images as links.
+ */
+async function refuseOutsideImages(inPath, signal) {
+  let text;
+  try {
+    text = await fs.readFile(inPath, "utf8");
+  } catch (err) {
+    if (err.code === "ERR_STRING_TOO_LONG") throw new HttpError(413, "This Markdown file is too large to convert here.");
+    throw err;
+  }
+  const folder = path.dirname(inPath);
+  const refuse = () => new HttpError(422, LOCAL_IMAGES_MESSAGE);
+  const outside = new Set();
+  let steps = 0;
+  for (const raw of await imageSources(text, signal)) {
+    // A relative path with no "..", escape, character reference or space cannot leave the folder.
+    if (isRemote(raw) || !/^[/\\]|^[A-Za-z]:|\.\.|[\\&%\s]/.test(raw)) continue;
+    if (++steps % 1_000 === 0) {
+      await new Promise((resolve) => setImmediate(resolve));
+      if (signal?.aborted) throw new ClientAbort("client went away");
+    }
+    if (raw.length > MAX_IMAGE_PATH_CHARS) throw refuse();
+    const unescaped = raw.replace(/\\([!-/:-@[-`{-~])/g, "$1");
+    for (const written of new Set([raw, unescaped])) {
+      const src = decodeEntities(written);
+      if (isRemote(src)) continue;
+      const decoded = percentDecode(src);
+      const spaced = decoded.replace(/[\t\n\r]/g, " ");
+      for (const target of new Set([decoded, decoded.trim(), spaced, spaced.trim()])) {
+        if (target.includes("\0")) continue;
+        const full = path.resolve(folder, target);
+        if (full === folder || full.startsWith(folder + path.sep)) continue;
+        // A reference this scan cannot decode might still name an existing file.
+        if (/&[A-Za-z]/.test(src)) throw refuse();
+        // Checked as written, the way the binary will open it: "/a/../b" need not be "/b" when "a" is a link.
+        const rooted = path.isAbsolute(target) || (process.platform === "win32" && /^[A-Za-z]:/.test(target));
+        outside.add(rooted ? target : folder + path.sep + target);
+        if (outside.size > MAX_OUTSIDE_IMAGE_PATHS) throw refuse();
+      }
+    }
+  }
+  for (const candidate of outside) {
+    if (signal?.aborted) throw new ClientAbort("client went away");
+    if (await fs.lstat(candidate).then(() => true, () => false)) throw refuse();
+  }
+}
+
 // ---------------------------------------------------------------- API
 
 /** Each parameter may appear once: a repeated one would make it unclear which value is meant. */
@@ -618,14 +910,62 @@ async function receiveUpload(req, dir, upload) {
   return { inPath, sizeBytes };
 }
 
-function parseInfo(stdout) {
-  const fields = [];
-  for (const line of stdout.split(/\r?\n/)) {
-    const m = /^([A-Za-z][A-Za-z0-9 ]{0,30}):\s*(.*)$/.exec(line);
-    if (m) fields.push({ label: m[1].trim(), value: m[2].trim() });
-    else if (fields.length && line.trim()) fields[fields.length - 1].value += " " + line.trim();
+/**
+ * The labels `bookconv info` prints for each kind of book, in its order. `head` and `tail` are written by
+ * the binary itself; the `text` values in between come from the book and may contain line breaks.
+ */
+const BOOK_INFO = { head: ["Format"], text: ["Title", "Author", "Language", "Translator"], tail: ["Headings", "Images"] };
+const EPUB_TAIL = ["EPUB", "Chapters", "Images", "Size"];
+const INFO_LAYOUT = {
+  epub: { head: [], text: ["Title", "Author", "Language", "Identifier"], tail: EPUB_TAIL },
+  kepub: { head: [], text: ["Title", "Author", "Language", "Identifier"], tail: ["Format", ...EPUB_TAIL] },
+  kindle: { head: [], text: ["Title", "Author", "Language"], tail: ["Format", "Compression", "DRM", "Text blocks", "Images", "Size"] },
+  cbz: { head: ["Format"], text: ["Title", "Author", "Language"], tail: ["Pages", "Direction"] },
+  docx: BOOK_INFO,
+  fb2: BOOK_INFO,
+  html: BOOK_INFO,
+  txt: BOOK_INFO,
+};
+
+/**
+ * Only the binary's own lines count as fields: its leading labels from the top, its closing labels from the
+ * bottom, each once and in order. A line inside a title or author that looks like "DRM: yes" stays text.
+ */
+export function parseInfo(stdout, format) {
+  const layout = INFO_LAYOUT[format];
+  const lines = stdout.split(/\r?\n/);
+  while (lines.length && !lines.at(-1).trim()) lines.pop();
+  if (!layout || !lines.length) return [];
+  const labelled = (line, label) => (line.startsWith(`${label}:`) ? line.slice(label.length + 1).trim() : null);
+  let from = labelled(lines[0], "File") === null ? 0 : 1;
+  const head = [];
+  for (const label of layout.head) {
+    const value = from < lines.length ? labelled(lines[from], label) : null;
+    if (value === null) break;
+    head.push({ label, value });
+    from++;
   }
-  return fields.filter((f) => f.label !== "File" && f.label !== "Size");
+  const tail = [];
+  let to = lines.length;
+  for (let i = layout.tail.length - 1; i >= 0 && to > from; i--) {
+    const value = labelled(lines[to - 1], layout.tail[i]);
+    if (value === null) continue;
+    tail.unshift({ label: layout.tail[i], value });
+    to--;
+  }
+  const text = [];
+  let next = 0;
+  for (const line of lines.slice(from, to)) {
+    let at = -1;
+    for (let i = next; i < layout.text.length && at < 0; i++) if (labelled(line, layout.text[i]) !== null) at = i;
+    if (at >= 0) {
+      text.push({ label: layout.text[at], value: labelled(line, layout.text[at]) });
+      next = at + 1;
+    } else if (text.length && line.trim()) {
+      text.at(-1).value += " " + line.trim();
+    }
+  }
+  return [...head, ...text, ...tail].filter((f) => f.label !== "Size");
 }
 
 async function apiInfo(req, res, query, signal) {
@@ -637,7 +977,7 @@ async function apiInfo(req, res, query, signal) {
     if (upload.format !== "markdown") {
       const result = await runBinary(["info", inPath], { dir, signal });
       if (result.error) throw binaryFailure(result, [[inPath, upload.safeName]], dir, upload.safeName);
-      fields = parseInfo(result.stdout.split(inPath).join(upload.safeName));
+      fields = parseInfo(result.stdout.split(inPath).join(upload.safeName), upload.format);
     }
     sendJson(res, 200, { name: upload.name, format: upload.format, sizeBytes, fields, targets: TARGETS[upload.format] });
   });
@@ -687,6 +1027,7 @@ async function apiConvert(req, res, query, signal) {
 
   await withWorkDir(async (dir) => {
     const { inPath } = await receiveUpload(req, dir, upload);
+    if (upload.format === "markdown") await refuseOutsideImages(inPath, signal);
     const outDir = path.join(dir, "out");
     const outName = `${upload.base}.${to === "kepub" ? "kepub.epub" : to}`;
     const outPath = path.join(outDir, outName);
@@ -709,19 +1050,19 @@ async function apiConvert(req, res, query, signal) {
     let filename = outName;
     let type = CONTENT_TYPES[`.${to}`];
     let zip = null;
+    let zipBytes = 0;
     if (to === "md" && files.length > 1) {
       const ordered = [outName, ...files.filter((f) => f !== outName)];
       let total = 0;
       for (const rel of ordered) total += (await fs.stat(path.join(outDir, rel))).size;
       if (total > MAX_ZIP_BYTES) throw new HttpError(422, "The converted book and its images are too large to send as one archive.");
       const names = zipSafeNames(ordered);
-      const entries = [];
-      for (const [i, rel] of ordered.entries()) entries.push({ name: names[i], data: await fs.readFile(path.join(outDir, rel)) });
-      zip = buildZip(entries);
+      zip = path.join(dir, "tmp", "download.zip");
+      zipBytes = await writeZip(zip, ordered.map((rel, i) => ({ name: names[i], file: path.join(outDir, rel) })), signal);
       filename = `${upload.base}.zip`;
       type = "application/zip";
     }
-    const length = zip ? zip.length : (await fs.stat(outPath)).size;
+    const length = zip ? zipBytes : (await fs.stat(outPath)).size;
     res.writeHead(200, {
       "Content-Type": type,
       "Content-Length": length,
@@ -731,8 +1072,7 @@ async function apiConvert(req, res, query, signal) {
       "X-Bookconv-Summary": encodeURIComponent(shorten(summary, MAX_SUMMARY_CHARS)),
       "X-Bookconv-Ms": String(result.ms),
     });
-    if (zip) res.end(zip);
-    else await pipeline(createReadStream(outPath), res);
+    await pipeline(createReadStream(zip ?? outPath), res);
   });
 }
 

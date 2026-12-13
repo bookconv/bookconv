@@ -95,6 +95,11 @@ pub fn read_index(c: &Container, idx: usize) -> Result<Index> {
             let Some(b) = main.get(t + i..t + i + 4) else { break };
             table.push((b[0], b[1], b[2], b[3]));
             i += 4;
+            // A tag is one byte, so a longer table cannot be genuine; every row is
+            // looked at again for every entry.
+            if table.len() > 512 {
+                bail!("index table is corrupt");
+            }
         }
     }
 
@@ -109,6 +114,11 @@ pub fn read_index(c: &Container, idx: usize) -> Result<Index> {
             positions.push(u16be(data, idxt + 4 + 2 * j)? as usize);
         }
         positions.push(idxt);
+        // Entries follow one another. Offsets that repeat or go backwards would let
+        // a few bytes of table re-read the same entry any number of times.
+        if positions.windows(2).any(|w| w[0] >= w[1]) {
+            bail!("index table is corrupt");
+        }
         for j in 0..h.count {
             let (start, end) = (positions[j], positions[j + 1]);
             let Some(&tlen) = data.get(start) else {
@@ -170,11 +180,12 @@ fn tag_map(
     }
 
     let mut map = HashMap::new();
+    let limit = end.max(start) + 64;
     for (tag, count, bytes, per_entry) in pending {
         let mut values = Vec::new();
         if let Some(count) = count {
             for _ in 0..count * per_entry as u64 {
-                if pos >= end.max(start) + 64 {
+                if pos >= limit {
                     break;
                 }
                 let (used, v) = vwi(data, pos)?;
@@ -182,6 +193,9 @@ fn tag_map(
                 values.push(v);
             }
         } else if let Some(bytes) = bytes {
+            if bytes > limit.saturating_sub(pos) as u64 {
+                bail!("index table is corrupt");
+            }
             let mut consumed = 0u64;
             while consumed < bytes {
                 let (used, v) = vwi(data, pos)?;
@@ -205,13 +219,16 @@ pub fn toc_order(entries: &[Entry]) -> Vec<(usize, usize)> {
     let mut seen = vec![false; n];
     let mut out = Vec::with_capacity(n);
     let mut by_parent: Vec<Vec<usize>> = vec![Vec::new(); n];
+    // Child ranges of different entries never overlap, so together they hold fewer
+    // than `n` entries. Past that the ranges are bogus and parent links take over.
+    let mut range_budget = n;
     for (i, entry) in entries.iter().enumerate() {
         if let Some(parent) = entry.tag(21, 0).filter(|&parent| parent < n && parent != i) {
             by_parent[parent].push(i);
         }
     }
     // Visit one subtree at a time with an explicit stack.
-    let visit = |root: usize, seen: &mut Vec<bool>, out: &mut Vec<(usize, usize)>| {
+    let mut visit = |root: usize, seen: &mut Vec<bool>, out: &mut Vec<(usize, usize)>| {
         let mut stack = vec![(root, 0usize)];
         while let Some((i, depth)) = stack.pop() {
             if i >= n || seen[i] {
@@ -220,7 +237,10 @@ pub fn toc_order(entries: &[Entry]) -> Vec<(usize, usize)> {
             seen[i] = true;
             out.push((i, depth));
             match (entries[i].tag(22, 0), entries[i].tag(23, 0)) {
-                (Some(first), Some(last)) if first <= last && last < n => {
+                (Some(first), Some(last))
+                    if first <= last && last < n && last - first < range_budget =>
+                {
+                    range_budget -= last - first + 1;
                     for child in (first..=last).rev() {
                         stack.push((child, depth + 1));
                     }
@@ -244,7 +264,7 @@ pub fn toc_order(entries: &[Entry]) -> Vec<(usize, usize)> {
     for i in 0..n {
         if !seen[i] {
             seen[i] = true;
-            out.push((i, entries[i].tag(4, 0).unwrap_or(0)));
+            out.push((i, entries[i].tag(4, 0).unwrap_or(0).min(n - 1)));
         }
     }
     out
@@ -267,12 +287,16 @@ pub fn place_unlinked<P: Copy + Ord + Default>(
     if !(0..n).any(unlinked) {
         return order.iter().zip(placed).map(|(&(i, depth), p)| (i, depth, p)).collect();
     }
+    // The nearest later placement, with the least depth between here and there.
+    let mut next: Option<(P, usize)> = None;
     for k in (0..n).rev() {
         if unlinked(k) {
-            placed[k] = (k + 1 < n && order[k + 1].1 > order[k].1)
-                .then(|| placed[k + 1])
-                .flatten();
+            placed[k] = next.filter(|&(_, depth)| depth > order[k].1).map(|(p, _)| p);
         }
+        next = match placed[k] {
+            Some(p) => Some((p, order[k].1)),
+            None => next.map(|(p, depth)| (p, depth.min(order[k].1))),
+        };
     }
     // Children of each entry (and of the root, slot n), then a stable sort by position.
     let mut children: Vec<Vec<usize>> = vec![Vec::new(); n + 1];

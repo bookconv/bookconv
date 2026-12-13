@@ -10,7 +10,7 @@ use pulldown_cmark::{
 };
 use std::collections::{HashMap, HashSet};
 use std::fs::File;
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::Path;
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipWriter};
@@ -39,12 +39,45 @@ struct Chapter {
     title: String,
 }
 
+/// Deepest element nesting accepted in one chapter. The XML and HTML parsers
+/// that check a chapter recurse once per open element.
+const MAX_NESTING: usize = 256;
+
+const MAX_IMAGE_BYTES: u64 = 64 * 1024 * 1024;
+const MAX_IMAGES_BYTES: u64 = 512 * 1024 * 1024;
+const IMAGE_HEAD_BYTES: u64 = 64 * 1024;
+
+const VOID: &[&str] = &[
+    "area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source",
+    "track", "wbr",
+];
+
 fn scalar(value: &str) -> String {
     let value = value.trim();
-    match value.strip_prefix('"').and_then(|v| v.strip_suffix('"')) {
-        Some(inner) => inner.replace("\\\"", "\"").replace("\\\\", "\\"),
-        None => value.trim_matches('"').trim_matches('\'').to_string(),
+    if let Some(inner) = value.strip_prefix('"').and_then(|v| v.strip_suffix('"')) {
+        return inner.replace("\\\"", "\"").replace("\\\\", "\\");
     }
+    match value.strip_prefix('\'').and_then(|v| v.strip_suffix('\'')) {
+        Some(inner) => inner.replace("''", "'"),
+        None => value.to_string(),
+    }
+}
+
+fn values(value: String) -> Vec<String> {
+    if value.trim().is_empty() {
+        Vec::new()
+    } else {
+        vec![value]
+    }
+}
+
+/// A front matter line that is neither a key nor a list item: blank,
+/// a comment, or the indented continuation of the value above it.
+fn front_matter_filler(line: &str, first: bool) -> bool {
+    if line.trim().is_empty() {
+        return !first;
+    }
+    line.starts_with([' ', '\t', '#'])
 }
 
 /// Read the scalars and block sequences used in bookconv front matter.
@@ -63,10 +96,13 @@ fn front_matter(md: &str) -> (HashMap<String, Vec<String>>, &str) {
             return (map, &rest[offset + line.len()..]);
         }
         if let Some(item) = line.trim_start().strip_prefix("- ") {
-            if let Some(values) = sequence.as_ref().and_then(|key| map.get_mut(key)) {
-                Vec::push(values, scalar(item));
+            if let Some(found) = sequence.as_ref().and_then(|key| map.get_mut(key)) {
+                Vec::extend(found, values(scalar(item)));
             }
-        } else if let Some((k, v)) = line.split_once(':') {
+        } else if let Some((k, v)) = line
+            .split_once(':')
+            .filter(|(k, _)| !k.trim().is_empty() && !k.trim().contains(char::is_whitespace))
+        {
             let key = k.trim().to_lowercase();
             sequence = v.trim().is_empty().then(|| key.clone());
             map.insert(
@@ -74,13 +110,15 @@ fn front_matter(md: &str) -> (HashMap<String, Vec<String>>, &str) {
                 if sequence.is_some() {
                     Vec::new()
                 } else {
-                    vec![scalar(v)]
+                    values(scalar(v))
                 },
             );
+        } else if !front_matter_filler(line, offset == 0) {
+            break; // prose between two thematic breaks
         }
         offset += line.len();
     }
-    (HashMap::new(), md) // unterminated: treat as ordinary text
+    (HashMap::new(), md) // unterminated or not metadata: treat as ordinary text
 }
 
 enum LayoutChange {
@@ -199,22 +237,109 @@ fn needs_html_repair(doc: &roxmltree::Document<'_>) -> bool {
         })
 }
 
+/// Deepest element nesting of `markup`, counted the way an XML parser descends
+/// into it or, with `html`, the way the HTML tree builder does. Counting stops
+/// just past `MAX_NESTING`.
+fn nesting(markup: &str, html: bool) -> usize {
+    let mut open: Vec<&str> = Vec::new();
+    let mut deepest = 0;
+    let mut rest = markup;
+    while let Some(at) = rest.find('<') {
+        rest = &rest[at..];
+        let skipped = [("<!--", "-->"), ("<![CDATA[", "]]>"), ("<!", ">"), ("<?", ">")]
+            .into_iter()
+            .find(|(start, _)| rest.starts_with(start));
+        if let Some((start, end)) = skipped {
+            let inner = &rest[start.len()..];
+            rest = inner.find(end).map_or("", |at| &inner[at + end.len()..]);
+            continue;
+        }
+        let closing = rest[1..].starts_with('/');
+        let name = &rest[1 + usize::from(closing)..];
+        let name = &name[..name
+            .find(|c: char| c.is_whitespace() || c == '>' || c == '/')
+            .unwrap_or(name.len())];
+        if !name.starts_with(|c: char| c.is_ascii_alphabetic()) {
+            rest = &rest[1..];
+            continue;
+        }
+        let mut quote = None;
+        let mut end = rest.len();
+        for (at, byte) in rest.bytes().enumerate().skip(1) {
+            match quote {
+                Some(mark) if mark == byte => quote = None,
+                Some(_) => {}
+                None if byte == b'"' || byte == b'\'' => quote = Some(byte),
+                None if byte == b'>' => {
+                    end = at;
+                    break;
+                }
+                None => {}
+            }
+        }
+        let empty = rest[..end].ends_with('/');
+        rest = rest.get(end + 1..).unwrap_or("");
+        if closing {
+            if !html {
+                if open.pop() != Some(name) {
+                    break; // not well formed: the XML parser stops here
+                }
+            } else if let Some(at) = open.iter().rposition(|tag| tag.eq_ignore_ascii_case(name)) {
+                open.truncate(at);
+            }
+            continue;
+        }
+        let childless = if html {
+            VOID.iter().any(|tag| tag.eq_ignore_ascii_case(name))
+                || (empty
+                    && open.iter().any(|tag| {
+                        tag.eq_ignore_ascii_case("svg") || tag.eq_ignore_ascii_case("math")
+                    }))
+        } else {
+            empty
+        };
+        if !childless {
+            open.push(name);
+            deepest = deepest.max(open.len());
+            if deepest > MAX_NESTING {
+                break;
+            }
+        }
+    }
+    deepest
+}
+
+fn ensure_nesting(chapter: usize, markup: &str, html: bool) -> Result<()> {
+    anyhow::ensure!(
+        nesting(markup, html) <= MAX_NESTING,
+        "chapter {} nests elements more than {MAX_NESTING} levels deep",
+        chapter + 1
+    );
+    Ok(())
+}
+
 /// Markdown fragments share a document. EPUB fragments are scoped to each XHTML file.
 fn rewrite_chapters(
     bodies: &mut [String],
     mut package_image: impl FnMut(&str) -> Option<String>,
-) -> HashMap<String, usize> {
+) -> Result<HashMap<String, usize>> {
     let prefix = format!("<body{EPUB_NS_DECL}>");
     let mut targets = HashMap::new();
+    let mut own_ids = vec![HashSet::new(); bodies.len()];
     let mut links = Vec::new();
     let mut edits = vec![Vec::new(); bodies.len()];
     for (chapter, body) in bodies.iter_mut().enumerate() {
         let wrapped = format!("{prefix}{body}</body>");
         let repaired;
-        let doc = match roxmltree::Document::parse(&wrapped) {
-            Ok(doc) if !needs_html_repair(&doc) => doc,
+        let parsed = (nesting(body, false) <= MAX_NESTING)
+            .then(|| roxmltree::Document::parse(&wrapped).ok())
+            .flatten();
+        let doc = match parsed {
+            Some(doc) if !needs_html_repair(&doc) => doc,
             _ => {
+                ensure_nesting(chapter, body, true)?;
                 *body = markdown_body_xhtml(body);
+                ensure_nesting(chapter, body, false)?;
                 repaired = format!("{prefix}{body}</body>");
                 let Ok(doc) = roxmltree::Document::parse(&repaired) else {
                     continue;
@@ -227,6 +352,7 @@ fn rewrite_chapters(
             if let Some(attr) = node.attribute_node("id") {
                 let id = attr.value();
                 if local_ids.insert(id) {
+                    own_ids[chapter].insert(id.to_owned());
                     targets.entry(id.to_owned()).or_insert(chapter);
                 } else {
                     let range = attr.range();
@@ -260,7 +386,7 @@ fn rewrite_chapters(
     }
     for (chapter, offset, id) in links {
         if let Some(&target) = targets.get(&id) {
-            if chapter != target {
+            if chapter != target && !own_ids[chapter].contains(&id) {
                 // Inserting only the path keeps the fragment's original escaping.
                 edits[chapter].push((offset..offset, chapter_file(target)));
             }
@@ -272,7 +398,7 @@ fn rewrite_chapters(
             body.replace_range(range, &replacement);
         }
     }
-    targets
+    Ok(targets)
 }
 
 pub(crate) fn media_type(ext: &str) -> Option<&'static str> {
@@ -286,9 +412,34 @@ pub(crate) fn media_type(ext: &str) -> Option<&'static str> {
     })
 }
 
+/// Whether the markup opens an `svg` element, with or without a namespace prefix.
+fn has_svg_element(markup: &[u8]) -> bool {
+    markup.windows(3).enumerate().any(|(at, name)| {
+        if name != b"svg" {
+            return false;
+        }
+        let before = &markup[..at];
+        match before.last() {
+            Some(b'<') => true,
+            Some(b':') => {
+                let prefix = &before[..before.len() - 1];
+                let start = prefix
+                    .iter()
+                    .rposition(|byte| !(byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.')))
+                    .map_or(0, |index| index + 1);
+                start > 0 && start < prefix.len() && prefix[start - 1] == b'<'
+            }
+            _ => false,
+        }
+    })
+}
+
 /// Media type and extension of an image, judged from its first bytes.
-fn sniff_image(bytes: &[u8]) -> Option<(&'static str, String)> {
-    let head = &bytes[..bytes.len().min(512)];
+fn sniff_image(head: &[u8]) -> Option<(&'static str, String)> {
+    let markup = head
+        .strip_prefix(b"\xef\xbb\xbf")
+        .unwrap_or(head)
+        .trim_ascii_start();
     let found = if head.starts_with(b"\x89PNG\r\n\x1a\n") {
         ("image/png", "png")
     } else if head.starts_with(b"\xff\xd8\xff") {
@@ -297,12 +448,65 @@ fn sniff_image(bytes: &[u8]) -> Option<(&'static str, String)> {
         ("image/gif", "gif")
     } else if head.len() >= 12 && &head[..4] == b"RIFF" && &head[8..12] == b"WEBP" {
         ("image/webp", "webp")
-    } else if String::from_utf8_lossy(head).contains("<svg") {
+    } else if markup.starts_with(b"<") && has_svg_element(markup) {
         ("image/svg+xml", "svg")
     } else {
         return None;
     };
     Some((found.0, found.1.to_string()))
+}
+
+/// Read an image the document names. Only a regular file inside `root`
+/// whose content is an image is read; anything else counts as not found.
+fn read_image(
+    root: Option<&Path>,
+    path: &Path,
+    budget: &mut u64,
+) -> Result<Option<(&'static str, String, Vec<u8>)>> {
+    let (Some(root), Ok(path)) = (root, path.canonicalize()) else {
+        return Ok(None);
+    };
+    if !path.starts_with(root) || !std::fs::symlink_metadata(&path).is_ok_and(|meta| meta.is_file())
+    {
+        return Ok(None);
+    }
+    let Ok(file) = File::open(&path) else {
+        return Ok(None);
+    };
+    let Some(size) = file.metadata().ok().filter(|meta| meta.is_file()).map(|meta| meta.len())
+    else {
+        return Ok(None);
+    };
+    let mut bytes = Vec::new();
+    let mut file = file.take(MAX_IMAGE_BYTES + 1);
+    if file.by_ref().take(IMAGE_HEAD_BYTES).read_to_end(&mut bytes).is_err() {
+        return Ok(None);
+    }
+    let Some((media, ext)) = sniff_image(&bytes) else {
+        return Ok(None);
+    };
+    anyhow::ensure!(
+        size <= MAX_IMAGE_BYTES,
+        "image {} is larger than {} MiB",
+        path.display(),
+        MAX_IMAGE_BYTES >> 20
+    );
+    file.read_to_end(&mut bytes)
+        .with_context(|| format!("cannot read image {}", path.display()))?;
+    let length = bytes.len() as u64;
+    anyhow::ensure!(
+        length <= MAX_IMAGE_BYTES,
+        "image {} is larger than {} MiB",
+        path.display(),
+        MAX_IMAGE_BYTES >> 20
+    );
+    anyhow::ensure!(
+        length <= *budget,
+        "the images of this document are larger than {} MiB together",
+        MAX_IMAGES_BYTES >> 20
+    );
+    *budget -= length;
+    Ok(Some((media, ext, bytes)))
 }
 
 pub fn convert(
@@ -314,6 +518,7 @@ pub fn convert(
 ) -> Result<Stats> {
     let (fm, text) = front_matter(md);
     let value = |key| fm.get(key).and_then(|values| values.first()).cloned();
+    let given = |option: &Option<String>| option.clone().filter(|text| !text.trim().is_empty());
     let md_opts = MdOptions::ENABLE_TABLES
         | MdOptions::ENABLE_STRIKETHROUGH
         | MdOptions::ENABLE_FOOTNOTES
@@ -323,23 +528,20 @@ pub fn convert(
     let headings = headings(&events);
     let first_h1 = headings
         .iter()
-        .find(|(_, level, title)| *level == HeadingLevel::H1 && !title.is_empty())
+        .find(|(_, level, title)| *level == HeadingLevel::H1 && !title.trim().is_empty())
         .map(|(_, _, title)| title.clone());
-    let title = opts
-        .title
-        .clone()
+    let title = given(&opts.title)
         .or_else(|| value("title"))
         .or(first_h1)
         .unwrap_or_else(|| fallback_title.to_string());
     let authors = opts
         .author
         .as_ref()
+        .filter(|author| !author.trim().is_empty())
         .map(std::slice::from_ref)
         .or_else(|| fm.get("author").map(Vec::as_slice))
         .unwrap_or_default();
-    let lang = opts
-        .language
-        .clone()
+    let lang = given(&opts.language)
         .or_else(|| value("language"))
         .or_else(|| value("lang"))
         .unwrap_or_else(|| "en".to_string());
@@ -359,7 +561,7 @@ pub fn convert(
         .into_iter()
         .filter(|(_, level, _)| *level == chapter_level)
         .map(|(index, _, heading)| {
-            let title = if heading.is_empty() {
+            let title = if heading.trim().is_empty() {
                 title.clone()
             } else {
                 heading
@@ -443,6 +645,14 @@ pub fn convert(
     }
     let mut rendered: Vec<_> = rendered.split(&marker).map(str::to_owned).collect();
     debug_assert_eq!(rendered.len(), chapters.len());
+    let base_dir = if base_dir.as_os_str().is_empty() {
+        Path::new(".")
+    } else {
+        base_dir
+    };
+    let image_root = base_dir.canonicalize().ok();
+    let mut image_budget = MAX_IMAGES_BYTES;
+    let mut image_failure = None;
     let targets = rewrite_chapters(&mut rendered, |src| {
         if src.contains("://") || src.starts_with("//") || src.starts_with("data:") {
             return None;
@@ -452,14 +662,11 @@ pub fn convert(
         }
         let decoded = percent_decode_str(src).decode_utf8_lossy();
         let path = base_dir.join(decoded.as_ref());
-        let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_lowercase();
-        let found = std::fs::read(path).ok().and_then(|bytes| {
-            let (media, ext) = match media_type(&ext) {
-                Some(media) => (media, ext),
-                None => sniff_image(&bytes)?,
-            };
-            Some((media, ext, bytes))
-        });
+        let found = read_image(image_root.as_deref(), &path, &mut image_budget)
+            .unwrap_or_else(|error| {
+                image_failure.get_or_insert(error);
+                None
+            });
         let Some((media, ext, bytes)) = found else {
             missing.push(src.to_owned());
             return None;
@@ -468,7 +675,10 @@ pub fn convert(
         image_names.insert(src.to_owned(), name.clone());
         images.push((name.clone(), media, bytes));
         Some(name)
-    });
+    })?;
+    if let Some(error) = image_failure {
+        return Err(error);
+    }
 
     let file = File::create(out).with_context(|| format!("cannot create {}", out.display()))?;
     let mut zip = ZipWriter::new(file);
@@ -656,6 +866,8 @@ mod tests {
         assert_eq!(sniff_image(b"GIF89a").unwrap().0, "image/gif");
         assert_eq!(sniff_image(b"RIFF\0\0\0\0WEBPVP8 ").unwrap().0, "image/webp");
         assert_eq!(sniff_image(b"<?xml version=\"1.0\"?><svg xmlns=\"x\"/>").unwrap().0, "image/svg+xml");
+        assert_eq!(sniff_image(b"<s:svg xmlns:s=\"x\"/>").unwrap().0, "image/svg+xml");
+        assert!(sniff_image(b"<p>not:svg</p>").is_none());
         assert!(sniff_image(b"plain text").is_none() && sniff_image(b"").is_none());
     }
 }

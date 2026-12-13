@@ -24,6 +24,10 @@ fn name(node: Node<'_, '_>, local: &str) -> bool {
     node.is_element() && node.tag_name().name() == local
 }
 
+fn shallow(xml: &str) -> bool {
+    crate::plain::xml_nesting(xml).is_some_and(|depth| depth <= crate::htmlbook::XML_NESTING)
+}
+
 fn portable_path(path: &str) -> bool {
     !path.contains(['\\', ':', '<', '>', '"', '|', '?', '*'])
         && !path.chars().any(char::is_control)
@@ -151,6 +155,9 @@ pub(crate) fn navigation<T>(
         let Ok(text) = crate::plain::decode(&bytes) else {
             continue;
         };
+        if !shallow(&text) {
+            continue;
+        }
         let Ok(doc) = parse_xml(&text) else {
             continue;
         };
@@ -370,6 +377,11 @@ pub fn export(input: &Path, output: &Path) -> Result<String> {
     let package_path = book.package_path.clone();
     let package_bytes = book.read_bytes(&package_path)?;
     let package_text = crate::plain::decode(&package_bytes)?;
+    ensure!(
+        crate::plain::xml_nesting(&package_text)
+            .is_none_or(|depth| depth <= crate::htmlbook::XML_NESTING),
+        "EPUB package metadata nests too deeply for HTMLZ"
+    );
     let package =
         parse_xml(&package_text).context("cannot read EPUB package metadata for HTMLZ")?;
     let remote: HashSet<_> = package

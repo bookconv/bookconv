@@ -15,6 +15,10 @@ const RESOURCE_LIMIT: usize = 8 << 20;
 const STYLESHEET_LIMIT: usize = 1 << 20;
 const EMBEDDED_LIMIT: usize = 24 << 20;
 
+fn shallow(xml: &str) -> bool {
+    crate::plain::xml_nesting(xml).is_some_and(|depth| depth <= crate::htmlbook::XML_NESTING)
+}
+
 fn asset_path(base: &str, href: &str) -> Option<String> {
     let href = href.trim();
     if href.is_empty() || href.starts_with('#') {
@@ -98,6 +102,9 @@ fn embed_with_styles(
     let Some(text) = std::str::from_utf8(&bytes).ok() else {
         return bytes;
     };
+    if !shallow(text) {
+        return bytes;
+    }
     let Ok(tree) = roxmltree::Document::parse(text) else {
         return bytes;
     };
@@ -157,6 +164,9 @@ fn embed_with_styles(
         };
         let Some(attrs) = pi.value else { continue };
         let xml = format!("<sheet {attrs}/>");
+        if !shallow(&xml) {
+            continue;
+        }
         let Ok(record) = roxmltree::Document::parse(&xml) else {
             continue;
         };
@@ -311,6 +321,9 @@ pub(crate) fn extract_inline<'a>(
     mut save: impl FnMut(Vec<u8>) -> String,
 ) -> Cow<'a, str> {
     if !html.contains("<svg") && !html.contains(":svg") {
+        return Cow::Borrowed(html);
+    }
+    if !shallow(html) {
         return Cow::Borrowed(html);
     }
     let options = roxmltree::ParsingOptions {

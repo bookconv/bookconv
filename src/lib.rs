@@ -17,6 +17,7 @@ mod svg_bundle;
 pub mod util;
 
 use anyhow::{bail, Context, Result};
+use std::collections::HashMap;
 use std::path::Path;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -74,8 +75,33 @@ impl Format {
     }
 }
 
+const CONVERSION_STACK: usize = 256 * 1024 * 1024;
+
 /// Convert one file. Returns a short human-readable summary.
 pub fn convert_file(input: &Path, output: &Path, opts: &md2epub::Options) -> Result<String> {
+    std::thread::scope(|scope| {
+        let worker = std::thread::Builder::new()
+            .name("bookconv-convert".to_string())
+            .stack_size(CONVERSION_STACK)
+            .spawn_scoped(scope, || convert(input, output, opts));
+        match worker {
+            Ok(handle) => match handle.join() {
+                Ok(result) => result,
+                Err(panic) => {
+                    let reason = panic
+                        .downcast_ref::<&str>()
+                        .map(|s| s.to_string())
+                        .or_else(|| panic.downcast_ref::<String>().cloned())
+                        .unwrap_or_else(|| "unknown panic".to_string());
+                    bail!("cannot convert {}: internal error: {reason}", input.display())
+                }
+            },
+            Err(_) => convert(input, output, opts),
+        }
+    })
+}
+
+fn convert(input: &Path, output: &Path, opts: &md2epub::Options) -> Result<String> {
     let from = Format::from_path(input).with_context(|| {
         format!(
             "unsupported input type: {} (supported: .epub, .kepub.epub, .md, .txt, .docx, .fb2, .fb2.zip, .html, .htmlz, .cbz, .mobi, .azw, .azw3, .prc)",
@@ -115,6 +141,17 @@ pub fn convert_file(input: &Path, output: &Path, opts: &md2epub::Options) -> Res
             let mut book = epub::Book::open(input)?;
             let images_dir = format!("{stem}_images");
             let export = book.to_markdown(&images_dir)?;
+            let mut written: HashMap<String, &[u8]> = HashMap::new();
+            for (name, bytes) in &export.images {
+                if name.is_empty() || name == "." || name == ".." || name.contains(['/', '\\']) {
+                    bail!("image name {name:?} is not a safe file name");
+                }
+                if let Some(previous) = written.insert(name.to_lowercase(), bytes) {
+                    if previous != bytes.as_slice() {
+                        bail!("two different images would be written to the same file {name}");
+                    }
+                }
+            }
             std::fs::write(output, &export.markdown)
                 .with_context(|| format!("cannot write {}", output.display()))?;
             if !export.images.is_empty() {
@@ -179,19 +216,13 @@ pub fn convert_file(input: &Path, output: &Path, opts: &md2epub::Options) -> Res
         (Format::Kindle, Format::Markdown) => {
             // Go through a temporary EPUB so both paths share one Markdown exporter.
             let book = mobi::read(input)?;
-            let nanos = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|d| d.subsec_nanos())
-                .unwrap_or(0);
-            let tmp = std::env::temp_dir().join(format!(
-                "bookconv-{}-{}.epub",
-                std::process::id(),
-                nanos
-            ));
-            epubwrite::write(&book, &tmp)?;
-            let result = convert_file(&tmp, output, opts);
-            let _ = std::fs::remove_file(&tmp);
-            result
+            let tmp = tempfile::Builder::new()
+                .prefix("bookconv-")
+                .suffix(".epub")
+                .tempfile()
+                .context("cannot create a temporary EPUB")?;
+            epubwrite::write(&book, tmp.path())?;
+            convert(tmp.path(), output, opts)
         }
         (Format::Text, Format::Markdown) => bail!("TXT input currently supports EPUB output"),
         (format, Format::Text) if format != Format::Text => {

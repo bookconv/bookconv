@@ -424,6 +424,10 @@ pub fn read(input: &Path, opts: &Options) -> Result<Publication> {
         read_limited(file)?
     };
     let xml = decode_xml(&bytes)?;
+    ensure!(
+        crate::plain::xml_nesting(&xml).is_none_or(|depth| depth <= MAX_DEPTH),
+        "FB2 XML nesting exceeds {MAX_DEPTH} levels"
+    );
     let document = Document::parse_with_options(
         &xml,
         ParsingOptions {

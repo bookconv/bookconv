@@ -23,6 +23,10 @@ const PAGE_LIMIT: usize = 256;
 const DOCUMENT_BYTES: u64 = 8 * 1024 * 1024;
 const ASSET_BYTES: u64 = 16 * 1024 * 1024;
 const STYLE_BYTES: u64 = 1024 * 1024;
+const PARSE_STEP: usize = 64 * 1024;
+const MAX_NESTING: usize = 256;
+const MAX_NODES: usize = 4_000_000;
+pub(crate) const XML_NESTING: usize = 256;
 const XHTML: &str = "http://www.w3.org/1999/xhtml";
 const FRAGMENT: &AsciiSet = &CONTROLS
     .add(b' ')
@@ -62,6 +66,35 @@ fn walk(node: &Handle) -> impl Iterator<Item = Handle> {
         }
         None
     })
+}
+
+/// Depth and size of the tree an HTML parser has built so far.
+fn tree_size(root: &Handle) -> (usize, usize) {
+    let (mut deepest, mut nodes) = (0, 1);
+    let mut path = vec![(root.clone(), 0)];
+    while let Some((node, next)) = path.last_mut() {
+        let children = node.children.borrow();
+        let child = match children.get(*next) {
+            Some(child) => Some(child.clone()),
+            None if *next == children.len() => match &node.data {
+                NodeData::Element {
+                    template_contents, ..
+                } => template_contents.borrow().clone(),
+                _ => None,
+            },
+            None => None,
+        };
+        *next += 1;
+        drop(children);
+        if let Some(child) = child {
+            nodes += 1;
+            path.push((child, 0));
+            deepest = deepest.max(path.len() - 1);
+        } else {
+            path.pop();
+        }
+    }
+    (deepest, nodes)
 }
 
 fn text(node: &Handle) -> String {
@@ -153,10 +186,34 @@ struct Page {
 }
 
 impl Page {
-    fn parse(path: String, input: &[u8]) -> Result<Self> {
+    fn parse(path: String, input: &[u8], nodes: &mut usize) -> Result<Self> {
         let mut options = ParseOpts::default();
         options.tree_builder.scripting_enabled = false;
-        let dom = parse_document(RcDom::default(), options).one(decode_html(input).as_ref());
+        let mut parser = parse_document(RcDom::default(), options);
+        let decoded = decode_html(input);
+        let mut rest = decoded.as_ref();
+        let mut size = 0;
+        // The parser slows down with depth, so the tree is measured while it grows.
+        while !rest.is_empty() {
+            let mut end = rest.len().min(PARSE_STEP);
+            while !rest.is_char_boundary(end) {
+                end += 1;
+            }
+            parser.process(rest[..end].into());
+            rest = &rest[end..];
+            let (depth, built) = tree_size(&parser.tokenizer.sink.sink.document);
+            size = built;
+            ensure!(
+                depth <= MAX_NESTING,
+                "HTML document nests its markup too deeply: {path}"
+            );
+            ensure!(
+                *nodes + size <= MAX_NODES,
+                "HTML publication has too many elements"
+            );
+        }
+        *nodes += size;
+        let dom = parser.finish();
         let html =
             find(&dom.document, "html").context("HTML parser produced no document element")?;
         let head = find(&html, "head").context("HTML parser produced no head")?;
@@ -633,6 +690,7 @@ pub fn read(path: &Path, opts: &Options) -> Result<Publication> {
     let mut scheduled = HashSet::from([entry]);
     let mut pages = Vec::new();
     let mut names = HashMap::new();
+    let mut nodes = 0;
     let mut next = 0;
     while next < pending.len() {
         let path = pending[next].clone();
@@ -640,7 +698,7 @@ pub fn read(path: &Path, opts: &Options) -> Result<Publication> {
         let Some(input) = source.read(&path, DOCUMENT_BYTES)? else {
             continue;
         };
-        let page = Page::parse(path.clone(), &input)?;
+        let page = Page::parse(path.clone(), &input, &mut nodes)?;
         names.insert(path.clone(), pages.len());
         for node in walk(&page.body).filter(|node| tag(node) == "a") {
             let Some(href) = attribute(&node, "href") else {
@@ -665,6 +723,7 @@ pub fn read(path: &Path, opts: &Options) -> Result<Publication> {
     let sidecar = sidecar.as_deref().map(decode_html);
     let opf = sidecar
         .as_deref()
+        .filter(|xml| crate::plain::xml_nesting(xml).is_none_or(|depth| depth <= XML_NESTING))
         .and_then(|xml| roxmltree::Document::parse(xml).ok());
     let values = |name| opf_values(opf.as_ref(), name);
     let value = |name| values(name).into_iter().next();
