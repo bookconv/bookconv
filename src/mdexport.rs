@@ -176,7 +176,7 @@ impl Backgrounds {
         self.rules.extend_from_slice(&other.rules);
     }
 
-    fn source(
+    pub(crate) fn source(
         &self,
         tag: &str,
         class: Option<&str>,

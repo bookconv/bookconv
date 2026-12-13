@@ -1,0 +1,7 @@
+file,source_sha256,converter,exit_code,openxml_errors,failure
+haruko-jpeg.epub,5e9fc05e366d99607acc4b312c76b6e8928578ced0121fd5d8befa85e219703e,bookconv,0,0,
+haruko-jpeg.epub,5e9fc05e366d99607acc4b312c76b6e8928578ced0121fd5d8befa85e219703e,baseline,1,,cannot read XHTML chapter
+haruko-jpeg.epub,5e9fc05e366d99607acc4b312c76b6e8928578ced0121fd5d8befa85e219703e,calibre,1,,Spine is empty
+page-blanche-bitmaps-in-spine.epub,343501373d73c660f5632a715e72ef11d305ae06402202f47b354abbafec7e90,bookconv,0,0,
+page-blanche-bitmaps-in-spine.epub,343501373d73c660f5632a715e72ef11d305ae06402202f47b354abbafec7e90,baseline,1,,cannot read XHTML chapter
+page-blanche-bitmaps-in-spine.epub,343501373d73c660f5632a715e72ef11d305ae06402202f47b354abbafec7e90,calibre,1,,Spine is empty
