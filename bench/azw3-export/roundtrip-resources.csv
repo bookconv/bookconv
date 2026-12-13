@@ -1,0 +1,7 @@
+source,sha256,converter,epubcheck_errors,epubcheck_warnings,epubcheck_codes,expected_base_links,matching_base_links,expected_recognized_fonts,matching_recognized_fonts
+horizontally-scrollable-emakimono.epub,579e951eb3354c3ce3af83a9ed2768cd4e2c63d424b5749a7bfb7173fe2bd849,bookconv,0,0,,32,32,,
+horizontally-scrollable-emakimono.epub,579e951eb3354c3ce3af83a9ed2768cd4e2c63d424b5749a7bfb7173fe2bd849,previous_bookconv,22,0,RSC-007,32,0,,
+horizontally-scrollable-emakimono.epub,579e951eb3354c3ce3af83a9ed2768cd4e2c63d424b5749a7bfb7173fe2bd849,calibre,3,0,RSC-005 RSC-006,32,0,,
+israelsailing.epub,10c397036d2eb54db172d05c9e3cda4382d04e8e9ce3ddd8741ba7058c3dcd4a,bookconv,0,0,,,,4,4
+israelsailing.epub,10c397036d2eb54db172d05c9e3cda4382d04e8e9ce3ddd8741ba7058c3dcd4a,previous_bookconv,1,0,RSC-007,,,4,4
+israelsailing.epub,10c397036d2eb54db172d05c9e3cda4382d04e8e9ce3ddd8741ba7058c3dcd4a,calibre,0,0,CSS-007 RSC-004,,,4,4

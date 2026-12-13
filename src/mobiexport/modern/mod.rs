@@ -1,6 +1,7 @@
 //! Preserve EPUB documents and local resource relationships in standalone KF8.
 
 mod css;
+mod font_sources;
 mod woff;
 
 use super::{container::Metadata, destination, index::Heading, kf8, metadata, reading_order, Destination};
@@ -12,20 +13,24 @@ use anyhow::{ensure, Context, Result};
 use flate2::{write::ZlibEncoder, Compression};
 use roxmltree::{Document, Node};
 use std::borrow::Cow;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::Write;
 use std::ops::Range;
 use std::path::Path;
+use url::Url;
 
 const MEMBER_LIMIT: usize = 32 << 20;
 const TOTAL_LIMIT: usize = 128 << 20;
 const SVG: &str = "http://www.w3.org/2000/svg";
+const XHTML: &str = "http://www.w3.org/1999/xhtml";
 
+#[derive(Default)]
 struct Assets {
     flows: Vec<(String, String, Vec<u8>)>,
     resources: Vec<Vec<u8>>,
     urls: HashMap<String, String>,
     font_formats: HashMap<String, &'static str>,
+    unavailable_fonts: HashSet<String>,
     cover: Option<u32>,
 }
 
@@ -39,15 +44,23 @@ fn font_record(bytes: &[u8]) -> Result<Vec<u8>> {
     Ok(compressor.finish()?)
 }
 
+fn media_record(payload: Vec<u8>, mime: &str) -> Option<(Vec<u8>, &'static str)> {
+    let video = mime.starts_with("video/");
+    let (_, detected) = crate::mobi::embedded_media_type(video, &payload)?;
+    if detected != mime {
+        return None;
+    }
+    let mut record = Vec::with_capacity(payload.len() + 12);
+    record.extend_from_slice(if video { b"VIDE" } else { b"AUDI" });
+    record.extend_from_slice(&12u32.to_be_bytes());
+    record.extend_from_slice(&[0; 4]);
+    record.extend(payload);
+    Some((record, detected))
+}
+
 impl Assets {
     fn read(book: &mut Book, cover: Option<&str>) -> Result<Self> {
-        let mut out = Self {
-            flows: Vec::new(),
-            resources: Vec::new(),
-            urls: HashMap::new(),
-            font_formats: HashMap::new(),
-            cover: None,
-        };
+        let mut out = Self::default();
         let mut total = 0;
         for item in 0..book.manifest.len() {
             let path = book.manifest[item].path.clone();
@@ -56,7 +69,9 @@ impl Assets {
             if path.contains(':') {
                 continue;
             }
-            let flow = matches!(mime, "text/css" | "image/svg+xml");
+            let caption = matches!(mime, "text/vtt" | "application/ttml+xml");
+            let flow = caption || matches!(mime, "text/css" | "image/svg+xml");
+            let audiovisual = matches!(mime, "audio/mpeg" | "audio/mp4" | "video/mp4" | "video/webm");
             let font = mime.starts_with("font/")
                 || matches!(
                     mime,
@@ -65,13 +80,16 @@ impl Assets {
                         | "application/font-sfnt"
                         | "application/font-woff"
                 );
-            if !(flow || font || mime.starts_with("image/")) || out.urls.contains_key(&path) {
+            if !(flow || font || audiovisual || mime.starts_with("image/")) || out.urls.contains_key(&path) {
                 continue;
             }
             let mut bytes = book.read_bytes_limited(&path, MEMBER_LIMIT)?;
             total += bytes.len();
             ensure!(total <= TOTAL_LIMIT, "AZW3 resources exceed the size limit");
             if flow {
+                if caption && std::str::from_utf8(&bytes).is_err() {
+                    continue;
+                }
                 let number = kf8::base32(out.flows.len() + 1, 4);
                 out.urls
                     .insert(path.clone(), format!("kindle:flow:{number}?mime={mime}"));
@@ -80,6 +98,7 @@ impl Assets {
             }
             let mut rewritten_font = false;
             let (record, media) = if font {
+                out.unavailable_fonts.insert(path.clone());
                 if !book.restore_font(&path, &mut bytes) {
                     continue;
                 }
@@ -99,6 +118,11 @@ impl Assets {
                     }
                     _ => continue,
                 }
+            } else if audiovisual {
+                let Some(record) = media_record(bytes, mime) else {
+                    continue;
+                };
+                record
             } else if let Some((ext, media)) = raster_type(&bytes).filter(|(ext, _)| *ext != "webp")
             {
                 debug_assert!(matches!(ext, "jpg" | "png" | "gif"));
@@ -106,7 +130,7 @@ impl Assets {
             } else {
                 continue;
             };
-            if cover == Some(path.as_str()) && !font {
+            if cover == Some(path.as_str()) && !font && !audiovisual {
                 out.cover = Some(out.resources.len() as u32);
             }
             let number = kf8::base32(out.resources.len() + 1, 4);
@@ -118,6 +142,7 @@ impl Assets {
             out.urls.insert(path, url);
             out.resources.push(record);
         }
+        out.unavailable_fonts.retain(|path| !out.urls.contains_key(path));
         Ok(out)
     }
 
@@ -133,6 +158,16 @@ impl Assets {
         let url = self.url(base, href)?;
         let format = self.font_formats.get(&url).copied();
         Some((url, format))
+    }
+
+    fn stylesheet(&self, path: &str, source: &str) -> String {
+        if self.unavailable_fonts.is_empty() {
+            return css::rewrite(source, &|href| self.css_url(path, href));
+        }
+        let available = font_sources::prune(source, &|href| {
+            destination(path, href).is_some_and(|target| self.unavailable_fonts.contains(&target.path))
+        });
+        css::rewrite(&available, &|href| self.css_url(path, href))
     }
 }
 
@@ -150,6 +185,66 @@ impl Patch {
             link: None,
         }
     }
+}
+
+struct SvgStylesheet {
+    instruction: Patch,
+    link: String,
+}
+
+fn svg_stylesheets(document: &Document<'_>, path: &str, assets: &Assets) -> Vec<SvgStylesheet> {
+    let mut sheets = Vec::new();
+    let root = document.root_element();
+    if !root.has_tag_name((SVG, "svg")) {
+        return sheets;
+    }
+    for node in root.prev_siblings() {
+        let Some(attributes) = node
+            .pi()
+            .filter(|pi| pi.target == "xml-stylesheet")
+            .and_then(|pi| pi.value)
+        else {
+            continue;
+        };
+        const PREFIX: &str = "<sheet ";
+        let xml = format!("{PREFIX}{attributes}/>");
+        let Ok(record) = Document::parse(&xml) else {
+            continue;
+        };
+        let sheet = record.root_element();
+        if sheet.attribute("type").is_some_and(|mime| !mime.eq_ignore_ascii_case("text/css")) {
+            continue;
+        }
+        let Some(href) = sheet.attribute_node("href") else {
+            continue;
+        };
+        let Some(url) = assets.url(path, href.value()).filter(|url| url.ends_with("?mime=text/css")) else {
+            continue;
+        };
+
+        // Preserve the processing instruction when the SVG is used as a standalone flow.
+        let range = href.range_value();
+        let before = &attributes[..range.start - PREFIX.len()];
+        let after = &attributes[range.end - PREFIX.len()..];
+        let instruction = Patch::text(node.range(), format!("<?xml-stylesheet {before}{url}{after}?>"));
+
+        // The spine SVG is embedded in XHTML, where its original prolog is unavailable.
+        let relation = if sheet.attribute("alternate") == Some("yes") {
+            "alternate stylesheet"
+        } else {
+            "stylesheet"
+        };
+        let mut link = format!("<link rel=\"{relation}\" type=\"text/css\" href=\"{url}\"");
+        for name in ["media", "title"] {
+            if let Some(value) = sheet.attribute(name) {
+                link.push_str(&format!(" {name}=\"{}\"", xml_escape(value)));
+            }
+        }
+        link.push_str("/>");
+        sheets.push(SvgStylesheet { instruction, link });
+    }
+    sheets.reverse();
+    sheets
 }
 
 struct Rewritten {
@@ -207,6 +302,17 @@ fn patches(
     pages: &HashMap<String, usize>,
 ) -> Vec<Patch> {
     let mut patches = Vec::new();
+    let remote_base = document
+        .root_element()
+        .children()
+        .find(|node| node.has_tag_name((XHTML, "head")))
+        .and_then(|head| {
+            head.children()
+                .filter(|node| node.has_tag_name((XHTML, "base")))
+                .find_map(|node| node.attribute("href"))
+        })
+        .and_then(|href| Url::parse(href.trim()).ok())
+        .filter(|url| matches!(url.scheme(), "http" | "https"));
     let mut skip_until = 0;
     for node in document.descendants().filter(Node::is_element) {
         if node.range().start < skip_until {
@@ -225,7 +331,7 @@ fn patches(
                     .filter(Node::is_text)
                     .filter_map(|node| node.text())
                     .collect::<String>();
-                let rewritten = css::rewrite(&value, &|href| assets.css_url(path, href));
+                let rewritten = assets.stylesheet(path, &value);
                 if rewritten != value {
                     patches.push(Patch::text(range, xml_escape(&rewritten)));
                 }
@@ -250,6 +356,22 @@ fn patches(
                     });
                     continue;
                 }
+                // Local chapter and resource links still belong to the book.
+                // Resolve the remaining relative anchors before dropping the HTML base.
+                let href = value.trim();
+                if let Some(base) = &remote_base {
+                    if !href.is_empty()
+                        && !href.starts_with('#')
+                        && Url::parse(href).is_err()
+                        && assets.url(path, href).is_none()
+                    {
+                        if let Ok(absolute) = base.join(href) {
+                            let escaped = xml_escape(absolute.as_str()).replace('\'', "&apos;");
+                            patches.push(Patch::text(range, escaped));
+                            continue;
+                        }
+                    }
+                }
             }
             let rewritten = match key {
                 "href" | "src" | "poster" | "data" => assets.url(path, value),
@@ -270,6 +392,72 @@ fn patches(
         }
     }
     patches
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn resolves_off_book_anchors_before_removing_the_html_base() {
+        let source = r##"<html xmlns="http://www.w3.org/1999/xhtml"><head>
+            <base target="_blank"/><base href="https://example.org/wiki/title"/>
+            <base href="https://ignored.example/"/></head><body id="main">
+            <a href="/wiki/edit?a=1&amp;b=2">web</a>
+            <a href="//other.example/path">protocol-relative</a>
+            <a href="https://explicit.example/path">explicit</a>
+            <a href="next.xhtml#target">next</a><a href="#main">local</a>
+            </body></html>"##;
+        let source_doc = parse_xml(source).unwrap();
+        let pages = HashMap::from([("book/first.xhtml".into(), 0), ("book/next.xhtml".into(), 1)]);
+        let edits = patches(source, &source_doc, "book/first.xhtml", &Assets::default(), &pages);
+        let rewritten = Rewritten::apply(source, edits);
+        assert!(!rewritten.text.contains("<base"));
+        assert!(rewritten.text.contains("https://example.org/wiki/edit?a=1&amp;b=2"));
+        assert!(rewritten.text.contains("https://other.example/path"));
+        assert!(rewritten.text.contains("https://explicit.example/path"));
+        assert_eq!(rewritten.links.len(), 2);
+        assert_eq!(rewritten.links[0].1.path, "book/next.xhtml");
+        assert_eq!(rewritten.links[0].1.fragment, "target");
+        assert_eq!(rewritten.links[1].1.path, "book/first.xhtml");
+        assert_eq!(rewritten.links[1].1.fragment, "main");
+    }
+
+    #[test]
+    fn svg_stylesheets_keep_order_and_preferences_in_both_representations() {
+        let source = r#"<?xml-stylesheet href="../css/a.css" type="text/css" media="screen"?>
+            <?xml-stylesheet title="Dark &amp; blue" href='../css/b.css' alternate='yes'?>
+            <?xml-stylesheet href="../css/missing.css"?>
+            <?xml-stylesheet href="../css/a.css" type="text/xsl"?>
+            <svg xmlns="http://www.w3.org/2000/svg"><title>Drawing</title></svg>
+            <?xml-stylesheet href="../css/a.css"?>"#;
+        let assets = Assets {
+            urls: HashMap::from([
+                ("css/a.css".into(), "kindle:flow:0001?mime=text/css".into()),
+                ("css/b.css".into(), "kindle:flow:0002?mime=text/css".into()),
+            ]),
+            ..Assets::default()
+        };
+        let path = "svg/page.svg";
+        let mut packed = Packed::new(false);
+        packed.add(source, path, &assets, &HashMap::new()).unwrap();
+        let head = packed.text.split_once("</head>").unwrap().0;
+        assert!(head.ends_with(concat!(
+            "<link rel=\"stylesheet\" type=\"text/css\" href=\"kindle:flow:0001?mime=text/css\" media=\"screen\"/>",
+            "<link rel=\"alternate stylesheet\" type=\"text/css\" href=\"kindle:flow:0002?mime=text/css\" title=\"Dark &amp; blue\"/>"
+        )));
+        let document = parse_xml(source).unwrap();
+        let edits = svg_stylesheets(&document, path, &assets)
+            .into_iter()
+            .map(|sheet| sheet.instruction)
+            .collect();
+        let standalone = Rewritten::apply(source, edits).text;
+        assert!(standalone.contains("href=\"kindle:flow:0001?mime=text/css\" type=\"text/css\" media=\"screen\""));
+        assert!(standalone.contains("title=\"Dark &amp; blue\" href='kindle:flow:0002?mime=text/css' alternate='yes'"));
+        assert!(standalone.contains("href=\"../css/missing.css\""));
+        assert!(standalone.contains("href=\"../css/a.css\" type=\"text/xsl\""));
+        assert!(standalone.ends_with("<?xml-stylesheet href=\"../css/a.css\"?>"));
+    }
 }
 
 struct Packed {
@@ -324,7 +512,13 @@ impl Packed {
         let rewritten = Rewritten::apply(source, edits);
         let start = rewritten.offset(bounds.start);
         let end = rewritten.offset(bounds.end);
-        let svg_head = svg.then(|| format!("<html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title>Illustration</title></head><body aid=\"{aid}\">"));
+        let svg_head = svg.then(|| {
+            let sheets: String = svg_stylesheets(&document, path, assets)
+                .into_iter()
+                .map(|sheet| sheet.link)
+                .collect();
+            format!("<html xmlns=\"{XHTML}\"><head><title>Illustration</title>{sheets}</head><body aid=\"{aid}\">")
+        });
         let content_start = self.text.len() + svg_head.as_ref().map_or(start, String::len);
         let mut markers = self
             .page_markers
@@ -522,15 +716,19 @@ pub(super) fn export(input: &Path, output: &Path) -> Result<String> {
     let mut starts = vec![0];
     for (path, media, bytes) in &assets.flows {
         starts.push(packed.text.len());
-        let source = crate::plain::decode(bytes)?;
-        if media == "text/css" {
+        if matches!(media.as_str(), "text/vtt" | "application/ttml+xml") {
+            packed.text.push_str(std::str::from_utf8(bytes)?);
+        } else if media == "text/css" {
+            let source = crate::plain::decode(bytes)?;
             packed
                 .text
-                .push_str(&css::rewrite(&source, &|href| assets.css_url(path, href)));
+                .push_str(&assets.stylesheet(path, &source));
         } else {
+            let source = crate::plain::decode(bytes)?;
             let document =
                 parse_xml(&source).with_context(|| format!("invalid EPUB SVG {path}"))?;
-            let edits = patches(&source, &document, path, &assets, &HashMap::new());
+            let mut edits = patches(&source, &document, path, &assets, &HashMap::new());
+            edits.extend(svg_stylesheets(&document, path, &assets).into_iter().map(|sheet| sheet.instruction));
             packed.text.push_str(&Rewritten::apply(&source, edits).text);
         }
         ensure!(

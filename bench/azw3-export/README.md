@@ -1,6 +1,6 @@
 # EPUB to AZW3
 
-Bookconv writes standalone KF8 with PalmDOC compression. The writer carries across reading-order XHTML, native nested navigation, internal links, linked CSS, SVG, JPEG, PNG, GIF, and TrueType and OpenType fonts. It supports WOFF 1 wrappers and EPUB's IDPF font obfuscation. [KF8 format reference](https://wiki.mobileread.com/wiki/KF8)
+Bookconv writes standalone KF8 with PalmDOC compression. The writer carries across reading-order XHTML, native nested navigation, internal links, linked CSS, SVG, JPEG, PNG, GIF, and TrueType and OpenType fonts. It supports WOFF 1 wrappers and EPUB's IDPF font obfuscation. It also carries MP3 and MP4 audio, MP4 and WebM video, and UTF-8 WebVTT and TTML captions for EPUB round trips. [KF8 format reference](https://wiki.mobileread.com/wiki/KF8)
 
 ## Performance
 
@@ -74,6 +74,74 @@ python3 -B bench/complex/audit_azw3_pages.py INPUT.epub BOOKCONV.azw3 CALIBRE.az
 Bookconv reimported all 300 Bookconv AZW3 outputs as EPUB. EPUBCheck 5.4.0 reported **zero errors and zero warnings across all 300** using the reimport code from `fc663ac`. The first reimport converted every file but only 72 passed. Most validation findings came from EPUB 2 presentation carried into EPUB 3, such as legacy table attributes and document headers. The reimport now translates those attributes to CSS, carries table summaries into accessible names, and normalizes document headers. The same validator passed 296 of the original Gutenberg EPUBs. [Per-book counts](epubcheck.csv)
 
 The same build converted all 600 pinned Gutenberg Kindle files to EPUB without EPUBCheck errors or warnings. Compared with the reader in the timing build, all 600 EPUBs retained identical normalized reading-order body text and byte-identical packaged assets. Every internal body and navigation link resolved. [Kindle regression audit](kindle-regression.csv) · [Pinned Kindle inputs](../kindle-baseline/inputs.csv)
+
+### Relative web links and invalid font sources
+
+The Japanese scroll sample uses an HTML base URL for 32 relative web-link occurrences. Bookconv resolves those links while retaining in-book chapter and resource targets. The sailing sample contains four valid TrueType files and a fifth file with an invalid font header. Bookconv removes the unusable source from the CSS font list and keeps the other fallback candidates in order. [HTML base element](https://html.spec.whatwg.org/multipage/semantics.html#the-base-element) · [CSS font source lists](https://www.w3.org/TR/css-fonts-4/#src-desc)
+
+| Measure after EPUB → AZW3 → EPUB | Bookconv | Previous Bookconv (`def904a`) | Calibre 9.20.0 |
+| --- | ---: | ---: | ---: |
+| Web links with the correct destination | 32/32 | 0/32 | 0/32 |
+| Valid sailing fonts with matching raw font bytes | 4/4 | 4/4 | 4/4 |
+| EPUBs with zero errors and warnings | 2/2 | 0/2 | 1/2 |
+
+Libmobi independently recovered the 32 links and four valid fonts from the new AZW3 files. The EPUB audit uses FontTools to verify font-table checksums and reverses standard IDPF font obfuscation before comparing font hashes. The previous Bookconv EPUBCheck 5.4.0 reports contained 22 missing-resource diagnostics for the scroll and one for the sailing font. Calibre’s scroll EPUB had three errors, and its sailing EPUB generated informational diagnostics. [Per-file results and pinned source hashes](roundtrip-resources.csv)
+
+All 347 checksum-pinned EPUB inputs exported in the regression run. Outside these two repaired samples, all 345 AZW3 outputs matched the previous build byte for byte. [Per-file regression results](resource-regression.csv)
+
+Use the pinned source EPUBs, `--no-inline-toc` on Calibre’s AZW3 export, and `--epub-version 3 --flow-size 0` on its EPUB reimport. The audit requires FontTools.
+
+```sh
+bookconv convert INPUT.epub OUTPUT.azw3
+bookconv convert OUTPUT.azw3 REBUILT.epub
+python3 -B bench/azw3-export/audit_roundtrip_resources.py INPUT.epub REBUILT.epub
+java -jar /path/to/epubcheck.jar REBUILT.epub
+```
+
+### Complex AZW3 round trips
+
+The full comparison used 47 checksum-pinned complex source EPUBs, Calibre 9.20.0, and EPUBCheck 5.4.0. Both converters used their usual AZW3 paths, with Calibre’s inline table of contents disabled. Calibre reimported with EPUB 3 selected and size-based splitting disabled. The original comparison used Bookconv `d7b014a`. The updated Bookconv result includes the SVG stylesheet repair below. [Source corpus and licenses](../complex/manifest.csv) · [Original per-file exits and diagnostics](complex-roundtrips.csv)
+
+| EPUB → AZW3 → EPUB | Bookconv | Calibre |
+| --- | ---: | ---: |
+| Round trips completed | 47/47 | 43/47 |
+| Rebuilt EPUBs with zero errors | 47/47 | 8/43 |
+| Rebuilt EPUBs with zero errors and warnings | 44/47 | 7/43 |
+
+Calibre failed with an empty-spine error on two raster-spine and two SVG-spine books. Bookconv converted all four. EPUBCheck issued warnings about deprecated EPUB elements in two other titles and about a remote font in a third. All ten right-to-left source EPUBs in the [page progression audit](../complex/README.md#kindle-page-progression) pass on the Bookconv AZW3 route.
+
+#### SVG spine stylesheets
+
+The SVG-spine edition of *Sous le Vent* associates its 13 pages with a shared stylesheet using XML processing instructions. Bookconv rebases those references when copying standalone SVGs and links the stylesheet from the XHTML chapter that carries each reading-order SVG. This preserves the CSS and its font references. [XML stylesheet associations](https://www.w3.org/TR/xml-stylesheet/) · [SVG stylesheet model](https://www.w3.org/TR/SVG2/styling.html)
+
+At a 736 × 1162 viewport in Chrome 158, **13/13** rebuilt spine pages matched the original pixels, up from **1/13**. Chrome loaded the same font families on every page. Libmobi independently found a resolving stylesheet link in all 13 AZW3 chapters. The rebuilt EPUB’s 13 standalone SVG resources also link to the bundled stylesheet. All three unique font targets resolve. The rebuilt EPUB passed EPUBCheck without errors or warnings. Calibre did not produce an AZW3 file for this edition. [Page-by-page rendering audit](svg-spine-render.csv)
+
+All 346 other AZW3 exports in the 347-input regression run were byte identical. On the 46 other complex inputs, every rebuilt EPUB entry matched the previous verified EPUB after normalizing the package modification timestamp. [Per-source export and package comparisons](svg-spine-regression.csv)
+
+Run the browser comparison on the pinned source EPUB and the two rebuilt editions using Python with Pillow and Playwright, and a local installation of Chrome.
+
+```sh
+python3 -B bench/azw3-export/audit_svg_spine.py SOURCE.epub PREVIOUS.epub REBUILT.epub svg-render.csv
+```
+
+### Audio, video, and captions
+
+Bookconv stores audio and video payloads in Kindle `AUDI` and `VIDE` records and carries UTF-8 captions in separate KF8 text flows. The EPUB reader restores the media types and reconnects each local HTML playback or caption reference. [Libmobi multimedia decoder](https://github.com/bfabiszewski/libmobi/blob/906274205c11944b628da1c553b255acb1af7c55/src/util.c)
+
+| Five published EPUBs through AZW3 | Bookconv | Previous Bookconv | Calibre 9.20.0 |
+| --- | ---: | ---: | ---: |
+| Byte-identical audio, video, and caption files | 13/13 | 0/13 | 0/13 |
+| Resolved HTML playback and caption references in *A Shared Culture* | 15/15 | 0/15 | 0/15 |
+
+The seven assets in *A Shared Culture* comprise one MP3 soundtrack, two video encodings, and four caption files. Libmobi independently extracted all seven from the AZW3 with matching hashes. In Chrome 158, playback time advanced for MP4, WebM, and MP3, and Chrome loaded 56 English and 55 French WebVTT cues for either video encoding. The audit checks TTML file bytes and references. It covers file preservation and browser playback after reimport. Kindle device playback and SMIL synchronization are outside its scope. [Per-file comparison and EPUBCheck results](media-roundtrips.csv) · [Chrome playback measurements](media-playback.json)
+
+The other four EPUBs contribute six audio files from their media overlays. Across all five rebuilt EPUBs, EPUBCheck 5.4.0 reported zero errors, with the original `epub:trigger` deprecation in *A Shared Culture*. All 342 other AZW3 exports in the 347-input run matched the previous release byte for byte. The Calibre comparison uses the settings from the complex round-trip benchmark above. [Export regression results](media-regression.csv)
+
+```sh
+bookconv convert SOURCE.epub OUTPUT.azw3
+bookconv convert OUTPUT.azw3 REBUILT.epub
+python3 -B bench/azw3-export/audit_media.py SOURCE.epub REBUILT.epub
+```
 
 ## Reproduce
 

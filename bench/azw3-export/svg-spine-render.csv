@@ -1,0 +1,14 @@
+spine_index,source,rebuilt,previous_different_pixels,rebuilt_different_pixels,source_loaded_fonts,previous_loaded_fonts,rebuilt_loaded_fonts,rebuilt_loaded_font_families_match,chrome_version
+1,EPUB/Content/pageNum-1.svg,OEBPS/part0001.xhtml,4344,0,1,0,1,1,158.0.8127.108
+2,EPUB/Content/pageNum-2.svg,OEBPS/part0002.xhtml,98418,0,3,0,3,1,158.0.8127.108
+3,EPUB/Content/pageNum-3.svg,OEBPS/part0003.xhtml,16614,0,2,0,2,1,158.0.8127.108
+4,EPUB/Content/pageNum-4.svg,OEBPS/part0004.xhtml,10088,0,1,0,1,1,158.0.8127.108
+5,EPUB/Content/pageNum-5.svg,OEBPS/part0005.xhtml,88469,0,1,0,1,1,158.0.8127.108
+6,EPUB/Content/pageNum-8.svg,OEBPS/part0006.xhtml,0,0,0,0,0,1,158.0.8127.108
+7,EPUB/Content/pageNum-9.svg,OEBPS/part0007.xhtml,491,0,1,0,1,1,158.0.8127.108
+8,EPUB/Content/pageNum-10.svg,OEBPS/part0008.xhtml,855055,0,0,0,0,1,158.0.8127.108
+9,EPUB/Content/pageNum-11.svg,OEBPS/part0009.xhtml,107338,0,1,0,1,1,158.0.8127.108
+10,EPUB/Content/pageNum-12.svg,OEBPS/part0010.xhtml,144979,0,1,0,1,1,158.0.8127.108
+11,EPUB/Content/pageNum-13.svg,OEBPS/part0011.xhtml,855179,0,0,0,0,1,158.0.8127.108
+12,EPUB/Content/pageNum-14.svg,OEBPS/part0012.xhtml,151197,0,1,0,1,1,158.0.8127.108
+13,EPUB/Content/pageNum-15.svg,OEBPS/part0013.xhtml,86731,0,1,0,1,1,158.0.8127.108

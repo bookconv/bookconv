@@ -372,6 +372,47 @@ fn bitmap_png(record: &[u8], remaining: &mut u64) -> Option<Vec<u8>> {
     Some(png)
 }
 
+fn ebml_vint(data: &[u8], keep_marker: bool) -> Option<(u64, &[u8])> {
+    let first = *data.first()?;
+    let length = first.leading_zeros() as usize + 1;
+    if length > 8 {
+        return None;
+    }
+    let (value, tail) = data.split_at_checked(length)?;
+    let first = if keep_marker { first } else { first & ((0xffu16 >> length) as u8) };
+    let value = value[1..].iter().fold(u64::from(first), |v, byte| (v << 8) | u64::from(*byte));
+    Some((value, tail))
+}
+
+fn is_webm(data: &[u8]) -> Option<bool> {
+    let header = data.strip_prefix(b"\x1a\x45\xdf\xa3")?;
+    let (size, fields) = ebml_vint(header, false)?;
+    let mut fields = fields.get(..usize::try_from(size).ok()?)?;
+    while !fields.is_empty() {
+        let (id, next) = ebml_vint(fields, true)?;
+        let (size, next) = ebml_vint(next, false)?;
+        let (content, rest) = next.split_at_checked(usize::try_from(size).ok()?)?;
+        if id == 0x4282 {
+            return Some(content == b"webm");
+        }
+        fields = rest;
+    }
+    Some(false)
+}
+
+pub(crate) fn embedded_media_type(video: bool, data: &[u8]) -> Option<(&'static str, &'static str)> {
+    let kind = if data.get(4..8) == Some(b"ftyp") {
+        if video { ("mp4", "video/mp4") } else { ("m4a", "audio/mp4") }
+    } else if video && is_webm(data) == Some(true) {
+        ("webm", "video/webm")
+    } else if data.starts_with(b"ID3") || (data.len() > 2 && data[0] == 0xff && data[1] & 0xe0 == 0xe0) {
+        ("mp3", "audio/mpeg")
+    } else {
+        return None;
+    };
+    Some(kind)
+}
+
 /// Embedded audio or video: an AUDI/VIDE record is a short header followed by the media file.
 fn media(rec: &[u8], number: usize) -> Option<Resource> {
     let video = rec.starts_with(b"VIDE");
@@ -380,13 +421,7 @@ fn media(rec: &[u8], number: usize) -> Option<Resource> {
     }
     let start = u32be(rec, 4).ok()? as usize;
     let data = rec.get(start..)?;
-    let (ext, media_type) = if data.get(4..8) == Some(b"ftyp") {
-        if video { ("mp4", "video/mp4") } else { ("m4a", "audio/mp4") }
-    } else if data.starts_with(b"ID3") || (data.len() > 2 && data[0] == 0xff && data[1] & 0xe0 == 0xe0) {
-        ("mp3", "audio/mpeg")
-    } else {
-        return None;
-    };
+    let (ext, media_type) = embedded_media_type(video, data)?;
     Some(Resource {
         name: format!("media/media{number:04}.{ext}"),
         media_type,
