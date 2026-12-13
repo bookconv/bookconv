@@ -103,6 +103,25 @@ python3 -B bench/complex/audit_kindle_page_navigation.py \
   corpus/complex/epub/WCAG.epub BOOKCONV_OUTPUT.epub CALIBRE_OUTPUT.epub
 ```
 
+### Kindle binary page maps
+
+Bookconv reads Kindle PAGE records, resolves their offsets against the decompressed chapter markup, and writes EPUB 3 page navigation with labelled anchors. The authored MOBI test exercises 32-bit offsets, Roman and Arabic numbering, a custom Unicode label, a chapter break, and a page marker between list items. [Kindle PAGE record reader reference](https://github.com/kevinhendricks/KindleUnpack/blob/master/lib/mobi_pagemap.py) · [KF8 offset reference](https://github.com/kevinhendricks/KindleUnpack/blob/master/lib/mobi_k8proc.py)
+
+| Edition | Page links in the binary records | Bookconv | Previous Bookconv | Calibre 9.20.0 with EPUB 3 |
+|---|---:|---:|---:|---:|
+| Three KindleGen MOBI+KF8 combos | 3 | 3 | 0 | 0 |
+| Three standalone MOBI editions | 3 | 3 | 0 | 0 |
+| Three standalone KF8 AZW3 editions | 3 | 3 | 0 | 0 |
+
+The nine inputs represent three distinct DRM-free libmobi test fixtures. Each PAGE record supplies one link labelled `1`. The audit verified that each Bookconv link resolves at the first heading of its output chapter. EPUBCheck 5.4.0 reported zero errors and warnings across the nine Bookconv outputs. All 710 hash-verified Kindle inputs in the regression set produced identical EPUB entries after normalizing the modification timestamp. [Page links and input hashes](binary-page-maps/pages.csv) · [EPUBCheck](binary-page-maps/epubcheck.csv) · [Corpus diff](binary-page-maps/packages.csv) · [Run metadata](binary-page-maps/run.json) · [Pinned libmobi fixtures](https://github.com/bfabiszewski/libmobi/tree/906274205c11944b628da1c553b255acb1af7c55/tests/samples)
+
+To reproduce, prepare the original combo files and legacy-only editions with the audit. Use libmobi’s `mobitool -t -o INPUTS ORIGINAL.mobi` for each fixture, rename each resulting `-split.azw3` to `-kf8.azw3`, and place only the nine audited editions in the input directory. Convert each input to an EPUB of the same stem with both tools, using `--epub-version 3` for Calibre.
+
+```sh
+python3 -B bench/complex/audit_kindle_binary_pages.py INPUTS --prepare-from LIBMOBI_SAMPLES
+python3 -B bench/complex/audit_kindle_binary_pages.py INPUTS BOOKCONV_OUTPUTS CALIBRE_OUTPUTS
+```
+
 ### Tables through Markdown
 
 Bookconv uses pipe tables for simple grids with a single header row. It keeps HTML for features that pipe tables cannot represent, including merged cells, captions, row headers and complex cells in data tables. A link to a table row stays on that row. The EPUB writer packages images inside HTML tables alongside images written with ordinary Markdown syntax.

@@ -195,11 +195,26 @@ pub(super) fn build(c: &Container, h: &Header) -> Result<Publication> {
     inserts.sort();
     keep_table_anchors(&raw, &mut inserts);
     inserts.sort();
+    let pages = super::pages::read(c, h);
+    let mut page_inserts = super::pages::positions(&raw, &pages, 0, h.codepage == 65001)
+        .into_iter()
+        .peekable();
     let mut marked = Vec::with_capacity(raw.len() + inserts.len() * 28);
     let mut last = 0;
     for (at, target) in inserts {
+        while page_inserts.peek().is_some_and(|point| point.0 <= at) {
+            let (page_at, page) = page_inserts.next().unwrap();
+            marked.extend_from_slice(&raw[last..page_at]);
+            marked.extend_from_slice(page.marker().as_bytes());
+            last = page_at;
+        }
         marked.extend_from_slice(&raw[last..at]);
         marked.extend_from_slice(format!("<span id=\"filepos{target}\"></span>").as_bytes());
+        last = at;
+    }
+    for (at, page) in page_inserts {
+        marked.extend_from_slice(&raw[last..at]);
+        marked.extend_from_slice(page.marker().as_bytes());
         last = at;
     }
     marked.extend_from_slice(&raw[last..]);
