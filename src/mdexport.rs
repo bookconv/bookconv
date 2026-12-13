@@ -518,12 +518,17 @@ impl Prep {
         let mut out = String::with_capacity(body.len() + body.len() / 16);
         let mut last = 0;
         let mut in_heading = false;
+        let mut annotation_depth = 0usize;
         for m in self.tag.captures_iter(body) {
             let whole = m.get(0).unwrap();
             out.push_str(&body[last..whole.start()]);
             last = whole.end();
             let name = m[2].to_ascii_lowercase();
+            let annotation = matches!(name.as_str(), "math" | "ruby");
             if &m[1] == "/" {
+                if annotation {
+                    annotation_depth = annotation_depth.saturating_sub(1);
+                }
                 if is_heading(&name) {
                     in_heading = false;
                 }
@@ -535,6 +540,9 @@ impl Prep {
             }
             let rest = m.get(3).unwrap();
             let self_closing = rest.as_str().trim_end().ends_with('/');
+            if annotation && !self_closing {
+                annotation_depth += 1;
+            }
             if is_heading(&name) {
                 in_heading = !self_closing;
             }
@@ -592,9 +600,9 @@ impl Prep {
                     }
                     (_, "id") | ("a", "name") => {
                         if let Some(i) = links.slug(path, &unescape_attr(value)) {
-                            if table_shell(&name) {
-                                // Text inside a table shell is foster-parented out of
-                                // the table by HTML parsers. Keep the ID on its element.
+                            if key == "id" && (table_shell(&name) || annotation || annotation_depth > 0) {
+                                // A placeholder could become invalid text or markup inside
+                                // a table shell or annotation. Keep its ID on the element.
                                 edits.push((span.0, span.1, links.names[i].clone()));
                             } else if !anchors.contains(&i) {
                                 anchors.push(i);
@@ -1267,6 +1275,24 @@ fn inspect_table(node: &Node<'_>, structure: &mut TableStructure) {
     }
 }
 
+/// CommonMark parses the text between inline HTML tags. Character references
+/// keep Markdown punctuation and line breaks literal inside the annotation.
+fn annotation_handler(_: &dyn Handlers, element: &Element) -> Option<HandlerResult> {
+    static TOKENS: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r#"(?s)<!--.*?-->|</?[A-Za-z][A-Za-z0-9:_-]*(?:[^<>"']|"[^"]*"|'[^']*')*>|[\\`*_\[\]~|\r\n]"#).unwrap()
+    });
+    let html = element.node.html();
+    let escaped = TOKENS.replace_all(&html, |captures: &regex::Captures| {
+        let token = &captures[0];
+        if token.len() == 1 {
+            format!("&#{};", token.as_bytes()[0])
+        } else {
+            token.replace('|', "&#124;").replace('\r', "&#13;").replace('\n', "&#10;")
+        }
+    });
+    Some(escaped.into_owned().into())
+}
+
 fn html_table(node: &Node<'_>) -> HandlerResult {
     // Keep the entire block on one Markdown line. A blank line inside HTML
     // would restart Markdown parsing. References retain literal breaks in pre.
@@ -1342,6 +1368,47 @@ fn dl_handler(handlers: &dyn Handlers, element: &Element) -> Option<HandlerResul
         format!(" {content}\n\n")
     }
     .into())
+}
+
+/// HTML parsers recognize MathML by its local names. Use the XML namespace
+/// bindings to rewrite qualified MathML tags before HTML parsing.
+pub fn unprefix_mathml(html: &str) -> std::borrow::Cow<'_, str> {
+    use std::borrow::Cow;
+    const MATHML: &str = "http://www.w3.org/1998/Math/MathML";
+    if !html.contains(MATHML) || !html.contains("xmlns:") {
+        return Cow::Borrowed(html);
+    }
+    let options = roxmltree::ParsingOptions { allow_dtd: true, ..Default::default() };
+    let Ok(doc) = roxmltree::Document::parse_with_options(html, options) else {
+        return Cow::Borrowed(html);
+    };
+    let mut prefixes = Vec::new();
+    for node in doc.descendants().filter(|node| node.tag_name().namespace() == Some(MATHML)) {
+        let range = node.range();
+        let opening = range.start + 1;
+        let name = html[opening..].split([' ', '\t', '\r', '\n', '>', '/']).next().unwrap();
+        let Some((prefix, _)) = name.split_once(':') else {
+            continue;
+        };
+        let length = prefix.len() + 1;
+        prefixes.push(opening..opening + length);
+        let contents = &html[range.clone()];
+        if !contents.ends_with("/>") {
+            if let Some(close) = contents.rfind("</") {
+                let start = range.start + close + 2;
+                prefixes.push(start..start + length);
+            }
+        }
+    }
+    if prefixes.is_empty() {
+        return Cow::Borrowed(html);
+    }
+    prefixes.sort_unstable_by_key(|range| std::cmp::Reverse(range.start));
+    let mut normalized = html.to_owned();
+    for range in prefixes {
+        normalized.replace_range(range, "");
+    }
+    Cow::Owned(normalized)
 }
 
 /// The HTML to Markdown converter used for every chapter of a book.
@@ -1427,6 +1494,7 @@ pub fn converter(styles: Arc<Styles>) -> HtmlToMarkdown {
             },
         )
         .add_handler(vec!["sup", "sub"], sup_sub_handler)
+        .add_handler(vec!["math", "ruby"], annotation_handler)
         .add_handler(vec!["table"], table_handler)
         .build()
 }

@@ -88,6 +88,20 @@ Calibre exported Markdown as text with image references enabled and reimported i
 
 To reproduce the table audit, export each EPUB to Markdown and rebuild it as an EPUB with the original filename in a separate output directory. Use `python3 -B bench/complex/audit_tables.py SOURCE_DIR REBUILT_DIR` to compare the two directories.
 
+### MathML and ruby through Markdown
+
+Bookconv keeps MathML equations and ruby annotations as inline HTML in Markdown and rebuilds them as namespaced EPUB content. The authored test also checks a link across chapters to an equation, literal TeX punctuation, and a ruby reading with fallback parentheses.
+
+| Converter | MathML equations matched | Ruby annotations matched |
+| --- | ---: | ---: |
+| Bookconv before this change | 0/10,281 | 0/9,605 |
+| Bookconv with annotation preservation | 10,281/10,281 | 9,605/9,605 |
+| Calibre 9.20.0 | 0/10,281 | 0/9,605 |
+
+Six of the 47 verified complex EPUBs contain formulas or ruby in their reading-order XHTML. The six completed both converters’ Markdown round trips. The equations appear in 71 rebuilt spine documents, all of which declare the EPUB `mathml` property. The tree audit compares elements, attributes and text, allowing regenerated IDs and resource paths, equivalent language attributes and surrounding XML whitespace. It measures structural fidelity. Font appearance and vertical layout were outside this comparison. [Audit script](audit_annotations.py) · [Previous Bookconv](results/markdown-annotations/baseline.csv) · [Current Bookconv](results/markdown-annotations/candidate.csv) · [Calibre](results/markdown-annotations/calibre.csv)
+
+EPUBCheck 5.4.0 reported zero errors and warnings across all **347** Bookconv round trips, comprising 300 Gutenberg EPUBs and 47 complex EPUBs. Two pinned Wikisource inputs were unavailable for this run. The Calibre comparison uses the same Markdown and EPUB 3 settings as the table audit. [EPUBCheck results](results/markdown-annotations/epubcheck.csv) · [Input hashes and conversion exits](results/markdown-annotations/inputs.csv) · [Versions and fingerprints](results/markdown-annotations/run.json)
+
 ## What is in it
 
 | Set | Files | Where it comes from |
@@ -238,8 +252,6 @@ Each defect below was reproduced on a corpus file, fixed, and given a regression
 The [known-answer fixture](fixtures/known-answer.md) records what bookconv produces today, including these wrong or lossy renderings:
 
 - Unlabelled layout tables can be flattened into reading-order blocks. The table audit measures the work on data tables, captions, cell spans and table images.
-- MathML becomes its bare text (`x2+1` for x² + 1); structure and `alttext` are lost.
-- Ruby annotations are run into the base text (`漢kan字ji`).
 - Text hidden with `display: none` is exported.
 - Definition lists become plain paragraphs.
 - Leading spaces in verse lines are lost.
