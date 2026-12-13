@@ -1,6 +1,6 @@
 //! Apply static visibility and verse layout before Markdown export.
 
-use super::{capitalization, list_style, pagination, verse, writing};
+use super::{capitalization, fonts, list_style, pagination, verse, writing};
 
 use cssparser::{
     parse_important, AtRuleParser, CowRcStr, DeclarationParser, ParseError, Parser, ParserInput,
@@ -9,6 +9,7 @@ use cssparser::{
 use roxmltree::{Document, Node};
 use std::borrow::Cow;
 use std::collections::HashMap;
+use std::sync::Arc;
 
 #[derive(Clone, Copy)]
 struct Display {
@@ -300,6 +301,7 @@ struct Rule {
     list_marker: Option<(list_style::Marker, bool)>,
     pagination: pagination::Declarations,
     capitalization: capitalization::Declarations,
+    font: Option<Arc<(fonts::FamilyList, bool)>>,
 }
 
 pub(crate) struct Sheet(Vec<Rule>);
@@ -326,6 +328,7 @@ struct SheetParser {
     list_markers: bool,
     paginated: bool,
     capitalization: bool,
+    font: bool,
 }
 
 impl<'i> AtRuleParser<'i> for SheetParser {
@@ -391,9 +394,9 @@ impl<'i> QualifiedRuleParser<'i> for SheetParser {
         input: &mut Parser<'i, 't>,
     ) -> Result<Vec<Rule>, ParseError<'i, ()>> {
         let start = input.state();
-        let display = display(input);
+        let display = if self.font { None } else { display(input) };
         input.reset(&start);
-        let verse_layout: std::sync::Arc<str> = if self.paginated {
+        let verse_layout: Arc<str> = if self.paginated || self.font {
             "".into()
         } else {
             verse::layout(input).into()
@@ -421,7 +424,14 @@ impl<'i> QualifiedRuleParser<'i> for SheetParser {
         } else {
             [None; 2]
         };
+        let font = if self.font {
+            input.reset(&start);
+            fonts::declarations(input).map(Arc::new)
+        } else {
+            None
+        };
         if display.is_none()
+            && font.is_none()
             && capitalization.iter().all(Option::is_none)
             && pagination.iter().all(Option::is_none)
             && verse_layout.is_empty()
@@ -440,6 +450,7 @@ impl<'i> QualifiedRuleParser<'i> for SheetParser {
                 list_marker,
                 pagination,
                 capitalization,
+                font: font.clone(),
             })
             .collect())
     }
@@ -457,11 +468,11 @@ impl Sheet {
     }
 
     pub(crate) fn parse(css: &str) -> Self {
-        Self::parse_rules(css, false, false, false)
+        Self::parse_rules(css, false, false, false, false)
     }
 
     pub(crate) fn parse_word_styles(css: &str, list_markers: bool, capitalization: bool) -> Self {
-        Self::parse_rules(css, list_markers, false, capitalization)
+        Self::parse_rules(css, list_markers, false, capitalization, false)
     }
 
     pub(crate) fn sets_capitalization(&self) -> bool {
@@ -477,17 +488,28 @@ impl Sheet {
     }
 
     pub(crate) fn parse_pagination(css: &str) -> Self {
-        Self::parse_rules(css, false, true, false)
+        Self::parse_rules(css, false, true, false, false)
     }
 
-    fn parse_rules(css: &str, list_markers: bool, paginated: bool, capitalization: bool) -> Self {
+    pub(crate) fn parse_font_styles(css: &str) -> Self {
+        Self::parse_rules(css, false, false, false, true)
+    }
+
+    fn parse_rules(
+        css: &str,
+        list_markers: bool,
+        paginated: bool,
+        capitalization: bool,
+        font: bool,
+    ) -> Self {
         let mut input = ParserInput::new(css);
         let mut parser = SheetParser {
             depth: 0,
-            writing: !paginated && writing::might_contain(css),
+            writing: !paginated && !font && writing::might_contain(css),
             list_markers,
             paginated,
             capitalization,
+            font,
         };
         Self(
             StyleSheetParser::new(&mut Parser::new(&mut input), &mut parser)
@@ -540,6 +562,27 @@ pub(crate) fn capitalization<'a>(
         }
     }
     settings.map(|setting| setting.map(|(_, value)| value))
+}
+
+pub(crate) fn font_family<'a>(
+    node: Node<'_, '_>,
+    sheets: impl Iterator<Item = &'a Sheet>,
+) -> Option<fonts::FamilyList> {
+    let mut family = None;
+    for rule in sheets.flat_map(|sheet| &sheet.0) {
+        if let Some((value, important)) = rule.font.as_deref() {
+            if rule.selector.matches(node, rule.selector.compounds.len() - 1, &mut 256) {
+                cascade(&mut family, value.clone(), *important, false, rule.selector.specificity);
+            }
+        }
+    }
+    if let Some(css) = node.attribute("style") {
+        let mut input = ParserInput::new(css);
+        if let Some((value, important)) = fonts::declarations(&mut Parser::new(&mut input)) {
+            cascade(&mut family, value, important, true, [0; 3]);
+        }
+    }
+    family.map(|(_, value)| value)
 }
 
 pub(crate) fn page_breaks<'a>(

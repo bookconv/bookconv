@@ -2,6 +2,7 @@
 
 pub(crate) mod cfi;
 mod fonts;
+mod markdown_fonts;
 
 use crate::mdexport::{visibility, writing};
 use crate::mdexport::{converter, strip_non_content, yaml_string, Backgrounds, Prep, Styles};
@@ -109,6 +110,7 @@ pub struct MarkdownExport {
     pub markdown: String,
     /// (file name, bytes) for every image the text refers to.
     pub images: Vec<(String, Vec<u8>)>,
+    pub fonts: Vec<(String, Vec<u8>)>,
 }
 
 pub(crate) fn parse_xml(text: &str) -> std::result::Result<roxmltree::Document<'_>, roxmltree::Error> {
@@ -546,6 +548,17 @@ impl Book {
         let mut reserved_names: HashSet<_> = image_paths.iter()
             .filter_map(|path| path.rsplit('/').next().map(str::to_owned))
             .collect();
+        let fonts = markdown_fonts::MarkdownFonts::collect(
+            self, &chapters, &texts, images_dir, &mut reserved_names,
+        );
+        for (key, values) in [("font-families", &fonts.families), ("font-faces", &fonts.faces)] {
+            if !values.is_empty() {
+                out.push_str(&format!("{key}:\n"));
+                for value in values {
+                    out.push_str(&format!("  - {}\n", yaml_string(value)));
+                }
+            }
+        }
         let mut inline_images = Vec::new();
         let mut next_svg = 0;
         let illustrated: Vec<_> = chapters.iter().zip(&visible).map(|(path, (html, _))| {
@@ -596,6 +609,7 @@ impl Book {
         let mut order: Vec<String> = Vec::new();
 
         let mut next_chapter = 0;
+        let mut family = None;
         let mut direction = None;
         let mut writing = writing::Layout::default();
         for (path, is_chapter) in &reading_order {
@@ -616,6 +630,7 @@ impl Book {
                         n
                     }
                 };
+                write_font_change(&mut out, &mut family, None);
                 write_direction_change(&mut out, &mut direction, None);
                 write_writing_change(&mut out, &mut writing, writing::Layout::default());
                 if let Some(anchor) = links.chapter_anchor(path) {
@@ -627,6 +642,7 @@ impl Book {
             }
             let (html, body) = (&texts[next_chapter], &bodies[next_chapter]);
             let layout = visible[next_chapter].1;
+            let chapter_font = fonts.chapters.get(next_chapter).copied().flatten();
             next_chapter += 1;
             let mut backgrounds = Backgrounds::default();
             for href in prep.linked_css(html) {
@@ -668,6 +684,7 @@ impl Book {
             if md.is_empty() && anchor.is_none() {
                 continue;
             }
+            write_font_change(&mut out, &mut family, chapter_font);
             write_direction_change(&mut out, &mut direction, document_direction(html));
             write_writing_change(&mut out, &mut writing, layout);
             if let Some(a) = anchor {
@@ -703,6 +720,7 @@ impl Book {
         Ok(MarkdownExport {
             markdown: out,
             images,
+            fonts: fonts.files,
         })
     }
 }
@@ -749,6 +767,13 @@ fn document_direction(html: &str) -> Option<&'static str> {
         .and_then(|node| node.attribute("dir"))
         .and_then(text_direction)
         .or_else(|| root.attribute("dir").and_then(text_direction))
+}
+
+fn write_font_change(out: &mut String, active: &mut Option<usize>, next: Option<usize>) {
+    if *active != next {
+        *active = next;
+        out.push_str(&format!("<!-- bookconv:font-family={} -->\n\n", next.unwrap_or(0)));
+    }
 }
 
 fn write_direction_change(out: &mut String, active: &mut Option<&str>, next: Option<&'static str>) {

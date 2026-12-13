@@ -477,6 +477,6 @@ The two pinned Wikisource exports were unavailable in the latest run. The earlie
 
 The [known-answer fixture](fixtures/known-answer.md) records what Bookconv produces today. Unlabelled layout tables can be flattened into reading-order blocks. The table audit measures data tables, captions, cell spans and table images.
 
-The standalone SVG comparison covers three pages. The inline illustration comparison covers twelve figures in one book. The Markdown corpus still has open rendering gaps for full fixed-layout books, embedded fonts outside the tested SVG pages, alternate writing-mode themes, narrated playback, and scripted interactivity.
+The standalone SVG comparison covers three pages. The inline illustration comparison covers twelve figures in one book. The Markdown corpus still has open rendering gaps for full fixed-layout books, descendant font-family overrides outside the [embedded body font benchmark](markdown-fonts/), alternate writing-mode themes, narrated playback, and scripted interactivity.
 
 The retention figures count letters and words without regard to order, so they detect lost text, not misplaced text.

@@ -1,0 +1,10 @@
+pass,output,fatal,errors,warnings
+first,wasteland-otf-obf.epub,0,0,0
+first,wasteland-otf.epub,0,0,0
+first,wasteland-woff-obf.epub,0,0,0
+first,wasteland-woff.epub,0,0,0
+second,wasteland-otf-obf.epub,0,0,0
+second,wasteland-otf.epub,0,0,0
+second,wasteland-woff-obf.epub,0,0,0
+second,wasteland-woff.epub,0,0,0
+authored,scopes-roundtrip.epub,0,0,0

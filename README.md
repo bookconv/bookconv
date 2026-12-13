@@ -169,6 +169,8 @@ Bookconv matched the source verse indentation in **4/4 published EPUB samples** 
 
 Bookconv preserved **12/12 inline SVG illustrations** and **17/17 SVG text elements** through EPUB → Markdown → EPUB in the fixed-layout sample. Calibre 9.20.0 retained no SVG figures on the same route. Omitting unused font faces cut the rebuilt Bookconv EPUB by **60.4%** with identical rendered pixels across all 12 illustrations. [Inline SVG fidelity audit](bench/complex/README.md#inline-svg-artwork-through-markdown) · [Font embedding benchmark](bench/complex/README.md#inline-svg-font-embedding)
 
+Across four editions of *The Waste Land*, Bookconv preserved **12/12 embedded body fonts** through EPUB → Markdown → EPUB. Calibre 9.20.0 preserved **0/12**. Chromium matched the source’s regular, bold, and italic fonts at all 12 checked text samples. [Markdown body font comparison](bench/complex/markdown-fonts/)
+
 Bookconv and Calibre both passed all **23 static visibility cases** in a browser-checked EPUB → Markdown fixture. Bookconv also preserved the linked on-demand note. The Calibre export omitted its text and target. [Visibility audit](bench/complex/README.md#hidden-text-and-linked-notes-through-markdown)
 
 Bookconv preserved **97/97 definition lists** through EPUB → Markdown → EPUB. Calibre 9.20.0 preserved **0/97** on the same 12 books with its definition-list import extension enabled. [Definition-list fidelity audit](bench/complex/README.md#definition-lists-through-markdown)
