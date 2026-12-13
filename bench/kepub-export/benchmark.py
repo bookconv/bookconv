@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Time Bookconv and Calibre device transfer on the fixed-layout EPUB subset."""
+"""Time Bookconv and Calibre device transfer on a selected set of EPUBs."""
 import argparse
 import csv
 from pathlib import Path
@@ -12,7 +12,7 @@ from run import convert, executable  # noqa: E402
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("source", type=Path, help="directory of verified fixed-layout source EPUBs")
+    parser.add_argument("source", type=Path, help="directory of verified source EPUBs")
     parser.add_argument("bookconv", type=Path)
     parser.add_argument("scratch", type=Path, help="directory for failed converter logs")
     parser.add_argument("--repeats", type=int, default=3)
