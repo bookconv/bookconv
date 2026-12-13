@@ -5,6 +5,9 @@ mod notes;
 mod package;
 mod render;
 mod styles;
+mod vector;
+
+pub(crate) use vector::OFFICE_SVG;
 
 use crate::epub::{parse_xml, Book, Destination};
 use crate::util::{raster_type, xml_escape};
@@ -32,6 +35,7 @@ enum Content {
 struct Image {
     extension: &'static str,
     bytes: Vec<u8>,
+    svg: Option<Vec<u8>>,
     width: usize,
     height: usize,
 }
@@ -42,6 +46,7 @@ struct Export<'a> {
     notes: HashMap<Destination, notes::Kind>,
     images: Vec<Image>,
     image_paths: HashMap<String, Option<usize>>,
+    vector_paths: HashMap<String, usize>,
     image_bytes: usize,
     links: Vec<String>,
     link_ids: HashMap<String, usize>,
@@ -73,6 +78,7 @@ impl Export<'_> {
                             self.images.push(Image {
                                 extension,
                                 bytes,
+                                svg: None,
                                 width: size.width,
                                 height: size.height,
                             });
@@ -87,6 +93,47 @@ impl Export<'_> {
                 Ok(id)
             }
         }
+    }
+
+    fn vector_image(
+        &mut self,
+        node: Node<'_, '_>,
+        path: &str,
+        allow_blank: bool,
+    ) -> Result<Option<usize>> {
+        let standalone = node == node.document().root_element();
+        if standalone {
+            if let Some(&id) = self.vector_paths.get(path) {
+                return Ok(Some(id));
+            }
+        }
+        let Some(svg) = crate::svg_bundle::embed_figure(node, path, |asset, limit| {
+            let item = self.book.manifest.iter().find(|item| item.path == asset)?;
+            let font = item.media_type.starts_with("font/")
+                || asset.ends_with(".otf")
+                || asset.ends_with(".ttf");
+            let mut bytes = self.book.read_bytes_limited(asset, limit).ok()?;
+            if font && !self.book.restore_font(asset, &mut bytes) {
+                return None;
+            }
+            Some(bytes)
+        }) else {
+            return Ok(None);
+        };
+        let Some(image) = vector::normalize(&svg, allow_blank) else {
+            return Ok(None);
+        };
+        self.image_bytes += image.bytes.len() + image.svg.as_ref().map_or(0, Vec::len);
+        ensure!(
+            self.image_bytes <= TOTAL_LIMIT,
+            "DOCX images exceed the size limit"
+        );
+        self.images.push(image);
+        let id = self.images.len();
+        if standalone {
+            self.vector_paths.insert(path.to_owned(), id);
+        }
+        Ok(Some(id))
     }
 
     fn external_link(&mut self, href: &str) -> Option<usize> {
@@ -194,6 +241,7 @@ pub(crate) fn export(input: &Path, output: &Path) -> Result<String> {
         notes: note_index.used(),
         images: Vec::new(),
         image_paths: HashMap::new(),
+        vector_paths: HashMap::new(),
         image_bytes: 0,
         links: Vec::new(),
         link_ids: HashMap::new(),

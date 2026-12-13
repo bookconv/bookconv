@@ -147,7 +147,7 @@ fn attribute<'a>(tag: &str, name: &str, value: &'a str) -> Option<Cow<'a, str>> 
     }
 }
 
-pub(super) fn artwork(bytes: &[u8]) -> Option<Cow<'_, [u8]>> {
+pub(crate) fn artwork(bytes: &[u8]) -> Option<Cow<'_, [u8]>> {
     let document = Document::parse(std::str::from_utf8(bytes).ok()?).ok()?;
     let root = document.root_element();
     if !root.has_tag_name((SVG, "svg")) {

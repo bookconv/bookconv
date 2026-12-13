@@ -152,6 +152,9 @@ pub(super) fn write(output: &Path, document: &Document, export: &Export<'_>) -> 
         )
         .unwrap();
     }
+    if export.images.iter().any(|image| image.svg.is_some()) {
+        types.push_str(r#"<Default Extension="svg" ContentType="image/svg+xml"/>"#);
+    }
     let mut shared = String::new();
     for (i, link) in export.links.iter().enumerate() {
         write!(shared, r#"<Relationship Id="link{}" Type="{REL}/hyperlink" Target="{}" TargetMode="External"/>"#, i + 1, xml_escape(link)).unwrap();
@@ -165,6 +168,13 @@ pub(super) fn write(output: &Path, document: &Document, export: &Export<'_>) -> 
             image.extension
         )
         .unwrap();
+        if image.svg.is_some() {
+            let id = i + 1;
+            write!(
+                shared,
+                r#"<Relationship Id="vector{id}" Type="{REL}/image" Target="media/vector{id}.svg"/>"#
+            ).unwrap();
+        }
     }
     rels.push_str(&shared);
     rels.push_str("</Relationships>");
@@ -223,6 +233,10 @@ pub(super) fn write(output: &Path, document: &Document, export: &Export<'_>) -> 
             SimpleFileOptions::default(),
         )?;
         archive.write_all(&image.bytes)?;
+        if let Some(svg) = &image.svg {
+            archive.start_file(format!("word/media/vector{}.svg", i + 1), options)?;
+            archive.write_all(svg)?;
+        }
     }
     archive.finish()?;
     temp.persist(output)

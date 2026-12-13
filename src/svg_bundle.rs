@@ -243,7 +243,7 @@ fn append_style(styles: &mut String, css: &str, media: Option<&str>) {
     );
 }
 
-fn vector_content(node: roxmltree::Node<'_, '_>) -> bool {
+pub(crate) fn vector_content(node: roxmltree::Node<'_, '_>) -> bool {
     node.descendants().any(|child| {
         child.tag_name().namespace() == Some(SVG)
             && matches!(
@@ -302,6 +302,113 @@ fn standalone(node: roxmltree::Node<'_, '_>, html: &str) -> Option<String> {
     Some(svg)
 }
 
+fn chapter_styles(
+    tree: &roxmltree::Document<'_>,
+    path: &str,
+    read: &mut impl FnMut(&str, usize) -> Option<Vec<u8>>,
+) -> Vec<Style> {
+    let mut styles = Vec::new();
+    let mut available = STYLESHEET_LIMIT;
+    for node in tree.descendants().filter(|node| {
+        node.is_element()
+            && !node
+                .ancestors()
+                .any(|parent| parent.has_tag_name((SVG, "svg")))
+            && !node.has_attribute("disabled")
+    }) {
+        let sheet = if node.has_tag_name("link")
+            && node
+                .attribute("rel")
+                .is_some_and(|value| value.trim().eq_ignore_ascii_case("stylesheet"))
+        {
+            node.attribute("href")
+                .and_then(|href| asset_path(path, href))
+                .and_then(|target| {
+                    let content = String::from_utf8(read(&target, available)?).ok()?;
+                    Some((target, content))
+                })
+        } else if node.has_tag_name("style") {
+            node.text()
+                .filter(|text| text.len() <= available)
+                .map(|css| (path.to_owned(), css.to_owned()))
+        } else {
+            None
+        };
+        if let Some((path, css)) = sheet {
+            available -= css.len();
+            styles.push(Style {
+                css,
+                path,
+                media: node.attribute("media").map(str::to_owned),
+            });
+        }
+    }
+
+    styles
+}
+
+pub(crate) fn embed_figure(
+    node: roxmltree::Node<'_, '_>,
+    path: &str,
+    mut read: impl FnMut(&str, usize) -> Option<Vec<u8>>,
+) -> Option<Vec<u8>> {
+    let svg = standalone(node, node.document().input_text())?.into_bytes();
+    if node == node.document().root_element() {
+        let mut available = STYLESHEET_LIMIT;
+        let mut styles = Vec::new();
+        for pi in node
+            .document()
+            .root()
+            .children()
+            .filter_map(|child| child.pi())
+        {
+            if pi.target != "xml-stylesheet" {
+                continue;
+            }
+            let attributes = format!("<link {}/>", pi.value.unwrap_or_default());
+            let Ok(source) = roxmltree::Document::parse(&attributes) else {
+                continue;
+            };
+            let link = source.root_element();
+            if link
+                .attribute("type")
+                .is_some_and(|kind| kind != "text/css")
+                || link.attribute("alternate") == Some("yes")
+            {
+                continue;
+            }
+            let Some(path) = link
+                .attribute("href")
+                .and_then(|href| asset_path(path, href))
+            else {
+                continue;
+            };
+            let Some(css) = read(&path, available).and_then(|bytes| String::from_utf8(bytes).ok())
+            else {
+                continue;
+            };
+            available -= css.len();
+            styles.push(Style {
+                css,
+                path,
+                media: link.attribute("media").map(str::to_owned),
+            });
+        }
+        Some(embed_with_styles(svg, path, Some(&styles), read))
+    } else {
+        let styles = chapter_styles(node.document(), path, &mut read);
+        Some(embed_with_styles(svg, path, Some(&styles), read))
+    }
+}
+
+pub(crate) fn embedded_font_faces(tree: &roxmltree::Document<'_>) -> Vec<(String, Vec<u8>)> {
+    tree.descendants()
+        .filter_map(svg_style_text)
+        .filter_map(|text| text.text())
+        .flat_map(fonts::embedded_faces)
+        .collect()
+}
+
 /// Move static artwork out of XHTML before the Markdown parser flattens its
 /// text. Simple raster cover wrappers keep their existing image export.
 pub(crate) fn extract_inline<'a>(
@@ -343,42 +450,7 @@ pub(crate) fn extract_inline<'a>(
         return Cow::Borrowed(html);
     }
 
-    let mut styles = Vec::new();
-    let mut available = STYLESHEET_LIMIT;
-    for node in tree.descendants().filter(|node| {
-        node.is_element()
-            && !node
-                .ancestors()
-                .any(|parent| parent.has_tag_name((SVG, "svg")))
-            && !node.has_attribute("disabled")
-    }) {
-        let sheet = if node.has_tag_name("link")
-            && node
-                .attribute("rel")
-                .is_some_and(|value| value.trim().eq_ignore_ascii_case("stylesheet"))
-        {
-            node.attribute("href")
-                .and_then(|href| asset_path(path, href))
-                .and_then(|target| {
-                    let content = String::from_utf8(read(&target, available)?).ok()?;
-                    Some((target, content))
-                })
-        } else if node.has_tag_name("style") {
-            node.text()
-                .filter(|text| text.len() <= available)
-                .map(|css| (path.to_owned(), css.to_owned()))
-        } else {
-            None
-        };
-        if let Some((path, css)) = sheet {
-            available -= css.len();
-            styles.push(Style {
-                css,
-                path,
-                media: node.attribute("media").map(str::to_owned),
-            });
-        }
-    }
+    let styles = chapter_styles(&tree, path, &mut read);
 
     let mut output = String::with_capacity(html.len());
     let mut offset = 0;

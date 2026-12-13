@@ -1,0 +1,13 @@
+book,converter,conversion,native_svg_drawings,png_fallbacks,page_breaks,same_svg_after_reimport
+authored,bookconv,ok,2,2,0,2
+authored,calibre,ok,2,2,1,
+authored,prior,ok,0,0,0,
+sous-le-vent,bookconv,ok,12,12,0,12
+sous-le-vent,calibre,ok,0,0,13,
+sous-le-vent,prior,ok,0,0,0,
+svg-in-spine,bookconv,ok,6,6,5,6
+svg-in-spine,calibre,empty spine,,,,
+svg-in-spine,prior,ok,0,0,0,
+sous-le-vent_svg-in-spine,bookconv,ok,13,13,12,13
+sous-le-vent_svg-in-spine,calibre,empty spine,,,,
+sous-le-vent_svg-in-spine,prior,ok,0,0,0,
