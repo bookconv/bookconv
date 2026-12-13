@@ -118,15 +118,17 @@ fn css_len(v: &str) -> Option<String> {
 /// A single CSS value taken from a legacy attribute (a colour, a font name).
 /// Anything that could load a resource is refused outright.
 fn css_safe(v: &str) -> String {
-    let lower = v.to_ascii_lowercase();
+    // Remove the punctuation first: checking before stripping would let
+    // "u;rl(" or "u\\rl(" be assembled into the very word being refused.
+    let cleaned: String = v
+        .chars()
+        .filter(|c| !matches!(c, ';' | ':' | '"' | '\'' | '<' | '>' | '{' | '}' | '\\' | '(' | ')'))
+        .collect();
+    let lower = cleaned.to_ascii_lowercase();
     if ["url", "expression", "import", "image-set", "binding"].iter().any(|w| lower.contains(w)) {
         return String::new();
     }
-    v.chars()
-        .filter(|c| !matches!(c, ';' | ':' | '"' | '<' | '>' | '{' | '}' | '\\'))
-        .collect::<String>()
-        .trim()
-        .to_string()
+    cleaned.trim().to_string()
 }
 
 /// Keep the declarations of an inline style that cannot load anything: a
@@ -341,47 +343,84 @@ fn open_tag(out: &mut String, tag: &str, node: &Handle, attrs: &[(String, String
 
 /// Deepest element nesting a page may reach before it is treated as hostile.
 /// A sloppy real page can leave a block unclosed per section and reach several
-/// hundred; the parser's cost grows with depth times later tags, so the limit
-/// is set where a megabyte of such markup still parses in about a second.
-const MAX_DEPTH: u32 = 2048;
-/// A tag with more attributes than this is removed before parsing: the
-/// parser checks every attribute against all earlier ones.
+/// hundred. The parser's cost grows with depth times later tags (about two
+/// seconds per megabyte of tags at this depth), so the limit is kept modest.
+const MAX_DEPTH: u32 = 1024;
+/// A tag with more attributes than this is removed: the parser checks every
+/// attribute of a tag against all earlier ones.
 const MAX_ATTRIBUTES: usize = 512;
-/// Elements a page may create beyond one per input byte. A well-formed page
-/// creates far fewer; tag soup that re-opens unclosed formatting around every
-/// block creates many more.
+/// Elements a whole book may create beyond one per two bytes of each page.
+/// A well-formed page creates far fewer; tag soup that re-opens unclosed
+/// formatting around every block creates more.
 const SPARE_NODES: usize = 200_000;
+/// Attribute bytes a whole book may hold beyond 32 per input byte. Re-opened
+/// formatting elements are copied with all their attributes, so a sloppy but
+/// real page with a few unclosed `<font face=… size=… color=…>` tags and
+/// thousands of paragraphs holds many times its own size in attributes.
+const SPARE_ATTR_BYTES: usize = 4 << 20;
+/// The page is handed to the parser in pieces this size, with the limits
+/// checked after each.
+const PIECE: usize = 512;
+/// A stretch this long in which the parser reports nothing is one unfinished
+/// token: a tag, a comment or a declaration.
+const SILENT: usize = 8 * 1024;
+
+/// What a book may use beyond what its size explains. One budget is shared by
+/// all pages of a book, so many small pages cannot each claim a fresh allowance.
+pub(crate) struct Budget {
+    nodes: Cell<usize>,
+    attr_bytes: Cell<usize>,
+}
+
+impl Budget {
+    pub(crate) fn new() -> Self {
+        Budget {
+            nodes: Cell::new(SPARE_NODES),
+            attr_bytes: Cell::new(SPARE_ATTR_BYTES),
+        }
+    }
+}
+
+/// What the parser has done so far, readable while it is still running.
+#[derive(Default)]
+struct Progress {
+    /// Anything the parser reported: an element, text, a comment.
+    events: Cell<usize>,
+    nodes: Cell<usize>,
+    attr_bytes: Cell<usize>,
+    tripped: Cell<bool>,
+}
 
 /// A DOM builder that notices when a page costs far more than its size.
 ///
 /// The HTML parser re-opens every unclosed formatting element around each
-/// later block, and scans the whole stack of open elements for some tags, so
-/// a small hostile page can create millions of elements or nest tens of
-/// thousands deep. This wrapper counts elements and tracks nesting depth, and
-/// raises `tripped` when either goes past what any real page needs.
+/// later block (copying its attributes), and scans the whole stack of open
+/// elements for some tags, so a small hostile page can create millions of
+/// elements, gigabytes of attributes, or nest tens of thousands deep. This
+/// wrapper counts all three. Once a limit is passed it stops attaching nodes
+/// to the tree, so whatever the parser still does costs no more memory.
 struct BoundedDom {
     dom: RcDom,
     depth: HashMap<*const Node, u32>,
-    nodes: usize,
-    limit: usize,
-    /// Bytes of attribute names and values on created elements. Every
-    /// attribute comes from the input once, unless the parser clones an
-    /// element: re-opened formatting elements are copied with all their
-    /// attributes, which costs memory without creating many elements.
-    attr_bytes: usize,
+    node_limit: usize,
     attr_limit: usize,
     /// Attributes merged into <html>/<body> by repeated root tags.
     merged: usize,
-    tripped: Rc<Cell<bool>>,
+    progress: Rc<Progress>,
 }
 
 impl BoundedDom {
+    fn event(&self) -> bool {
+        self.progress.events.set(self.progress.events.get() + 1);
+        !self.progress.tripped.get()
+    }
+
     fn placed_under(&mut self, parent: &Handle, child: &NodeOrText<Handle>) {
         if let NodeOrText::AppendNode(node) = child {
             let depth = self.depth.get(&Rc::as_ptr(parent)).copied().unwrap_or(0) + 1;
             self.depth.insert(Rc::as_ptr(node), depth);
             if depth > MAX_DEPTH {
-                self.tripped.set(true);
+                self.progress.tripped.set(true);
             }
         }
     }
@@ -409,28 +448,40 @@ impl TreeSink for BoundedDom {
         self.dom.elem_name(target)
     }
     fn create_element(&mut self, name: QualName, attrs: Vec<Attribute>, flags: ElementFlags) -> Handle {
-        self.nodes += 1;
-        self.attr_bytes += attrs.iter().map(|a| a.name.local.len() + a.value.len() + 16).sum::<usize>();
-        if self.nodes > self.limit || self.attr_bytes > self.attr_limit {
-            self.tripped.set(true);
+        if self.event() {
+            let p = &self.progress;
+            p.nodes.set(p.nodes.get() + 1);
+            let bytes: usize = attrs.iter().map(|a| a.name.local.len() + a.value.len() + 16).sum();
+            p.attr_bytes.set(p.attr_bytes.get() + bytes);
+            if p.nodes.get() > self.node_limit || p.attr_bytes.get() > self.attr_limit {
+                p.tripped.set(true);
+            }
         }
+        // Still a real element after tripping, so the parser's own bookkeeping
+        // stays consistent; it is simply never attached, and is freed when popped.
         self.dom.create_element(name, attrs, flags)
     }
     fn create_comment(&mut self, text: StrTendril) -> Handle {
+        self.event();
         self.dom.create_comment(text)
     }
     fn create_pi(&mut self, target: StrTendril, data: StrTendril) -> Handle {
         self.dom.create_pi(target, data)
     }
     fn append(&mut self, parent: &Handle, child: NodeOrText<Handle>) {
-        self.placed_under(parent, &child);
-        self.dom.append(parent, child)
+        if self.event() {
+            self.placed_under(parent, &child);
+            self.dom.append(parent, child)
+        }
     }
     fn append_based_on_parent_node(&mut self, element: &Handle, prev_element: &Handle, child: NodeOrText<Handle>) {
-        self.placed_beside(element, &child);
-        self.dom.append_based_on_parent_node(element, prev_element, child)
+        if self.event() {
+            self.placed_beside(element, &child);
+            self.dom.append_based_on_parent_node(element, prev_element, child)
+        }
     }
     fn append_doctype_to_document(&mut self, name: StrTendril, public_id: StrTendril, system_id: StrTendril) {
+        self.event();
         self.dom.append_doctype_to_document(name, public_id, system_id)
     }
     fn get_template_contents(&mut self, target: &Handle) -> Handle {
@@ -443,15 +494,17 @@ impl TreeSink for BoundedDom {
         self.dom.set_quirks_mode(mode)
     }
     fn append_before_sibling(&mut self, sibling: &Handle, new_node: NodeOrText<Handle>) {
-        self.placed_beside(sibling, &new_node);
-        self.dom.append_before_sibling(sibling, new_node)
+        if self.event() {
+            self.placed_beside(sibling, &new_node);
+            self.dom.append_before_sibling(sibling, new_node)
+        }
     }
     fn add_attrs_if_missing(&mut self, target: &Handle, attrs: Vec<Attribute>) {
         // Each repeated <html> or <body> tag merges its attributes into the first,
         // comparing against everything merged so far. A real page repeats the tag
         // a handful of times at most; beyond that the extras are ignored.
         self.merged += attrs.len().max(1);
-        if self.merged <= MAX_ATTRIBUTES {
+        if self.event() && self.merged <= MAX_ATTRIBUTES {
             self.dom.add_attrs_if_missing(target, attrs)
         }
     }
@@ -459,39 +512,123 @@ impl TreeSink for BoundedDom {
         self.dom.remove_from_parent(target)
     }
     fn reparent_children(&mut self, node: &Handle, new_parent: &Handle) {
-        self.dom.reparent_children(node, new_parent)
+        if !self.progress.tripped.get() {
+            self.dom.reparent_children(node, new_parent)
+        }
     }
 }
 
-/// Parse a page into a DOM, or `None` if it turns out to cost far more than
-/// its size. The page is fed in small pieces so a hostile one is stopped soon
-/// after it shows itself.
-fn parse_bounded(html: &str) -> Option<RcDom> {
-    let tripped = Rc::new(Cell::new(false));
+/// How handing a page to a parser ended.
+enum Fed {
+    Done,
+    /// A limit was passed.
+    Tripped,
+    /// These bytes are one tag with an absurd number of attributes.
+    Flood(std::ops::Range<usize>),
+}
+
+/// Hand `html` to a parser piece by piece, watching its progress.
+///
+/// A parser reports something for every bit of text and every finished tag,
+/// so a long stretch with no report means it is inside one unfinished token.
+/// If that token is a tag with too many attributes it is reported as a flood
+/// before the parser has spent long on it. Finding the tag this way, from the
+/// parser's own silence, is what makes the check hold in every context: inside
+/// `<title>` or `<textarea>`, after a comment, in CDATA, the parser decides
+/// what is a tag, and this only measures the one it is stuck in.
+fn feed_pieces(
+    html: &str,
+    mut feed: impl FnMut(&str),
+    events: impl Fn() -> usize,
+    tripped: impl Fn() -> bool,
+) -> Fed {
+    let bytes = html.as_bytes();
+    let mut offset = 0;
+    let mut seen = events();
+    // Where the current silent stretch began, and how much of it has been examined.
+    let mut silent_from: Option<usize> = None;
+    let mut examined = 0;
+    while offset < html.len() {
+        let start = offset;
+        let mut cut = (offset + PIECE).min(html.len());
+        while !html.is_char_boundary(cut) {
+            cut += 1;
+        }
+        feed(&html[start..cut]);
+        offset = cut;
+        if tripped() {
+            return Fed::Tripped;
+        }
+        let now = events();
+        if now != seen {
+            seen = now;
+            silent_from = None;
+            examined = 0;
+            continue;
+        }
+        let from = *silent_from.get_or_insert(start);
+        if offset - from < examined + SILENT {
+            continue;
+        }
+        examined = offset - from;
+        // The unfinished token starts at a "<" shortly before the silence began
+        // (the piece before it still reported the content ahead of that "<").
+        let window = from.saturating_sub(2 * PIECE);
+        for lt in (window..(from + PIECE).min(bytes.len())).filter(|&k| bytes[k] == b'<') {
+            let name_at = match bytes.get(lt + 1) {
+                Some(c) if c.is_ascii_alphabetic() => lt + 2,
+                Some(b'/') if bytes.get(lt + 2).map_or(false, |c| c.is_ascii_alphabetic()) => lt + 3,
+                _ => continue,
+            };
+            let (end, attributes) = scan_tag(bytes, name_at);
+            let end = end.map_or(bytes.len(), |e| e + 1);
+            if attributes > MAX_ATTRIBUTES && end > from {
+                return Fed::Flood(lt..end);
+            }
+        }
+    }
+    Fed::Done
+}
+
+enum Parsed {
+    Dom(RcDom),
+    TooCostly,
+    Flood(std::ops::Range<usize>),
+}
+
+/// Parse a page into a DOM within the book's budget.
+fn parse_bounded(html: &str, budget: &Budget) -> Parsed {
+    let progress = Rc::new(Progress::default());
+    let fair_nodes = html.len() / 2;
+    let fair_attr_bytes = html.len().saturating_mul(32);
     let sink = BoundedDom {
         dom: RcDom::default(),
         depth: HashMap::new(),
-        nodes: 0,
-        limit: html.len() + SPARE_NODES,
-        attr_bytes: 0,
-        attr_limit: html.len().saturating_mul(4) + (1 << 20),
+        node_limit: fair_nodes + budget.nodes.get(),
+        attr_limit: fair_attr_bytes + budget.attr_bytes.get(),
         merged: 0,
-        tripped: tripped.clone(),
+        progress: progress.clone(),
     };
     let mut parser = parse_document(sink, ParseOpts::default());
-    let mut rest = html;
-    while !rest.is_empty() {
-        let mut cut = rest.len().min(2048);
-        while !rest.is_char_boundary(cut) {
-            cut += 1;
-        }
-        parser.process(StrTendril::from_slice(&rest[..cut]));
-        if tripped.get() {
-            return None;
-        }
-        rest = &rest[cut..];
+    let fed = feed_pieces(
+        html,
+        |piece| parser.process(StrTendril::from_slice(piece)),
+        || progress.events.get(),
+        || progress.tripped.get(),
+    );
+    if let Fed::Flood(range) = fed {
+        return Parsed::Flood(range);
     }
-    Some(parser.finish())
+    // Whatever this page used beyond its fair share comes out of the book's allowance.
+    let over = |used: usize, fair: usize, spare: &Cell<usize>| {
+        spare.set(spare.get().saturating_sub(used.saturating_sub(fair)))
+    };
+    over(progress.nodes.get(), fair_nodes, &budget.nodes);
+    over(progress.attr_bytes.get(), fair_attr_bytes, &budget.attr_bytes);
+    match fed {
+        Fed::Done => Parsed::Dom(parser.finish()),
+        _ => Parsed::TooCostly,
+    }
 }
 
 fn is_html_space(b: u8) -> bool {
@@ -560,77 +697,6 @@ fn scan_tag(b: &[u8], mut j: usize) -> (Option<usize>, usize) {
     }
 }
 
-/// Index of the `>` that closes a comment whose text starts at `start`.
-fn comment_end(b: &[u8], start: usize) -> Option<usize> {
-    if b.get(start) == Some(&b'>') {
-        return Some(start); // "<!-->" is a complete, empty comment
-    }
-    if b[start.min(b.len())..].starts_with(b"->") {
-        return Some(start + 1);
-    }
-    let mut j = start;
-    while j + 2 < b.len() {
-        if b[j] == b'-' && b[j + 1] == b'-' {
-            if b[j + 2] == b'>' {
-                return Some(j + 2);
-            }
-            if b[j + 2] == b'!' && b.get(j + 3) == Some(&b'>') {
-                return Some(j + 3);
-            }
-        }
-        j += 1;
-    }
-    None
-}
-
-/// Remove tags that carry an absurd number of attributes: the parser checks
-/// each attribute of a tag against all earlier ones.
-///
-/// Tags, attributes, quotes and comments are recognised by the HTML
-/// tokenizer's own rules, so prose containing `<`, a long tag with few
-/// attributes (an inline data: image), and attributes written without `=`
-/// or after a stray quote are all classified as the parser will see them.
-fn drop_attribute_bombs(html: &str) -> Cow<'_, str> {
-    let b = html.as_bytes();
-    let mut out: Option<String> = None;
-    let mut copied = 0;
-    let mut i = 0;
-    while let Some(lt) = b[i..].iter().position(|&c| c == b'<').map(|p| p + i) {
-        let (end, attributes) = match b.get(lt + 1) {
-            Some(c) if c.is_ascii_alphabetic() => scan_tag(b, lt + 2),
-            Some(b'/') if b.get(lt + 2).map_or(false, |c| c.is_ascii_alphabetic()) => scan_tag(b, lt + 3),
-            Some(b'!') if b[lt..].starts_with(b"<!--") => (comment_end(b, lt + 4), 0),
-            // Declarations and bogus comments run to the first ">".
-            Some(b'!') | Some(b'?') | Some(b'/') => {
-                (b[lt + 2..].iter().position(|&c| c == b'>').map(|p| p + lt + 2), 0)
-            }
-            _ => {
-                i = lt + 1;
-                continue;
-            }
-        };
-        // A tag cut off by the end of the page is discarded by the parser, but
-        // only after it has read every attribute.
-        let end = end.unwrap_or(b.len() - 1);
-        if attributes > MAX_ATTRIBUTES {
-            let kept = out.get_or_insert_with(|| String::with_capacity(html.len()));
-            kept.push_str(&html[copied..lt]);
-            copied = end + 1;
-        }
-        i = end + 1;
-        if i >= b.len() {
-            break;
-        }
-    }
-    match out {
-        Some(mut kept) => {
-            kept.push_str(&html[copied.min(html.len())..]);
-            Cow::Owned(kept)
-        }
-        None => Cow::Borrowed(html),
-    }
-}
-
 /// Elements that end the current paragraph in the plain rendering.
 const BREAKS: &[&str] = &[
     "p", "div", "br", "h1", "h2", "h3", "h4", "h5", "h6", "li", "tr", "table", "blockquote",
@@ -646,6 +712,7 @@ struct PlainText {
     link_open: bool,
     skipping: Option<(String, usize)>,
     preserve_paths: bool,
+    tokens: Rc<Cell<usize>>,
 }
 
 impl PlainText {
@@ -725,6 +792,7 @@ impl TokenSink for PlainText {
     type Handle = ();
 
     fn process_token(&mut self, token: Token, _line: u64) -> TokenSinkResult<()> {
+        self.tokens.set(self.tokens.get() + 1);
         match token {
             Token::CharacterTokens(text) => match &mut self.skipping {
                 // An unclosed <title> or <style> must not swallow the page.
@@ -758,20 +826,36 @@ impl TokenSink for PlainText {
 }
 
 fn plain_fallback(html: &str, preserve_paths: bool) -> String {
-    let sink = PlainText {
-        out: String::with_capacity(html.len()),
-        para: String::new(),
-        link_open: false,
-        skipping: None,
-        preserve_paths,
-    };
-    let mut tokenizer = Tokenizer::new(sink, TokenizerOpts::default());
-    let mut input = BufferQueue::default();
-    input.push_back(StrTendril::from_slice(html));
-    let _ = tokenizer.feed(&mut input);
-    tokenizer.end();
-    tokenizer.sink.flush();
-    std::mem::take(&mut tokenizer.sink.out)
+    let mut page = html.to_string();
+    loop {
+        let tokens = Rc::new(Cell::new(0));
+        let sink = PlainText {
+            out: String::with_capacity(page.len()),
+            para: String::new(),
+            link_open: false,
+            skipping: None,
+            preserve_paths,
+            tokens: tokens.clone(),
+        };
+        let mut tokenizer = Tokenizer::new(sink, TokenizerOpts::default());
+        let mut input = BufferQueue::default();
+        let fed = feed_pieces(
+            &page,
+            |piece| {
+                input.push_back(StrTendril::from_slice(piece));
+                let _ = tokenizer.feed(&mut input);
+            },
+            || tokens.get(),
+            || false,
+        );
+        if let Fed::Flood(range) = fed {
+            page.replace_range(range, "");
+            continue;
+        }
+        tokenizer.end();
+        tokenizer.sink.flush();
+        return std::mem::take(&mut tokenizer.sink.out);
+    }
 }
 
 /// True for an image path this reader itself assigns: `images/imgNNNN.ext`.
@@ -875,33 +959,47 @@ fn find_body(doc: &Handle) -> Option<Handle> {
 
 /// Parse an HTML fragment and return the inside of its body as XHTML.
 /// Uses an explicit stack so deeply nested tag soup cannot overflow the stack.
+#[cfg(test)]
 pub fn body_xhtml(html: &str) -> String {
-    normalize_body(html, false)
+    normalize_body(html, false, &Budget::new())
+}
+
+/// As `body_xhtml`, drawing on a budget shared with the book's other pages.
+pub(crate) fn body_xhtml_in(html: &str, budget: &Budget) -> String {
+    normalize_body(html, false, budget)
 }
 
 /// Markdown HTML already uses manuscript paths and packaged image paths.
 pub(crate) fn markdown_body_xhtml(html: &str) -> String {
-    normalize_body(html, true)
+    normalize_body(html, true, &Budget::new())
 }
 
-fn normalize_body(html: &str, preserve_paths: bool) -> String {
+fn normalize_body(html: &str, preserve_paths: bool, budget: &Budget) -> String {
     // Old Kindle markup writes a line break as `<br></br>`. An HTML parser
     // reads the stray end tag as a second break, doubling every line gap.
-    let single_breaks = html.replace("</br>", "").replace("</BR>", "");
-    let cleaned = drop_attribute_bombs(&single_breaks);
-    // A page that costs far more to parse than its size is rendered plainly:
-    // all of its text, link targets, links and images, without other markup.
-    let Some(dom) = parse_bounded(&cleaned) else {
-        eprintln!(
-            "warning: a page has markup far beyond what its size explains; \
+    let mut page = html.replace("</br>", "").replace("</BR>", "");
+    loop {
+        match parse_bounded(&page, budget) {
+            Parsed::Dom(dom) => {
+                let Some(body) = find_body(&dom.document) else {
+                    return String::new();
+                };
+                return serialize_body(&body, html.len() + html.len() / 8, preserve_paths);
+            }
+            // A tag with an absurd number of attributes is cut out and the page
+            // parsed again; each round removes at least one whole tag.
+            Parsed::Flood(range) => page.replace_range(range, ""),
+            // A page that costs far more to parse than its size is rendered
+            // plainly: all of its text, link targets, links and images.
+            Parsed::TooCostly => {
+                eprintln!(
+                    "warning: a page has markup far beyond what its size explains; \
 its text, links and images are kept but other formatting is dropped"
-        );
-        return plain_fallback(&cleaned, preserve_paths);
-    };
-    let Some(body) = find_body(&dom.document) else {
-        return String::new();
-    };
-    serialize_body(&body, html.len() + html.len() / 8, preserve_paths)
+                );
+                return plain_fallback(&page, preserve_paths);
+            }
+        }
+    }
 }
 
 pub(crate) fn serialize_body(body: &Handle, capacity: usize, preserve_paths: bool) -> String {
@@ -1052,18 +1150,6 @@ mod guard_tests {
     }
 
     #[test]
-    fn only_real_attribute_bombs_are_removed() {
-        assert!(matches!(drop_attribute_bombs("a < b and c > d <p class=\"x\">t</p>"), Cow::Borrowed(_)));
-        let mut bomb = String::from("<p ");
-        for i in 0..600 {
-            bomb.push_str(&format!("a{i}=1 "));
-        }
-        bomb.push('>');
-        let html = format!("keep <b>this</b> {bomb}and this<!-- a=1 b=2 > --> too");
-        assert_eq!(drop_attribute_bombs(&html), "keep <b>this</b> and this<!-- a=1 b=2 > --> too");
-    }
-
-    #[test]
     fn tags_are_counted_the_way_the_parser_reads_them() {
         let end = |html: &str, from: usize| scan_tag(html.as_bytes(), from);
         // Attributes need no "=", and a quote only opens a value after "=".
@@ -1072,11 +1158,6 @@ mod guard_tests {
         assert_eq!(end("<p a=\">\" b>", 2), (Some(10), 2));
         assert_eq!(end("<p a='x y' b = c/>", 2), (Some(17), 2));
         assert_eq!(end("<p a=1 b", 2), (None, 2));
-        // "<!-->" is a whole comment; so is "<!--->".
-        assert_eq!(comment_end(b"<!-->x-->", 4), Some(4));
-        assert_eq!(comment_end(b"<!--->x-->", 4), Some(5));
-        assert_eq!(comment_end(b"<!-- a --!>x", 4), Some(10));
-        assert_eq!(comment_end(b"<!-- never", 4), None);
     }
 
     #[test]

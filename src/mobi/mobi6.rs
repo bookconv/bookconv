@@ -2,7 +2,7 @@
 //! links (`filepos`) and numbered image references (`recindex`).
 
 use super::index::{read_index, toc_order};
-use super::xhtml::{body_xhtml, wrap, IMAGE_ATTR};
+use super::xhtml::{body_xhtml_in, wrap, Budget, IMAGE_ATTR};
 use super::{decode, first_resource, metadata, raw_text, resources, Container, Header, NONE};
 use crate::publication::{Part, Publication, Style, TocEntry};
 use anyhow::Result;
@@ -150,7 +150,7 @@ fn a_table_row_target_stays_with_its_cell_after_html_parsing() {
     let at = inserts[0].0;
     let body = format!("{}<span id=\"target\"></span>{}", std::str::from_utf8(&raw[..at]).unwrap(),
         std::str::from_utf8(&raw[at..]).unwrap());
-    assert!(body_xhtml(&body).contains(r#"<td><span id="target"></span>second</td>"#));
+    assert!(super::xhtml::body_xhtml(&body).contains(r#"<td><span id="target"></span>second</td>"#));
 }
 
 pub(super) fn build(c: &Container, h: &Header) -> Result<Publication> {
@@ -239,6 +239,8 @@ pub(super) fn build(c: &Container, h: &Header) -> Result<Publication> {
     // Split into pages at page breaks; pages with nothing visible join the next one.
     let mut bodies: Vec<String> = Vec::new();
     let mut carry = String::new();
+    // One allowance for the whole book: many pages cannot each claim a fresh one.
+    let budget = Budget::new();
     for chunk in break_re.split(&marked) {
         let html = decode(chunk, h.codepage);
         // `recindex` is an attribute of an image tag; the same letters in prose are left alone.
@@ -258,7 +260,7 @@ pub(super) fn build(c: &Container, h: &Header) -> Result<Publication> {
                 })
                 .into_owned()
         });
-        let body = body_xhtml(&html);
+        let body = body_xhtml_in(&html, &budget);
         let visible = body.contains("<img") || !tag_re.replace_all(&body, "").trim().is_empty();
         if visible {
             bodies.push(format!("{carry}{body}"));

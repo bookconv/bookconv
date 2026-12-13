@@ -707,22 +707,101 @@ fn cloned_attributes_cannot_inflate_a_page() {
 }
 
 #[test]
-fn attribute_floods_in_every_spelling_are_bounded() {
-    let many = |f: &dyn Fn(usize) -> String| (0..60_000).map(f).collect::<String>();
+fn attribute_floods_in_every_spelling_are_removed() {
+    // A tag with tens of thousands of attributes costs the parser quadratic time.
+    // Each spelling or context below hid such a tag from an earlier, text-based
+    // check. The last attribute name is unique, so finding it in the output
+    // means the tag was parsed in full instead of being cut out.
+    let flood = |sep: &str| (0..60_000).map(|i| format!("a{i}{sep} ")).collect::<String>();
+    let tag = format!("<p {}zlast=1>", flood("=1"));
     let cases = [
-        ("no equals sign", format!("<html><body><p {}>after</p><p>kept</p>", many(&|i| format!("n{i} ")))),
-        ("stray quote", format!("<html><body><p x\" {}>after</p><p>kept</p>", many(&|i| format!("a{i}=1 ")))),
-        ("empty comment first", format!("<html><body><!--><p {}>after</p><p>kept</p><!-- -->", many(&|i| format!("a{i}=1 ")))),
-        ("cut off by the end", format!("<html><body><p>kept</p><p>after</p><p {}", many(&|i| format!("a{i}=1 ")))),
-        ("repeated body tags", format!("<html>{}<p>after</p><p>kept</p>", many(&|i| format!("<body b{i}=1>")))),
+        ("plain", format!("<html><body>{tag}after</p><p>kept</p>")),
+        ("no equals sign", format!("<html><body><p {}zlast>after</p><p>kept</p>", flood(""))),
+        ("stray quote", format!("<html><body><p x\" {}zlast=1>after</p><p>kept</p>", flood("=1"))),
+        ("empty comment first", format!("<html><body><!-->{tag}after</p><p>kept</p><!-- -->")),
+        ("comment opened inside title", format!("<html><body><title><!--</title>{tag}after</p><p>kept</p>")),
+        ("quote opened inside title", format!("<html><body><title><a x=\"</title>{tag}after</p><p>kept</p>")),
+        ("comment opened inside textarea", format!("<html><body><textarea><!--</textarea>{tag}after</p><p>kept</p>")),
+        ("comment opened inside style", format!("<html><body><style><!--</style>{tag}after</p><p>kept</p>")),
+        ("after a CDATA section in svg", format!("<html><body><svg><![CDATA[ > <!-- ]]></svg>{tag}after</p><p>kept</p>")),
+        ("on an end tag", format!("<html><body><p>after</p {}zlast=1><p>kept</p>", flood("=1"))),
     ];
     for (label, text) in cases {
         let (page, took) = timed("flood", &text);
-        // Unbounded, each of these takes minutes in a debug build.
-        assert!(took.as_secs() < 30, "{label}: took {took:?}");
+        assert!(!page.contains("zlast"), "{label}: the flooded tag was parsed in full");
         let seen = visible(&page);
         assert!(seen.contains("after") && seen.contains("kept"), "{label}: text lost");
+        assert!(took.as_secs() < 30, "{label}: took {took:?}");
     }
+
+    // A flood cut off by the end of the page, and one made of repeated root tags.
+    let (page, took) = timed("cut", &format!("<html><body><p>kept</p><p>after</p><p {}", flood("=1")));
+    assert!(visible(&page).contains("kept") && took.as_secs() < 30, "cut off: {took:?}");
+    let roots: String = (0..60_000).map(|i| format!("<body b{i}=1>")).collect();
+    let (page, took) = timed("roots", &format!("<html>{roots}<p>after</p><p>kept</p>"));
+    assert!(visible(&page).contains("after") && took.as_secs() < 30, "root tags: {took:?}");
+}
+
+#[test]
+fn text_inside_a_textarea_is_not_mistaken_for_a_flood() {
+    // Prose that merely looks like the start of a tag, in a place where the
+    // parser reads everything as text.
+    let words = "word ".repeat(600);
+    let (page, _) = timed("textarea", &format!("<html><body><textarea>a <b then {words}></textarea><p>end</p>"));
+    assert_eq!(visible(&page).matches("word ").count(), 600, "{}", &page[..page.len().min(300)]);
+}
+
+#[test]
+fn many_pages_share_one_allowance() {
+    // One page of this shape stays within the spare allowance (39 unclosed
+    // formatting tags re-opened around 5,000 paragraphs). Forty such pages
+    // used to produce 119 MB of XHTML, because each page got a fresh allowance.
+    let mut page = String::from("<p>");
+    for tag in ["nobr", "big", "tt", "font", "b", "i", "u", "s", "em", "strong", "small", "code", "strike"] {
+        page.push_str(&format!("<{tag}><{tag}><{tag}>"));
+    }
+    for i in 0..5000 {
+        page.push_str(&format!("<p>x{i} "));
+    }
+    let mut text = String::from("<html><body>");
+    for _ in 0..40 {
+        text.push_str(&page);
+        text.push_str("<mbp:pagebreak/>");
+    }
+    let dir = tmp("allowance");
+    let src = dir.join("book.mobi");
+    std::fs::write(&src, build_mobi(text.as_bytes(), 0)).unwrap();
+    let epub = dir.join("book.epub");
+    let start = std::time::Instant::now();
+    convert_file(&src, &epub, &Options::default()).unwrap();
+    assert!(start.elapsed().as_secs() < 60, "took {:?}", start.elapsed());
+    let mut total = 0;
+    let mut text_seen = 0;
+    for i in 1..=40 {
+        let p = read_zip(&epub, &format!("OEBPS/part{i:04}.xhtml"));
+        total += p.len();
+        text_seen += visible(&p).matches('x').count();
+    }
+    assert_eq!(text_seen, 40 * 5000, "text lost");
+    assert!(total < 20_000_000, "pages total {total} bytes");
+}
+
+#[test]
+fn a_sloppy_book_with_unclosed_styled_fonts_keeps_its_structure() {
+    // Realistic tag soup: a handful of styled fonts left open, then thousands
+    // of short paragraphs. The parser copies those fonts around each paragraph,
+    // which is costly but legitimate; the page must not be flattened.
+    let mut text = String::from("<html><body><h2>Chapter</h2><p>");
+    for i in 0..8 {
+        text.push_str(&format!("<font face=\"Georgia\" size=\"3\" color=\"#01000{i}\">"));
+    }
+    for i in 0..5000 {
+        text.push_str(&format!("<p>\"Said line number {i},\" he replied."));
+    }
+    text.push_str("<h2>Next</h2><table><tr><td>cell</td></tr></table></body></html>");
+    let (page, _) = timed("fonts", &text);
+    assert_eq!(page.matches("<h2>").count(), 2, "headings were flattened");
+    assert!(page.contains("<td>cell</td>"), "table was flattened");
 }
 
 #[test]
@@ -736,6 +815,15 @@ fn control_characters_do_not_hide_a_remote_reference() {
     );
     assert!(!page.contains("evil.example") && !page.contains("url("), "{page}");
     assert!(page.contains("color:red"), "{page}");
+
+    // Punctuation that the font and colour filters strip must not assemble a keyword.
+    let (page, _) = timed(
+        "assembled",
+        "<html><body><p><font face=\"u\\rl(//evil.example/1)\">a</font>\
+<font face=\"u;rl(//evil.example/2)\">b</font><font color=\"u:rl(//evil.example/3)\">c</font>\
+<font face=\"expr;ession(alert(1))\">d</font></p><table bgcolor='u\"rl(//evil.example/4)'><tr><td>e</td></tr></table></body></html>",
+    );
+    assert!(!page.contains("evil.example") && !page.contains("url(") && !page.contains("expression("), "{page}");
 }
 
 #[test]
