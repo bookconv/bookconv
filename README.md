@@ -10,18 +10,21 @@ Extract the archive and open a terminal in the extracted folder. Run `./bookconv
 
 ## Convert a book
 
-Run these commands from the extracted folder. In Windows PowerShell, replace `./bookconv` with `.\bookconv.exe`.
+The v0.1.0 download supports the following commands. Run them from the extracted folder. In Windows PowerShell, replace `./bookconv` with `.\bookconv.exe`.
 
 ```sh
 ./bookconv convert book.epub book.md
 ./bookconv convert book.azw3 book.epub
-./bookconv convert book.epub book.mobi
-./bookconv convert book.epub book.azw3
-./bookconv convert book.epub book.kepub.epub
 ./bookconv convert draft.md draft.epub --title "My Book"
 ./bookconv info book.mobi
 ./bookconv batch ./books --to epub --out ./converted
 ```
+
+The v0.1.0 download also accepts `.markdown` manuscripts and compatible DRM-free `.azw` and `.prc` files. It exports Kindle books as EPUB or Markdown. Markdown exports with illustrations use a companion image folder.
+
+### Formats in the current source
+
+[Build the current source](DEVELOPMENT.md#build-from-source) for the additional formats below, including Word, plain text, and Kindle export.
 
 | Input | Output |
 | --- | --- |
@@ -35,9 +38,9 @@ Run these commands from the extracted folder. In Windows PowerShell, replace `./
 | Comic Book ZIP (`.cbz`) | Fixed-layout EPUB |
 | Compatible DRM-free Kindle MOBI, AZW, AZW3, and PRC | EPUB or Markdown |
 
-Plain-text conversion and DOCX, FictionBook, HTML, and CBZ import are available when [building the current source](DEVELOPMENT.md#build-from-source). Run `bookconv convert manuscript.docx manuscript.epub` or `bookconv convert novel.fb2.zip novel.epub`. For HTML, run `bookconv convert index.html book.epub`. For comics, run `bookconv convert comic.cbz comic.epub`. Use `bookconv convert book.epub book.txt` or `bookconv convert book.txt book.epub` for plain text. Use `bookconv convert book.epub book.htmlz` to export a linked HTML archive. Extract it and open `index.html` to read the book. Use `bookconv convert book.epub book.mobi` or `bookconv batch ./books --to mobi` to write DRM-free legacy MOBI. Use `bookconv convert book.epub book.azw3` or `bookconv batch ./books --to azw3` to write standalone DRM-free KF8. Use `bookconv convert book.epub book.docx` or `bookconv batch ./books --to docx` to export an editable Word document. Use `bookconv convert book.epub book.kepub.epub` or `bookconv batch ./books --to kepub` for Kobo. The v0.1.0 archives predate these routes. Add `--omit-image-descriptions` to EPUB-to-TXT conversions to keep body text and captions without image alternative text. The flag also works with `bookconv batch ./books --to txt`.
+For a route in the table, supply its input and output paths, for example `bookconv convert manuscript.docx book.epub` or `bookconv convert book.epub book.azw3`. For folder conversion, select the output format with `--to`. Extract an HTMLZ archive and open `index.html` to read it. Use `--omit-image-descriptions` on EPUB-to-TXT conversion to retain body text and captions without image alternative text.
 
-`info` reads EPUB, KEPUB, TXT, DOCX, FictionBook, HTML, CBZ, and Kindle metadata. Markdown exports with illustrations use a companion image folder.
+The current source also reads metadata from EPUB, KEPUB, TXT, DOCX, FictionBook, HTML, CBZ, and Kindle files with `info`.
 
 ## Browser interface
 
