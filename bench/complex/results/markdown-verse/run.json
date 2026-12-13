@@ -1,0 +1,37 @@
+{
+  "baseline_commit": "febaac9400e9191654d11cfc079de5ba2be1d935",
+  "baseline_build_commit": "743d846af1b4b48e2941fab41440349ea1e7f905",
+  "candidate_build_commit": "b436402385cc4f010478352bdcbccd2bfc0713f1",
+  "baseline_binary_sha256": "f11b001b4c27ae0267e0b7d82c89d667ef2169aa8e6bb2a6082ef9c8bc0d59b7",
+  "candidate_binary_sha256": "f43713c25001169fa5588e8fa986d4b76020282109fcfea623f8396ac13e178b",
+  "browser": "Chrome 158.0.8127.108",
+  "viewport_css_px": [
+    1200,
+    800
+  ],
+  "platform": "macOS-27.0-arm64-arm-64bit-Mach-O",
+  "calibre": "ebook-convert (calibre 9.20.0)",
+  "calibre_markdown_args": [
+    "--txt-output-formatting",
+    "markdown",
+    "--keep-image-references"
+  ],
+  "calibre_epub_args": [
+    "--epub-version",
+    "3",
+    "--formatting-type",
+    "markdown",
+    "--paragraph-type",
+    "off",
+    "--markdown-extensions",
+    "footnotes,tables,toc,fenced_code,attr_list"
+  ],
+  "epubcheck": "5.4.0",
+  "probe_input_sha256": {
+    "wasteland": "1653b9fbe225b89a008f980744d6b89940504a4533b9036821f9d99daf8f6c9c",
+    "childrens-literature": "191d14d07bcaefde647e494256f73d789f265c8edc46c404320641b23c86b76a",
+    "pg28042": "3486e6729d105801b527da560375b3f5e9b9582a1cb890e19df84b5fba794ed2",
+    "pg34145": "99431a7de7d42aba143930af8eaa798466b8a2443994934665d204c9135bd80d",
+    "fixture": "1ea63c044dc98f84d70d6c8fa70fa2e93a4a87f433955b0d2179e2407d8f4201"
+  }
+}

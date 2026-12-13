@@ -117,6 +117,8 @@ With Calibre explicitly configured to write **EPUB 3** on the same complex Kindl
 
 ## Content fidelity
 
+Bookconv matched the source verse indentation in **4/4 published EPUB samples** through EPUB → Markdown → EPUB. The previous Bookconv build and Calibre 9.20.0 each matched **0/4** sampled offsets. An authored fixture verified that four leading spaces after a verse line break survived the round trip. [Verse layout audit](bench/complex/README.md#verse-indentation-through-markdown)
+
 Bookconv preserved **12/12 inline SVG illustrations** and **17/17 SVG text elements** through EPUB → Markdown → EPUB in the fixed-layout sample. Calibre 9.20.0 retained no SVG figures on the same route. Omitting unused font faces cut the rebuilt Bookconv EPUB by **60.4%** with identical rendered pixels across all 12 illustrations. [Inline SVG fidelity audit](bench/complex/README.md#inline-svg-artwork-through-markdown) · [Font embedding benchmark](bench/complex/README.md#inline-svg-font-embedding)
 
 Bookconv and Calibre both passed all **23 static visibility cases** in a browser-checked EPUB → Markdown fixture. Bookconv also preserved the linked on-demand note. The Calibre export omitted its text and target. [Visibility audit](bench/complex/README.md#hidden-text-and-linked-notes-through-markdown)

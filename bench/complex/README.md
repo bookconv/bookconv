@@ -157,6 +157,23 @@ Across 15 alternating runs per build on an Apple M4, median EPUB → Markdown �
 
 All 347 available EPUB round trips again passed EPUBCheck 5.4.0 with zero errors or warnings. The other 346 EPUBs had identical entry bytes after normalizing the OPF modification timestamp. Only the 12 SVG files changed within the sample. Two pinned Wikisource inputs were unavailable. [Package comparison](results/markdown-svg-fonts/packages.csv) · [EPUBCheck results](results/markdown-svg-fonts/epubcheck.csv) · [Versions and settings](results/markdown-svg-fonts/run.json)
 
+### Verse indentation through Markdown
+
+Bookconv keeps recognized poem and stanza groups as HTML in Markdown. The group retains its line and stanza markup, meaningful spaces and supported static layout rules from the source stylesheets. Prose outside these groups continues to export as Markdown.
+
+Chrome measured the horizontal offset between the first glyphs of two selected lines in each EPUB, using a 1,200 × 800 viewport. The updated Bookconv matched the source offset and vertical order in all four published samples. The previous build and Calibre 9.20.0 each matched zero offsets in those probes. The authored fixture also retained its four leading spaces after a line break.
+
+| EPUB | Source | Updated Bookconv | Previous Bookconv | Calibre |
+| --- | ---: | ---: | ---: | ---: |
+| The Waste Land | 48 px | 48 px | 0 px | 0 px |
+| Children's Literature | 16 px | 16 px | 0 px | 251.44 px |
+| Project Gutenberg 28042 | 32 px | 32 px | 0 px | −231.33 px |
+| Project Gutenberg 34145 | 25.47 px | 25.47 px | −6.53 px | 253.98 px |
+
+The probes measure relative indentation and line placement at one viewport. [Measured coordinates](results/markdown-verse/positions.csv) · [Line probes](results/markdown-verse/probes.csv) · [Audit script](audit_verse.mjs) · [Versions and options](results/markdown-verse/run.json)
+
+All 347 available corpus round trips and the authored fixture passed EPUBCheck 5.4.0 with zero errors or warnings. All 347 had the same normalized word sequence and manifest image hashes as the previous Bookconv build. Archive contents matched for 266 of those books after normalizing the OPF modification timestamp. Two pinned Wikisource inputs were unavailable. [Corpus inputs and conversion exits](results/markdown-verse/inputs.csv) · [EPUBCheck results](results/markdown-verse/epubcheck.csv) · [Per-book package comparison](results/markdown-verse/packages.csv)
+
 ## What is in it
 
 | Set | Files | Where it comes from |
@@ -304,10 +321,7 @@ Each defect below was reproduced on a corpus file, fixed, and given a regression
 
 **Markdown fidelity**
 
-The [known-answer fixture](fixtures/known-answer.md) records what bookconv produces today, including these wrong or lossy renderings:
-
-- Unlabelled layout tables can be flattened into reading-order blocks. The table audit measures the work on data tables, captions, cell spans and table images.
-- Leading spaces in verse lines are lost.
+The [known-answer fixture](fixtures/known-answer.md) records what Bookconv produces today. Unlabelled layout tables can be flattened into reading-order blocks. The table audit measures data tables, captions, cell spans and table images.
 
 The standalone SVG comparison covers three pages. The inline illustration comparison covers twelve figures in one book. The corpus has no rendered comparison for full fixed-layout books, embedded fonts outside those tested SVG pages, page direction, media overlays, or scripted interactivity.
 
