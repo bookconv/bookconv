@@ -117,6 +117,8 @@ With Calibre explicitly configured to write **EPUB 3** on the same complex Kindl
 
 ## Content fidelity
 
+Bookconv preserved **97/97 definition lists** through EPUB → Markdown → EPUB. Calibre 9.20.0 preserved **0/97** on the same 12 books with its definition-list import extension enabled. [Definition-list fidelity audit](bench/complex/README.md#definition-lists-through-markdown)
+
 Bookconv preserved **10,281/10,281 MathML equations** and **9,605/9,605 ruby annotations** through EPUB → Markdown → EPUB. Calibre 9.20.0 preserved zero matching structures of either kind on the same six books. All 347 Bookconv outputs in the wider run passed EPUBCheck without errors or warnings. [MathML and ruby audit](bench/complex/README.md#mathml-and-ruby-through-markdown)
 
 Bookconv preserved the grid of **144/144 tables with merged cells** across 347 EPUB → Markdown → EPUB round trips. All 347 outputs passed EPUBCheck with zero errors and warnings. On the 47-book complex corpus, Calibre completed 43 Markdown round trips and retained **0/33** grids with merged cells. [Table fidelity audit](bench/complex/README.md#tables-through-markdown)

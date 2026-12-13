@@ -102,6 +102,23 @@ Six of the 47 verified complex EPUBs contain formulas or ruby in their reading-o
 
 EPUBCheck 5.4.0 reported zero errors and warnings across all **347** Bookconv round trips, comprising 300 Gutenberg EPUBs and 47 complex EPUBs. Two pinned Wikisource inputs were unavailable for this run. The Calibre comparison uses the same Markdown and EPUB 3 settings as the table audit. [EPUBCheck results](results/markdown-annotations/epubcheck.csv) · [Input hashes and conversion exits](results/markdown-annotations/inputs.csv) · [Versions and fingerprints](results/markdown-annotations/run.json)
 
+### Definition lists through Markdown
+
+Bookconv retains definition lists as HTML in Markdown, including groups with several terms or descriptions. The regression fixture covers a nested list, an EPUB glossary role, cross-chapter links to the term and description, and an image packaged byte for byte.
+
+| Input corpus and converter | Matched definition lists |
+| --- | ---: |
+| Complex EPUBs, previous Bookconv | 0/93 |
+| Complex EPUBs, current Bookconv | 93/93 |
+| Complex EPUBs, Calibre 9.20.0 | 0/93 |
+| Gutenberg EPUBs, previous Bookconv | 0/4 |
+| Gutenberg EPUBs, current Bookconv | 4/4 |
+| Gutenberg EPUBs, Calibre 9.20.0 | 0/4 |
+
+The audit matches ordered term and description groups with their whitespace-normalized text across the 12 books that contain definition lists in the verified corpus. Calibre completed all 12 Markdown round trips with its `def_list` import extension enabled. The audit measures list structure and entry text. The fixture separately checks image bytes, links and EPUB glossary semantics. [Audit script](audit_definition_lists.py) · [Per-book scores](results/markdown-definition-lists/structure.csv) · [Calibre conversion exits](results/markdown-definition-lists/calibre.csv) · [Converter settings](results/markdown-definition-lists/run.json)
+
+EPUBCheck 5.4.0 found zero errors and warnings in all 347 Bookconv round trips, including the 12 definition-list inputs. Three of those 12 Calibre outputs were EPUBCheck-clean. In the complex corpus, Bookconv retained 14,470 chapter fragment links, up from 14,420, and every target resolved. All 26,185 Gutenberg fragment links still resolved. Two pinned Wikisource inputs were unavailable. [EPUBCheck results](results/markdown-definition-lists/epubcheck.csv) · [Input hashes and conversion exits](results/markdown-definition-lists/inputs.csv) · [Fragment link audit](../markdown_links.py) · [Link counts](results/markdown-definition-lists/fragment-links.csv)
+
 ## What is in it
 
 | Set | Files | Where it comes from |
@@ -253,7 +270,6 @@ The [known-answer fixture](fixtures/known-answer.md) records what bookconv produ
 
 - Unlabelled layout tables can be flattened into reading-order blocks. The table audit measures the work on data tables, captions, cell spans and table images.
 - Text hidden with `display: none` is exported.
-- Definition lists become plain paragraphs.
 - Leading spaces in verse lines are lost.
 - Text inside an inline SVG is placed after its image as loose text.
 
