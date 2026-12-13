@@ -1,5 +1,6 @@
 //! Native, DRM-free legacy MOBI output from an EPUB reading order.
 
+mod artwork;
 mod container;
 mod index;
 mod kf8;
@@ -37,7 +38,7 @@ fn reading_order(book: &Book) -> Vec<SpinePage> {
         .map(|&i| &book.manifest[i])
         .filter_map(|item| {
             let raster = match item.media_type.as_str() {
-                "image/jpeg" | "image/png" | "image/gif" => true,
+                "image/jpeg" | "image/png" | "image/gif" | "image/webp" => true,
                 "application/xhtml+xml" | "text/html" | "image/svg+xml" | "" => false,
                 _ => return None,
             };
@@ -119,6 +120,7 @@ struct Renderer<'a> {
     image_numbers: HashMap<String, Option<usize>>,
     images: Vec<Vec<u8>>,
     image_bytes: usize,
+    artwork_budget: artwork::ArtworkBudget,
     stylesheets: HashMap<String, Styles>,
     manifest_css: HashSet<String>,
 }
@@ -149,10 +151,15 @@ impl Renderer<'_> {
             return Ok(*number);
         }
         let bytes = self.book.read_bytes_limited(&target.path, IMAGE_LIMIT)?;
-        let number = raster_type(&bytes)
-            .filter(|(ext, _)| matches!(*ext, "jpg" | "jpeg" | "png" | "gif"))
-            .map(|_| self.images.len() + 1);
-        if number.is_some() {
+        let record = match raster_type(&bytes) {
+            Some(("webp", _)) => self.artwork_budget.webp_png(
+                &bytes, IMAGE_LIMIT.min(TOTAL_LIMIT - self.image_bytes),
+            ),
+            Some(_) => Some(bytes),
+            None => None,
+        };
+        let number = record.as_ref().map(|_| self.images.len() + 1);
+        if let Some(bytes) = record {
             self.image_bytes += bytes.len();
             ensure!(
                 self.image_bytes <= TOTAL_LIMIT,
@@ -531,6 +538,7 @@ pub(crate) fn export(input: &Path, output: &Path) -> Result<String> {
         image_numbers: HashMap::new(),
         images: Vec::new(),
         image_bytes: 0,
+        artwork_budget: artwork::ArtworkBudget::default(),
         stylesheets: HashMap::new(),
         manifest_css,
     };
