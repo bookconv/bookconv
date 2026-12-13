@@ -4,11 +4,11 @@ use super::{u16be, u32be, Container, Header};
 use crate::util::xml_escape;
 use regex::bytes::Regex;
 use serde_json::Value;
-use std::{fmt::Write, sync::LazyLock};
+use std::{borrow::Cow, fmt::Write, sync::LazyLock};
 
 pub(super) struct Page {
     pub offset: usize,
-    label: String,
+    pub label: String,
 }
 
 impl Page {
@@ -52,11 +52,14 @@ fn parse(record: &[u8]) -> Option<Vec<Page>> {
         .trim();
     let offsets = payload.get(8 + map_len..8 + map_len + count * width)?;
     let json;
-    let map = if metadata.starts_with('(') {
-        metadata
+    let (map, escaped) = if metadata.starts_with('(') {
+        (metadata, false)
     } else {
         json = serde_json::from_str::<Value>(metadata).ok()?;
-        json.get("pageMap")?.as_str()?
+        (
+            json.get("pageMap")?.as_str()?,
+            json.get("labelEncoding").and_then(Value::as_str) == Some("xml-entities"),
+        )
     };
     let mut groups = Vec::new();
     for tuple in map.trim().strip_suffix(')')?.split(')') {
@@ -82,7 +85,7 @@ fn parse(record: &[u8]) -> Option<Vec<Page>> {
     for (group, &(start, kind, value)) in groups.iter().enumerate() {
         let end = groups.get(group + 1).map_or(count, |group| group.0);
         let mut custom = value.split('|');
-        let mut last_label = "";
+        let mut last_label = Cow::Borrowed("");
         for i in start..end {
             let offset = match width {
                 2 => u16be(offsets, i * width).ok()? as usize,
@@ -104,6 +107,11 @@ fn parse(record: &[u8]) -> Option<Vec<Page>> {
                 "c" => {
                     if let Some(label) = custom.next() {
                         let label = label.trim();
+                        let label = if escaped {
+                            decode_label(label)
+                        } else {
+                            Cow::Borrowed(label)
+                        };
                         // A custom map can reuse a label at thousands of offsets.
                         last_label = if label.len() <= 512
                             && label.chars().all(|c| {
@@ -112,13 +120,13 @@ fn parse(record: &[u8]) -> Option<Vec<Page>> {
                             }) {
                             label
                         } else {
-                            ""
+                            Cow::Borrowed("")
                         };
                     }
                     if last_label.is_empty() {
                         continue;
                     }
-                    last_label.to_owned()
+                    last_label.as_ref().to_owned()
                 }
                 _ => return None,
             };
@@ -126,6 +134,30 @@ fn parse(record: &[u8]) -> Option<Vec<Page>> {
         }
     }
     (!pages.is_empty()).then_some(pages)
+}
+
+// Decode after splitting custom runs. Escaped punctuation must not be
+// interpreted as a page-map separator, including when a label contains "&".
+fn decode_label(label: &str) -> Cow<'_, str> {
+    if !label.contains("&#") {
+        return Cow::Borrowed(label);
+    }
+    let mut decoded = String::with_capacity(label.len());
+    let mut rest = label;
+    while let Some((text, tail)) = rest.split_once("&#") {
+        decoded.push_str(text);
+        if let Some((number, after)) = tail.split_once(';') {
+            if let Some(c) = number.parse::<u32>().ok().and_then(char::from_u32) {
+                decoded.push(c);
+                rest = after;
+                continue;
+            }
+        }
+        decoded.push_str("&#");
+        rest = tail;
+    }
+    decoded.push_str(rest);
+    Cow::Owned(decoded)
 }
 
 fn roman(mut n: i64) -> Option<String> {

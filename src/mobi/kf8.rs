@@ -726,7 +726,24 @@ pub(super) fn build(c: &Container, main: &Header, h: &Header) -> Result<Publicat
         .map(|(part, &(base, end))| {
             let first = pages.partition_point(|page| page.offset < base);
             let last = first + pages[first..].partition_point(|page| page.offset < end);
-            let points = super::pages::positions(part, &pages[first..last], base, true);
+            let page_slice = &pages[first..last];
+            let mut points = super::pages::positions(part, page_slice, base, true);
+            if !points.is_empty() && part.windows(9).any(|bytes| bytes == b"pagebreak") {
+                // An exporter can write a native PAGE record for a chapter's
+                // existing EPUB marker. Leave that element and its ID intact.
+                if let Ok(raw) = std::str::from_utf8(part) {
+                    let xml = raw.trim_start_matches('\u{feff}');
+                    if let Ok(document) = crate::epub::parse_xml(xml) {
+                        let bom = raw.len() - xml.len();
+                        let marks: std::collections::HashMap<_, _> = document.descendants()
+                            .filter(|node| node.is_element())
+                            .filter_map(|node| {
+                                Some((base + bom + node.range().start, crate::epubwrite::pages::marker_label(node)?))
+                            }).collect();
+                        points.retain(|(_, page)| marks.get(&page.offset) != Some(&page.label));
+                    }
+                }
+            }
             if points.is_empty() {
                 return String::from_utf8_lossy(part).into_owned();
             }

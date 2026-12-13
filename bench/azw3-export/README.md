@@ -27,6 +27,25 @@ Libmobi 0.12 independently unpacked all 600 files. The image count includes unre
 
 An authored fixture exercises text, styled XHTML, nested navigation, an accented link destination, CSS imports, SVG, raster images, and an embedded TrueType font. Bookconv and Calibre read its AZW3, and libmobi recovered identical font bytes. Bookconv’s reimport passed EPUBCheck 5.4.0 without errors or warnings. Libmobi leaves a nested CSS-to-CSS import in Kindle form when the imported stylesheet has no direct XHTML reference. Physical Kindle devices and pixel-level layout are outside the audit.
 
+## Print-page navigation
+
+The AZW3 writer reads EPUB 3 page lists and EPUB 2 NCX page targets. It stores print labels and positions in a KindleGen-style binary PAGE record with 16-bit or 32-bit offsets into assembled chapter markup. The writer also resolves supported EPUB CFIs to exact text boundaries. Custom labels that contain reserved punctuation use XML character references. Chapter markers supply the labels when the EPUB has no declared page list. [PAGE record format](https://wiki.mobileread.com/wiki/APNX#An_example)
+
+| Source EPUBs | Source print pages | Matching Bookconv PAGE entries | Calibre 9.20.0 PAGE entries |
+| --- | ---: | ---: | ---: |
+| 69 Gutenberg books with page lists | 15,422 | 15,422 | 0 |
+| Four complex EPUB samples | 269 | 269 | 0 |
+| Total | 15,691 | 15,691 | 0 |
+
+Both converters completed all 73 AZW3 exports. KindleUnpack decoded the binary records, rebuilt the chapters, and located the expected source anchor at every recorded offset. Bookconv restored the complete ordered page lists on all 73 EPUB round trips, and EPUBCheck 5.4.0 reported zero errors and warnings on all 73 rebuilt EPUBs. The Georgia sample also retained all seven exact character boundaries. Outputs for the other 231 Gutenberg inputs were byte-identical to the previous AZW3 writer. Across 710 existing Kindle inputs, all rebuilt EPUB entries matched the previous reader after normalizing the package modification timestamp. The comparison covers embedded PAGE records and EPUB round trips. It uses file-level verification, with Kindle device display outside the audit. [Per-file results](page-maps/pages.csv) · [Character boundaries](page-maps/cfi.csv) · [EPUBCheck](page-maps/epubcheck.csv) · [Kindle input regression](page-maps/kindle-regression.csv) · [Versions and hashes](page-maps/run.json)
+
+Use the hash-pinned inputs in the results and export each EPUB with Bookconv and Calibre's default AZW3 settings. Run the audit against the resulting files. [Pinned KindleUnpack revision](https://github.com/kevinhendricks/KindleUnpack/tree/bf0ca6ece4e73494625e7950be3e259b6260774c)
+
+```sh
+python3 -B bench/complex/audit_azw3_pages.py INPUT.epub BOOKCONV.azw3 CALIBRE.azw3 \
+  --kindleunpack /path/to/KindleUnpack
+```
+
 ## EPUBCheck conformance
 
 Bookconv reimported all 300 Bookconv AZW3 outputs as EPUB. EPUBCheck 5.4.0 reported **zero errors and zero warnings across all 300** using the reimport code from `fc663ac`. The first reimport converted every file but only 72 passed. Most validation findings came from EPUB 2 presentation carried into EPUB 3, such as legacy table attributes and document headers. The reimport now translates those attributes to CSS, carries table summaries into accessible names, and normalizes document headers. The same validator passed 296 of the original Gutenberg EPUBs. [Per-book counts](epubcheck.csv)

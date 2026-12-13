@@ -7,7 +7,7 @@ struct Step {
     id: Option<String>,
 }
 
-pub(super) struct TextPoint {
+pub(crate) struct TextPoint {
     elements: Vec<Step>,
     slot: usize,
     offset: usize,

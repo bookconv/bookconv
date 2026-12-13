@@ -1,6 +1,6 @@
 //! EPUB reading: container, package document, spine, and Markdown export.
 
-mod cfi;
+pub(crate) mod cfi;
 
 use crate::mdexport::{visibility, writing};
 use crate::mdexport::{converter, strip_non_content, yaml_string, Backgrounds, Prep, Styles};
@@ -41,9 +41,9 @@ pub(crate) fn destination(base: &str, href: &str) -> Option<Destination> {
 
 const OPS_NS: &str = "http://www.idpf.org/2007/ops";
 
-struct PageLink {
-    target: Destination,
-    label: String,
+pub(crate) struct PageLink {
+    pub target: Destination,
+    pub label: String,
 }
 
 fn page_links(path: &str, xml: &str, is_ncx: bool) -> Vec<PageLink> {
@@ -381,7 +381,7 @@ impl Book {
         Ok(written)
     }
 
-    fn markdown_page_links(&mut self) -> Vec<PageLink> {
+    pub(crate) fn print_pages(&mut self) -> Vec<PageLink> {
         for (path, ncx) in [(self.navigation.as_deref(), false), (self.ncx.as_deref(), true)] {
             if let Some(path) = path {
                 if let Ok(xml) = read_text(&mut self.archive, path) {
@@ -395,7 +395,7 @@ impl Book {
         Vec::new()
     }
 
-    fn page_text_points(&mut self, pages: &[PageLink]) -> HashMap<String, Vec<(usize, cfi::TextPoint)>> {
+    pub(crate) fn page_text_points(&mut self, pages: &[PageLink]) -> HashMap<String, Vec<(usize, cfi::TextPoint)>> {
         let points = pages.iter().enumerate()
             .filter(|(_, page)| page.target.path == self.package_path)
             .filter_map(|(index, page)| Some((index, cfi::Location::parse(&page.target.fragment)?)))
@@ -457,7 +457,7 @@ impl Book {
         if let Some(direction) = self.page_progression {
             out.push_str(&format!("page-progression-direction: {direction}\n"));
         }
-        let mut page_links = self.markdown_page_links();
+        let mut page_links = self.print_pages();
         let text_points = self.page_text_points(&page_links);
 
         // Reading order: XHTML chapters, plus pages that are a bare image.
@@ -759,7 +759,7 @@ fn write_writing_change(out: &mut String, active: &mut writing::Layout, next: wr
     }
 }
 
-fn insert_page_anchors<'a>(
+pub(crate) fn insert_page_anchors<'a>(
     html: &'a str,
     path: &str,
     points: &[(usize, cfi::TextPoint)],

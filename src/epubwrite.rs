@@ -1,6 +1,6 @@
 //! Write a `Publication` as an EPUB 3 file.
 
-mod pages;
+pub(crate) mod pages;
 mod remote_fonts;
 
 use crate::publication::{Publication, TocEntry};
