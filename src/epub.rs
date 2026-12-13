@@ -1,5 +1,6 @@
 //! EPUB reading: container, package document, spine, and Markdown export.
 
+use crate::mdexport::visibility;
 use crate::mdexport::{converter, strip_non_content, yaml_string, Backgrounds, Prep, Styles};
 use crate::util::resolve;
 use anyhow::{anyhow, bail, Context, Result};
@@ -380,10 +381,12 @@ impl Book {
         let prep = Prep::new();
         let mut styles = Styles::default();
         let mut sheet_backgrounds = HashMap::new();
+        let mut visibility_sheets = HashMap::new();
         for path in stylesheets {
             if let Ok(bytes) = self.read_bytes(&path) {
                 let css = String::from_utf8_lossy(&bytes);
                 styles.add_css(&css);
+                visibility_sheets.insert(path.clone(), visibility::Sheet::parse(&css));
                 let mut backgrounds = Backgrounds::default();
                 backgrounds.add_css(&css, &path);
                 sheet_backgrounds.insert(path, backgrounds);
@@ -408,6 +411,23 @@ impl Book {
                 .zip(&bodies)
                 .map(|(p, body)| (p.as_str(), body.as_ref())),
         );
+        let visible: Vec<_> = chapters.iter().zip(&texts).map(|(path, html)| {
+            let hidden_sheet = prep.linked_css(html).any(|href| {
+                visibility_sheets.get(&resolve(path, &href)).is_some_and(visibility::Sheet::hides_content)
+            });
+            if !hidden_sheet && !visibility::might_hide(html) {
+                return std::borrow::Cow::Borrowed(html.as_str());
+            }
+            visibility::strip(html, &visibility_sheets, |href| resolve(path, href),
+                |id| links.slug(path, id).is_some())
+        }).collect();
+        let bodies = if visible.iter().any(|chapter| matches!(chapter, std::borrow::Cow::Owned(_))) {
+            let bodies: Vec<_> = visible.iter().map(|html| strip_non_content(body_of(html))).collect();
+            links = prep.links(chapters.iter().zip(&bodies).map(|(path, body)| (path.as_str(), body.as_ref())));
+            bodies
+        } else {
+            bodies
+        };
         for (path, html) in chapters.iter().zip(&texts) {
             links.set_remote_base(path, html);
         }

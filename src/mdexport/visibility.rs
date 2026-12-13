@@ -1,0 +1,543 @@
+//! Reduce static display rules to reading-order content before Markdown export.
+
+use cssparser::{
+    parse_important, AtRuleParser, CowRcStr, DeclarationParser, ParseError, Parser, ParserInput,
+    ParserState, QualifiedRuleParser, RuleBodyItemParser, RuleBodyParser, StyleSheetParser, Token,
+};
+use roxmltree::{Document, Node};
+use std::borrow::Cow;
+use std::collections::HashMap;
+
+#[derive(Clone, Copy)]
+struct Display {
+    hidden: bool,
+    important: bool,
+}
+
+struct Declarations;
+
+impl<'i> DeclarationParser<'i> for Declarations {
+    type Declaration = Display;
+    type Error = ();
+
+    fn parse_value<'t>(
+        &mut self,
+        name: CowRcStr<'i>,
+        input: &mut Parser<'i, 't>,
+    ) -> Result<Display, ParseError<'i, ()>> {
+        if !name.eq_ignore_ascii_case("display") {
+            return Err(input.new_custom_error(()));
+        }
+        let value = input.expect_ident_cloned()?;
+        let hidden = value.eq_ignore_ascii_case("none");
+        if !hidden
+            && !matches!(
+                value.to_ascii_lowercase().as_str(),
+                "block"
+                    | "inline"
+                    | "inline-block"
+                    | "contents"
+                    | "flow-root"
+                    | "list-item"
+                    | "table"
+                    | "table-row"
+                    | "table-cell"
+                    | "table-caption"
+                    | "table-row-group"
+                    | "table-header-group"
+                    | "table-footer-group"
+                    | "table-column"
+                    | "table-column-group"
+                    | "flex"
+                    | "inline-flex"
+                    | "grid"
+                    | "inline-grid"
+                    | "inline-table"
+                    | "ruby"
+                    | "inherit"
+                    | "initial"
+                    | "unset"
+                    | "revert"
+                    | "-webkit-box"
+                    | "-webkit-inline-box"
+            )
+        {
+            return Err(input.new_custom_error(()));
+        }
+        Ok(Display {
+            hidden,
+            important: input.try_parse(parse_important).is_ok(),
+        })
+    }
+}
+
+impl<'i> AtRuleParser<'i> for Declarations {
+    type Prelude = ();
+    type AtRule = Display;
+    type Error = ();
+}
+
+impl<'i> QualifiedRuleParser<'i> for Declarations {
+    type Prelude = ();
+    type QualifiedRule = Display;
+    type Error = ();
+}
+
+impl<'i> RuleBodyItemParser<'i, Display, ()> for Declarations {
+    fn parse_declarations(&self) -> bool {
+        true
+    }
+    fn parse_qualified(&self) -> bool {
+        false
+    }
+}
+
+fn display(input: &mut Parser<'_, '_>) -> Option<Display> {
+    RuleBodyParser::new(input, &mut Declarations)
+        .flatten()
+        .max_by_key(|decl| decl.important)
+}
+
+#[derive(Clone, Copy)]
+enum Relation {
+    Descendant,
+    Child,
+    Adjacent,
+}
+
+#[derive(Default)]
+struct Compound {
+    tag: Option<String>,
+    ids: Vec<String>,
+    classes: Vec<String>,
+    attributes: Vec<(Option<&'static str>, String, Option<String>, bool)>,
+}
+
+impl Compound {
+    fn matches(&self, node: Node<'_, '_>) -> bool {
+        self.tag
+            .as_ref()
+            .is_none_or(|tag| node.tag_name().name() == tag)
+            && self.ids.iter().all(|id| node.attribute("id") == Some(id))
+            && self.classes.iter().all(|class| {
+                node.attribute("class")
+                    .is_some_and(|value| value.split_ascii_whitespace().any(|part| part == class))
+            })
+            && self
+                .attributes
+                .iter()
+                .all(|(namespace, name, value, word)| {
+                    node.attributes()
+                        .find(|attr| attr.name() == name && attr.namespace() == *namespace)
+                        .is_some_and(|attr| {
+                            value.as_ref().is_none_or(|value| {
+                                if *word {
+                                    attr.value()
+                                        .split_ascii_whitespace()
+                                        .any(|part| part == value)
+                                } else {
+                                    attr.value() == value
+                                }
+                            })
+                        })
+                })
+    }
+}
+
+struct Selector {
+    compounds: Vec<Compound>,
+    relations: Vec<Relation>,
+    specificity: [usize; 3],
+}
+
+impl Selector {
+    fn parse<'i>(input: &mut Parser<'i, '_>) -> Result<Self, ParseError<'i, ()>> {
+        let mut selector = Self {
+            compounds: Vec::new(),
+            relations: Vec::new(),
+            specificity: [0; 3],
+        };
+        loop {
+            input.skip_whitespace();
+            let mut compound = Compound::default();
+            let mut started = false;
+            let mut whitespace = false;
+            loop {
+                let checkpoint = input.state();
+                match input.next_including_whitespace() {
+                    Ok(Token::Ident(tag)) if !started => {
+                        compound.tag = Some(tag.to_string());
+                        selector.specificity[2] += 1;
+                    }
+                    Ok(Token::Delim('*')) if !started => {}
+                    Ok(Token::IDHash(id)) => {
+                        compound.ids.push(id.to_string());
+                        selector.specificity[0] += 1;
+                    }
+                    Ok(Token::Delim('.')) => {
+                        compound.classes.push(input.expect_ident()?.to_string());
+                        selector.specificity[1] += 1;
+                    }
+                    Ok(Token::SquareBracketBlock) => {
+                        let attribute = input.parse_nested_block(|input| {
+                            let first = input.expect_ident_cloned()?;
+                            let (namespace, name) =
+                                if input.try_parse(|input| input.expect_delim('|')).is_ok() {
+                                    if first.as_ref() != "epub" {
+                                        return Err(input.new_custom_error(()));
+                                    }
+                                    (
+                                        Some("http://www.idpf.org/2007/ops"),
+                                        input.expect_ident()?.to_string(),
+                                    )
+                                } else {
+                                    (None, first.to_string())
+                                };
+                            if input.is_exhausted() {
+                                return Ok((namespace, name, None, false));
+                            }
+                            let word = match input.next()? {
+                                Token::IncludeMatch => true,
+                                Token::Delim('=') => false,
+                                _ => return Err(input.new_custom_error(())),
+                            };
+                            Ok((
+                                namespace,
+                                name,
+                                Some(input.expect_ident_or_string()?.to_string()),
+                                word,
+                            ))
+                        })?;
+                        compound.attributes.push(attribute);
+                        selector.specificity[1] += 1;
+                    }
+                    Ok(Token::WhiteSpace(_)) => {
+                        whitespace = true;
+                        break;
+                    }
+                    Ok(Token::Delim('>' | '+')) => {
+                        input.reset(&checkpoint);
+                        break;
+                    }
+                    Err(_) => break,
+                    _ => return Err(input.new_custom_error(())),
+                }
+                started = true;
+            }
+            if !started || selector.compounds.len() >= 32 {
+                return Err(input.new_custom_error(()));
+            }
+            selector.compounds.push(compound);
+            if input.is_exhausted() {
+                return Ok(selector);
+            }
+            let relation = if input.try_parse(|input| input.expect_delim('>')).is_ok() {
+                Relation::Child
+            } else if input.try_parse(|input| input.expect_delim('+')).is_ok() {
+                Relation::Adjacent
+            } else if whitespace {
+                Relation::Descendant
+            } else {
+                return Err(input.new_custom_error(()));
+            };
+            selector.relations.push(relation);
+        }
+    }
+
+    fn matches(&self, node: Node<'_, '_>, index: usize, budget: &mut usize) -> bool {
+        if *budget == 0 {
+            return false;
+        }
+        *budget -= 1;
+        if !self.compounds[index].matches(node) {
+            return false;
+        }
+        if index == 0 {
+            return true;
+        }
+        let previous = index - 1;
+        match self.relations[previous] {
+            Relation::Child => node
+                .parent_element()
+                .is_some_and(|parent| self.matches(parent, previous, budget)),
+            Relation::Adjacent => node
+                .prev_siblings()
+                .skip(1)
+                .find(Node::is_element)
+                .is_some_and(|sibling| self.matches(sibling, previous, budget)),
+            Relation::Descendant => node
+                .ancestors()
+                .skip(1)
+                .filter(Node::is_element)
+                .any(|ancestor| self.matches(ancestor, previous, budget)),
+        }
+    }
+}
+
+struct Rule {
+    selector: Selector,
+    display: Display,
+}
+
+pub(crate) struct Sheet(Vec<Rule>);
+
+pub(crate) fn screen_media(media: &str) -> bool {
+    media.trim().is_empty()
+        || media
+            .split(',')
+            .map(str::trim)
+            .any(|value| value.eq_ignore_ascii_case("all") || value.eq_ignore_ascii_case("screen"))
+}
+
+struct SheetParser(u8);
+
+impl<'i> AtRuleParser<'i> for SheetParser {
+    type Prelude = ();
+    type AtRule = Vec<Rule>;
+    type Error = ();
+
+    fn parse_prelude<'t>(
+        &mut self,
+        name: CowRcStr<'i>,
+        input: &mut Parser<'i, 't>,
+    ) -> Result<(), ParseError<'i, ()>> {
+        let start = input.position();
+        while input.next().is_ok() {}
+        if self.0 < 8 && name.eq_ignore_ascii_case("media") && screen_media(input.slice_from(start))
+        {
+            Ok(())
+        } else {
+            Err(input.new_custom_error(()))
+        }
+    }
+
+    fn parse_block<'t>(
+        &mut self,
+        _: (),
+        _: &ParserState,
+        input: &mut Parser<'i, 't>,
+    ) -> Result<Vec<Rule>, ParseError<'i, ()>> {
+        Ok(StyleSheetParser::new(input, &mut Self(self.0 + 1))
+            .flatten()
+            .flatten()
+            .collect())
+    }
+}
+
+impl<'i> QualifiedRuleParser<'i> for SheetParser {
+    type Prelude = Vec<Selector>;
+    type QualifiedRule = Vec<Rule>;
+    type Error = ();
+
+    fn parse_prelude<'t>(
+        &mut self,
+        input: &mut Parser<'i, 't>,
+    ) -> Result<Vec<Selector>, ParseError<'i, ()>> {
+        Ok(input.parse_comma_separated_ignoring_errors(Selector::parse))
+    }
+
+    fn parse_block<'t>(
+        &mut self,
+        selectors: Vec<Selector>,
+        _: &ParserState,
+        input: &mut Parser<'i, 't>,
+    ) -> Result<Vec<Rule>, ParseError<'i, ()>> {
+        let Some(display) = display(input) else {
+            return Ok(Vec::new());
+        };
+        Ok(selectors
+            .into_iter()
+            .map(|selector| Rule { selector, display })
+            .collect())
+    }
+}
+
+impl Sheet {
+    pub(crate) fn hides_content(&self) -> bool {
+        self.0.iter().any(|rule| rule.display.hidden)
+    }
+
+    pub(crate) fn parse(css: &str) -> Self {
+        let mut input = ParserInput::new(css);
+        Self(
+            StyleSheetParser::new(&mut Parser::new(&mut input), &mut SheetParser(0))
+                .flatten()
+                .flatten()
+                .collect(),
+        )
+    }
+}
+
+fn hidden(node: Node<'_, '_>, rules: &[&Rule]) -> bool {
+    let from_sheet = rules
+        .iter()
+        .filter(|rule| {
+            rule.selector
+                .matches(node, rule.selector.compounds.len() - 1, &mut 256)
+        })
+        .max_by_key(|rule| (rule.display.important, rule.selector.specificity))
+        .map(|rule| rule.display);
+    let inline = node.attribute("style").and_then(|css| {
+        let mut input = ParserInput::new(css);
+        display(&mut Parser::new(&mut input))
+    });
+    match (inline, from_sheet) {
+        (Some(inline), Some(rule)) if rule.important && !inline.important => rule.hidden,
+        (Some(inline), _) => inline.hidden,
+        (None, Some(rule)) => rule.hidden,
+        _ => node.has_attribute("hidden"),
+    }
+}
+
+fn sibling_initial(sibling: Node<'_, '_>) -> Option<char> {
+    let mut images = sibling
+        .descendants()
+        .filter(|node| node.has_tag_name("img"));
+    let image = images.next()?;
+    if images.next().is_some()
+        || sibling
+            .descendants()
+            .any(|node| node.is_text() && node.text().is_some_and(|value| !value.trim().is_empty()))
+    {
+        return None;
+    }
+    image
+        .attribute("alt")
+        .and_then(crate::plain::isolated_initial)
+}
+
+fn drop_cap(node: Node<'_, '_>) -> bool {
+    if !node.has_tag_name("span") || node.children().count() != 1 {
+        return false;
+    }
+    let Some(initial) = node.text().and_then(crate::plain::isolated_initial) else {
+        return false;
+    };
+    let mut span = node;
+    let mut completes_word = false;
+    let mut has_following_text = false;
+    loop {
+        for sibling in span.prev_siblings().skip(1) {
+            if sibling.has_tag_name("br")
+                || sibling.is_comment()
+                || sibling.is_text() && sibling.text().is_some_and(|text| text.trim().is_empty())
+            {
+                continue;
+            }
+            return sibling_initial(sibling) == Some(initial);
+        }
+        if !has_following_text {
+            if let Some(first) = span
+                .next_siblings()
+                .skip(1)
+                .flat_map(|sibling| sibling.descendants())
+                .find_map(|next| {
+                    next.is_text()
+                        .then(|| next.text()?.chars().next())
+                        .flatten()
+                })
+            {
+                completes_word = first.is_lowercase();
+                has_following_text = true;
+            }
+        }
+        let Some(parent) = span.parent_element() else {
+            return false;
+        };
+        if parent.has_tag_name("span") {
+            span = parent;
+            continue;
+        }
+        return completes_word
+            || parent
+                .prev_siblings()
+                .skip(1)
+                .find(Node::is_element)
+                .and_then(sibling_initial)
+                == Some(initial);
+    }
+}
+
+pub(crate) fn might_hide(html: &str) -> bool {
+    use std::sync::LazyLock;
+    static HIDDEN: LazyLock<regex::Regex> = LazyLock::new(|| {
+        regex::Regex::new(r"(?i)display\s*:|<[a-z][^<>]*\s+hidden(?:\s|[=/>])").unwrap()
+    });
+    HIDDEN.is_match(html)
+}
+
+pub(crate) fn strip<'a>(
+    html: &'a str,
+    sheets: &HashMap<String, Sheet>,
+    resolve_sheet: impl Fn(&str) -> String,
+    linked: impl Fn(&str) -> bool,
+) -> Cow<'a, str> {
+    let options = roxmltree::ParsingOptions {
+        allow_dtd: true,
+        ..Default::default()
+    };
+    let Ok(doc) = Document::parse_with_options(html, options) else {
+        return Cow::Borrowed(html);
+    };
+    let embedded: HashMap<_, _> = doc
+        .descendants()
+        .filter(|node| {
+            node.has_tag_name("style") && node.attribute("media").is_none_or(screen_media)
+        })
+        .filter_map(|node| node.text().map(|css| (node.id(), Sheet::parse(css))))
+        .collect();
+    let mut rules = Vec::new();
+    for node in doc.descendants().filter(Node::is_element) {
+        let sheet = if node.has_tag_name("link")
+            && node
+                .attribute("rel")
+                .is_some_and(|value| value.eq_ignore_ascii_case("stylesheet"))
+            && node.attribute("media").is_none_or(screen_media)
+            && !node.has_attribute("disabled")
+        {
+            node.attribute("href")
+                .and_then(|href| sheets.get(&resolve_sheet(href)))
+        } else {
+            embedded.get(&node.id())
+        };
+        if let Some(sheet) = sheet {
+            rules.extend(&sheet.0);
+        }
+    }
+    let Some(body) = doc.descendants().find(|node| node.has_tag_name("body")) else {
+        return Cow::Borrowed(html);
+    };
+    let mut output = String::new();
+    let mut offset = 0;
+    let mut stack = vec![body];
+    while let Some(node) = stack.pop() {
+        if hidden(node, &rules) && !drop_cap(node) {
+            // Reading systems can reveal linked notes and the EPUB contents.
+            // Keep their content and targets in the static reading order.
+            if node.descendants().any(|child| {
+                child.attribute("id").is_some_and(&linked)
+                    || child.has_tag_name("nav")
+                        && child
+                            .attribute(("http://www.idpf.org/2007/ops", "type"))
+                            .is_some_and(|value| {
+                                value.split_ascii_whitespace().any(|kind| kind == "toc")
+                            })
+            }) {
+                continue;
+            }
+            let range = node.range();
+            output.push_str(&html[offset..range.start]);
+            if node == body {
+                output.push_str("<body></body>");
+            }
+            offset = range.end;
+        } else {
+            stack.extend(node.children().rev().filter(Node::is_element));
+        }
+    }
+    if offset == 0 {
+        return Cow::Borrowed(html);
+    }
+    output.push_str(&html[offset..]);
+    Cow::Owned(output)
+}

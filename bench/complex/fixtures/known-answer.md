@@ -94,8 +94,6 @@ Math: <math xmlns="http://www.w3.org/1998/Math/MathML" alttext="x squared plus o
 
 not a heading
 
-HiddenText
-
 Summary line
 
 Details body

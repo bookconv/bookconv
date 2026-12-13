@@ -401,3 +401,37 @@ and <a href="glossary.xhtml#detail">details</a>.</p>"##);
     archive.by_name("OEBPS/images/img0001.png").unwrap().read_to_end(&mut data).unwrap();
     assert_eq!(data, PNG);
 }
+
+#[test]
+fn markdown_filters_hidden_content_without_losing_linked_notes_or_drop_caps() {
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("visibility.epub");
+    let first = page(r##"<style>.chapter-only {display:none} .hide {display:none} .important {display:none!important}</style>
+<h1>Visibility</h1>
+<p><br/><span class="hide">T</span>he first sentence.</p>
+<p><span class="ornament"><span class="hide">M</span></span><span>ost</span> readers.</p>
+<div><img src="img/dot.png" alt="I"/></div><p><br/><br/><span class="hide">I</span> read.</p>
+<div class="hide"><p style="display:block">Concealed child.</p><img src="img/hidden.png" alt="Invisible." /></div>
+<p style="display:none">Concealed paragraph.</p>
+<p hidden="hidden">Concealed attribute.</p>
+<p class="hide" style="display:block">Visible override.</p>
+<p class="important" style="display:block">Concealed important.</p>
+<p class="chapter-only">Concealed only here.</p>
+<p><a href="#footnote">Read the note</a>.</p>
+<aside class="hide" epub:type="footnote" id="footnote"><p>Linked note stays readable.</p></aside>"##);
+    let second = page(r#"<h1>Later</h1><p class="chapter-only">Visible in another chapter.</p>"#);
+    write_epub(&input, &[
+        ("first.xhtml", "application/xhtml+xml", first.as_bytes()),
+        ("second.xhtml", "application/xhtml+xml", second.as_bytes()),
+        ("img/dot.png", "image/png", PNG),
+        ("img/hidden.png", "image/png", PNG),
+    ]);
+    let md = dir.path().join("visibility.md");
+    convert_file(&input, &md, &Options::default()).unwrap();
+    let text = std::fs::read_to_string(&md).unwrap();
+    assert!(!text.contains("Concealed") && !text.contains("hidden.png"), "{text}");
+    assert!(text.contains("The first sentence.") && text.contains("Visible override."), "{text}");
+    assert!(text.contains("Visible in another chapter."), "{text}");
+    assert!(text.contains("Most readers.") && text.contains("I read."), "{text}");
+    assert!(text.contains("[Read the note](#footnote)") && text.contains("Linked note stays readable."), "{text}");
+}

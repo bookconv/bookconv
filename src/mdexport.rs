@@ -1,6 +1,8 @@
 //! EPUB chapter to Markdown: stylesheet hints, XHTML preparation (images,
 //! internal links, anchors), and the element handlers layered over `htmd`.
 
+pub(crate) mod visibility;
+
 use crate::util::resolve;
 use html5ever::{parse_document, tendril::TendrilSink, ParseOpts};
 use markup5ever_rcdom::{NodeData, RcDom};
@@ -206,7 +208,7 @@ pub struct Links {
 }
 
 impl Links {
-    fn slug(&self, path: &str, id: &str) -> Option<usize> {
+    pub(crate) fn slug(&self, path: &str, id: &str) -> Option<usize> {
         self.slugs.get(&(path.to_string(), id.to_string())).copied()
     }
 
