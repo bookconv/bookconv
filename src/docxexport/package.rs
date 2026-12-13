@@ -1,4 +1,4 @@
-use super::{xml_escape, Export};
+use super::{notes::Kind, render::Document, xml_escape, Export};
 use anyhow::{Context, Result};
 use std::fmt::Write as _;
 use std::io::Write;
@@ -78,7 +78,28 @@ fn numbering(export: &Export<'_>) -> String {
     out
 }
 
-pub(super) fn write(output: &Path, document: &str, export: &Export<'_>) -> Result<()> {
+fn note_part(kind: Kind, body: &str) -> String {
+    let tag = kind.tag();
+    let draw = super::render::DRAW;
+    format!(
+        concat!(
+            r#"{xml}<w:{tag}s xmlns:w="{word}" xmlns:r="{rel}" xmlns:a="{draw}""#,
+            r#" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing""#,
+            r#" xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture">"#,
+            r#"<w:{tag} w:type="separator" w:id="-1"><w:p><w:r><w:separator/></w:r></w:p></w:{tag}>"#,
+            r#"<w:{tag} w:type="continuationSeparator" w:id="0"><w:p><w:r><w:continuationSeparator/></w:r></w:p></w:{tag}>"#,
+            "{body}</w:{tag}s>",
+        ),
+        xml = XML,
+        word = WORD,
+        rel = REL,
+        tag = tag,
+        draw = draw,
+        body = body
+    )
+}
+
+pub(super) fn write(output: &Path, document: &Document, export: &Export<'_>) -> Result<()> {
     let parent = output
         .parent()
         .filter(|path| !path.as_os_str().is_empty())
@@ -117,12 +138,26 @@ pub(super) fn write(output: &Path, document: &str, export: &Export<'_>) -> Resul
         )
         .unwrap();
     }
+    for (kind, _) in &document.notes {
+        let tag = kind.tag();
+        write!(
+            types,
+            r#"<Override PartName="/word/{tag}s.xml" ContentType="{WORD_TYPE}.{tag}s+xml"/>"#
+        )
+        .unwrap();
+        write!(
+            rels,
+            r#"<Relationship Id="{tag}s" Type="{REL}/{tag}s" Target="{tag}s.xml"/>"#
+        )
+        .unwrap();
+    }
+    let mut shared = String::new();
     for (i, link) in export.links.iter().enumerate() {
-        write!(rels, r#"<Relationship Id="link{}" Type="{REL}/hyperlink" Target="{}" TargetMode="External"/>"#, i + 1, xml_escape(link)).unwrap();
+        write!(shared, r#"<Relationship Id="link{}" Type="{REL}/hyperlink" Target="{}" TargetMode="External"/>"#, i + 1, xml_escape(link)).unwrap();
     }
     for (i, image) in export.images.iter().enumerate() {
         write!(
-            rels,
+            shared,
             r#"<Relationship Id="image{}" Type="{REL}/image" Target="media/image{}.{}"/>"#,
             i + 1,
             i + 1,
@@ -130,6 +165,7 @@ pub(super) fn write(output: &Path, document: &str, export: &Export<'_>) -> Resul
         )
         .unwrap();
     }
+    rels.push_str(&shared);
     rels.push_str("</Relationships>");
     types.push_str("</Types>");
     let root = format!(
@@ -154,7 +190,7 @@ pub(super) fn write(output: &Path, document: &str, export: &Export<'_>) -> Resul
         ("[Content_Types].xml", types.as_str()),
         ("_rels/.rels", root.as_str()),
         ("docProps/core.xml", metadata.as_str()),
-        ("word/document.xml", document),
+        ("word/document.xml", document.main.as_str()),
         ("word/_rels/document.xml.rels", rels.as_str()),
         (
             "word/styles.xml",
@@ -167,6 +203,18 @@ pub(super) fn write(output: &Path, document: &str, export: &Export<'_>) -> Resul
     if !export.lists.is_empty() {
         archive.start_file("word/numbering.xml", options)?;
         archive.write_all(numbering(export).as_bytes())?;
+    }
+    for (kind, body) in &document.notes {
+        let tag = kind.tag();
+        archive.start_file(format!("word/{tag}s.xml"), options)?;
+        archive.write_all(note_part(*kind, body).as_bytes())?;
+        if !shared.is_empty() {
+            archive.start_file(format!("word/_rels/{tag}s.xml.rels"), options)?;
+            write!(
+                archive,
+                r#"{XML}<Relationships xmlns="{PACKAGE_REL}">{shared}</Relationships>"#
+            )?;
+        }
     }
     for (i, image) in export.images.iter().enumerate() {
         archive.start_file(

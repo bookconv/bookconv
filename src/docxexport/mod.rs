@@ -1,5 +1,6 @@
 //! Native WordprocessingML output from the EPUB reading order.
 
+mod notes;
 mod package;
 mod render;
 mod styles;
@@ -37,6 +38,7 @@ struct Image {
 struct Export<'a> {
     book: &'a mut Book,
     bookmarks: HashMap<Destination, usize>,
+    notes: HashMap<Destination, notes::Kind>,
     images: Vec<Image>,
     image_paths: HashMap<String, Option<usize>>,
     image_bytes: usize,
@@ -121,6 +123,7 @@ pub(crate) fn export(input: &Path, output: &Path) -> Result<String> {
     let mut book = Book::open(input)?;
     let mut bookmarks = HashMap::new();
     let mut pages = Vec::new();
+    let mut note_index = notes::Index::default();
     let mut total = 0;
     for i in book.spine.clone() {
         let path = book.manifest[i].path.clone();
@@ -161,6 +164,7 @@ pub(crate) fn export(input: &Path, output: &Path) -> Result<String> {
             ensure!(parents.len() <= 128, "XHTML in {path} is nested too deeply");
         }
         if first_occurrence {
+            note_index.scan(&path, root);
             for node in root
                 .descendants()
                 .filter(Node::is_element)
@@ -186,6 +190,7 @@ pub(crate) fn export(input: &Path, output: &Path) -> Result<String> {
     let mut export = Export {
         book: &mut book,
         bookmarks,
+        notes: note_index.used(),
         images: Vec::new(),
         image_paths: HashMap::new(),
         image_bytes: 0,

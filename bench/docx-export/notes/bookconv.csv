@@ -1,0 +1,10 @@
+file,source_footnote_refs,source_endnote_refs,word_footnote_refs,word_endnote_refs,resolved_word_refs,matching_note_bodies,matching_body_and_kind,matching_body_kind_and_mark,ordered_matches
+georgia-cfi.epub,24,0,24,0,24,24,24,24,True
+georgia-pls-ssml.epub,24,0,24,0,24,24,24,24,True
+moby-dick-mo.epub,1,0,1,0,1,1,1,1,True
+moby-dick.epub,1,0,1,0,1,1,1,1,True
+wasteland-otf-obf.epub,0,50,0,50,50,50,50,50,True
+wasteland-otf.epub,0,50,0,50,50,50,50,50,True
+wasteland-woff-obf.epub,0,50,0,50,50,50,50,50,True
+wasteland-woff.epub,0,50,0,50,50,50,50,50,True
+wasteland.epub,0,50,0,50,50,50,50,50,True
