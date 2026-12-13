@@ -24,6 +24,22 @@ pub fn resolve(base_file: &str, href: &str) -> String {
     parts.join("/")
 }
 
+pub(crate) fn page_progression(value: &str) -> Option<&'static str> {
+    match value.trim() {
+        "ltr" => Some("ltr"),
+        "rtl" => Some("rtl"),
+        "default" => Some("default"),
+        _ => None,
+    }
+}
+
+pub(crate) fn text_direction(value: &str) -> Option<&'static str> {
+    let value = value.trim();
+    ["ltr", "rtl", "auto"]
+        .into_iter()
+        .find(|direction| value.eq_ignore_ascii_case(direction))
+}
+
 pub fn xml_escape(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for c in s.chars() {

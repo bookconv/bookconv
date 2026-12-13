@@ -1,7 +1,7 @@
 //! Markdown to EPUB 3 writer.
 
 use crate::mobi::xhtml::{legacy_html_tag, markdown_body_xhtml};
-use crate::util::{content_uuid, utc_now_iso, xml_escape};
+use crate::util::{content_uuid, page_progression, text_direction, utc_now_iso, xml_escape};
 use anyhow::{Context, Result};
 use percent_encoding::percent_decode_str;
 use pulldown_cmark::{
@@ -80,6 +80,32 @@ fn front_matter(md: &str) -> (HashMap<String, Vec<String>>, &str) {
         offset += line.len();
     }
     (HashMap::new(), md) // unterminated: treat as ordinary text
+}
+
+fn direction_change(event: &Event<'_>) -> Option<Option<&'static str>> {
+    let Event::Html(html) = event else {
+        return None;
+    };
+    let value = html
+        .trim()
+        .strip_prefix("<!-- bookconv:dir=")?
+        .strip_suffix(" -->")?;
+    if value == "default" {
+        return Some(None);
+    }
+    text_direction(value).map(Some)
+}
+
+fn html_block_boundary(event: &Event<'_>) -> bool {
+    matches!(event, Event::Start(Tag::HtmlBlock) | Event::End(TagEnd::HtmlBlock))
+}
+
+fn open_direction(direction: &'static str) -> Event<'static> {
+    Event::Html(format!("<div dir=\"{direction}\">\n").into())
+}
+
+fn close_direction() -> Event<'static> {
+    Event::Html("</div>\n".into())
 }
 
 /// Identify document-level headings using the same parse that renders the book.
@@ -303,7 +329,11 @@ pub fn convert(
         })
         .peekable();
     let mut chapters = Vec::new();
-    if !matches!(starts.peek(), Some((0, _))) {
+    if starts.peek().is_none_or(|(index, _)| {
+        events[..*index]
+            .iter()
+            .any(|event| !html_block_boundary(event) && direction_change(event).is_none())
+    }) {
         chapters.push(Chapter {
             title: title.clone(),
         });
@@ -322,7 +352,26 @@ pub fn convert(
     let mut missing: Vec<String> = Vec::new();
 
     let mut rendered = String::new();
+    let mut direction = None;
+    let mut direction_open = false;
+    let mut depth = 0usize;
+    let directional = text.contains("<!-- bookconv:dir=");
     let events = events.into_iter().enumerate().flat_map(|(index, event)| {
+        if directional && !html_block_boundary(&event) {
+            if depth == 0 {
+                if let Some(next) = direction_change(&event) {
+                    let closing = direction_open.then(close_direction);
+                    direction_open = false;
+                    direction = next;
+                    return [closing, None, None, None].into_iter().flatten();
+                }
+            }
+            match event {
+                Event::Start(_) => depth += 1,
+                Event::End(_) => depth -= 1,
+                _ => {}
+            }
+        }
         let mut separator = None;
         if starts.peek().is_some_and(|(start, _)| *start == index) {
             if !chapters.is_empty() {
@@ -330,9 +379,30 @@ pub fn convert(
             }
             chapters.push(starts.next().unwrap().1);
         }
-        separator.into_iter().chain(std::iter::once(event))
+        // The renderer divides its XHTML at the separator after all events
+        // are processed. Close the scope before a split and resume it after.
+        let closing = if separator.is_some() && direction_open {
+            direction_open = false;
+            Some(close_direction())
+        } else {
+            None
+        };
+        let opening = if !direction_open && !html_block_boundary(&event) {
+            direction.map(|value| {
+                direction_open = true;
+                open_direction(value)
+            })
+        } else {
+            None
+        };
+        [closing, separator, opening, Some(event)]
+            .into_iter()
+            .flatten()
     });
     html::push_html(&mut rendered, events);
+    if direction_open {
+        rendered.push_str("</div>\n");
+    }
     let mut rendered: Vec<_> = rendered.split(&marker).map(str::to_owned).collect();
     debug_assert_eq!(rendered.len(), chapters.len());
     rewrite_chapters(&mut rendered, |src| {
@@ -435,7 +505,14 @@ pub fn convert(
             mt
         ));
     }
-    opf.push_str("</manifest>\n<spine toc=\"ncx\">\n");
+    opf.push_str("</manifest>\n<spine toc=\"ncx\"");
+    if let Some(direction) = value("page-progression-direction")
+        .as_deref()
+        .and_then(page_progression)
+    {
+        opf.push_str(&format!(" page-progression-direction=\"{direction}\""));
+    }
+    opf.push_str(">\n");
     for i in 0..chapters.len() {
         opf.push_str(&format!("<itemref idref=\"ch{}\"/>\n", i + 1));
     }

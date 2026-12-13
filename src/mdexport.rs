@@ -4,7 +4,7 @@
 pub(crate) mod visibility;
 pub(crate) mod verse;
 
-use crate::util::resolve;
+use crate::util::{resolve, text_direction};
 use html5ever::{parse_document, tendril::TendrilSink, ParseOpts};
 use markup5ever_rcdom::{NodeData, RcDom};
 use htmd::element_handler::{Context, ContextKind, Element, HandlerResult, Handlers};
@@ -1324,8 +1324,15 @@ fn annotation_handler(_: &dyn Handlers, element: &Element) -> Option<HandlerResu
     Some(escaped.into_owned().into())
 }
 
-fn verse_handler(handlers: &dyn Handlers, element: &Element) -> Option<HandlerResult> {
-    if element.node.attr(verse::MARKER).is_some() {
+fn has_text_direction(node: &Node<'_>) -> bool {
+    node.attr("dir")
+        .as_deref()
+        .and_then(text_direction)
+        .is_some()
+}
+
+fn block_layout_handler(handlers: &dyn Handlers, element: &Element) -> Option<HandlerResult> {
+    if element.node.attr(verse::MARKER).is_some() || has_text_direction(element.node) {
         return Some(html_block(element.node));
     }
     handlers.fallback(element)
@@ -1508,12 +1515,16 @@ pub fn converter(styles: Arc<Styles>) -> HtmlToMarkdown {
         .add_handler(vec!["dl"], |_: &dyn Handlers, element: &Element| {
             Some(html_block(element.node))
         })
-        .add_handler(vec!["div", "section", "blockquote", "p"], verse_handler)
+        .add_handler(vec!["div", "section", "blockquote", "p"], block_layout_handler)
         .add_handler(vec!["i", "em", "b", "strong"], emphasis_handler)
         .add_handler(
             vec!["span"],
             move |handlers: &dyn Handlers, element: &Element| {
-                span_handler(&for_span, handlers, element)
+                if has_text_direction(element.node) {
+                    annotation_handler(handlers, element)
+                } else {
+                    span_handler(&for_span, handlers, element)
+                }
             },
         )
         .add_handler(
@@ -1523,7 +1534,7 @@ pub fn converter(styles: Arc<Styles>) -> HtmlToMarkdown {
             },
         )
         .add_handler(vec!["sup", "sub"], sup_sub_handler)
-        .add_handler(vec!["math", "ruby"], annotation_handler)
+        .add_handler(vec!["math", "ruby", "bdi", "bdo"], annotation_handler)
         .add_handler(vec!["table"], table_handler)
         .build()
 }

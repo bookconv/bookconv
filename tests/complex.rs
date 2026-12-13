@@ -24,6 +24,10 @@ const PNG: &[u8] = &[
 /// Write a minimal EPUB 3 from (file name, media type, bytes) entries. The
 /// spine follows entry order; entries under `img/` are resources only.
 fn write_epub(path: &Path, entries: &[(&str, &str, &[u8])]) {
+    write_epub_with_spine(path, entries, "");
+}
+
+fn write_epub_with_spine(path: &Path, entries: &[(&str, &str, &[u8])], spine_attributes: &str) {
     let mut zip = zip::ZipWriter::new(std::fs::File::create(path).unwrap());
     let options = zip::write::SimpleFileOptions::default();
     zip.start_file("mimetype", options).unwrap();
@@ -34,7 +38,7 @@ fn write_epub(path: &Path, entries: &[(&str, &str, &[u8])]) {
     for (i, (name, media_type, _)) in entries.iter().enumerate() {
         opf.push_str(&format!(r#"<item id="i{i}" href="{name}" media-type="{media_type}"/>"#));
     }
-    opf.push_str("</manifest><spine>");
+    opf.push_str(&format!("</manifest><spine{spine_attributes}>"));
     for (i, (name, _, _)) in entries.iter().enumerate() {
         if !name.starts_with("img/") {
             opf.push_str(&format!(r#"<itemref idref="i{i}"/>"#));
@@ -533,4 +537,66 @@ fn verse_keeps_layout_and_links_through_markdown() {
     let after_break = verse.children().find(|n| n.has_tag_name("br")).unwrap().next_sibling().unwrap();
     assert_eq!(after_break.text(), Some("    "));
     assert!(after_break.next_sibling().unwrap().has_tag_name("em"));
+}
+
+#[test]
+fn reading_direction_roundtrips_across_markdown_heading_splits() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("directions.epub");
+    let markdown = dir.path().join("directions.md");
+    let output = dir.path().join("rebuilt.epub");
+    let arabic = page(
+        r#"<h1>القسم الأول</h1><p>First Arabic section.</p><p>بداية <span dir="ltr">item (42!)</span> نهاية</p><h1 id="second">القسم الثاني</h1><p>Second Arabic section.</p>"#,
+    )
+        .replace("<body>", "<body dir=\"rtl\">");
+    let english = page(
+        r#"<h1>English</h1><p>Explicit English direction.</p><p><a href="ar.xhtml#second">Back</a></p>"#,
+    )
+        .replace("<html ", "<html dir=\"rtl\" ")
+        .replace("<body>", "<body dir=\"ltr\">");
+    let default = page(r#"<h1>Default</h1><p>Default text direction.</p><div dir="rtl"><p>ملحق</p></div>"#);
+    write_epub_with_spine(
+        &source,
+        &[
+            ("ar.xhtml", "application/xhtml+xml", arabic.as_bytes()),
+            ("en.xhtml", "application/xhtml+xml", english.as_bytes()),
+            ("default.xhtml", "application/xhtml+xml", default.as_bytes()),
+        ],
+        r#" page-progression-direction="rtl""#,
+    );
+
+    convert_file(&source, &markdown, &Options::default()).unwrap();
+    let text = std::fs::read_to_string(&markdown).unwrap();
+    assert!(text.contains("page-progression-direction: rtl"));
+    assert!(text.contains("<!-- bookconv:dir=rtl -->"));
+    assert!(text.contains("<!-- bookconv:dir=ltr -->"));
+    assert!(text.contains("<!-- bookconv:dir=default -->"));
+    convert_file(&markdown, &output, &Options::default()).unwrap();
+    let (chapters, opf) = read_epub(&output);
+    assert_sound(&chapters);
+    assert!(opf.contains(r#"page-progression-direction="rtl""#));
+    assert_eq!(chapters.len(), 4);
+    assert!(chapters[0].1.contains(r#"<span dir="ltr">item (42!)</span>"#));
+    assert!(chapters[3].1.contains(r#"<div dir="rtl"><p>ملحق</p></div>"#));
+    for ((_, page), (text, expected)) in chapters.iter().zip([
+        ("First Arabic section.", Some("rtl")),
+        ("Second Arabic section.", Some("rtl")),
+        ("Explicit English direction.", Some("ltr")),
+        ("Default text direction.", None),
+    ]) {
+        let parsed = roxmltree::Document::parse_with_options(
+            page,
+            roxmltree::ParsingOptions {
+                allow_dtd: true,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let paragraph = parsed.descendants().find(|n| n.has_tag_name("p")).unwrap();
+        assert_eq!(paragraph.text(), Some(text));
+        assert_eq!(
+            paragraph.ancestors().find_map(|n| n.attribute("dir")),
+            expected,
+        );
+    }
 }
