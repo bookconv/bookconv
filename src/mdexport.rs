@@ -1249,10 +1249,21 @@ fn has_heading(node: &Node<'_>) -> bool {
     })
 }
 
+fn has_cell_image(node: &Node<'_>) -> bool {
+    node.children()
+        .into_iter()
+        .any(|child| match child.tag_name() {
+            Some("img" | "svg" | "picture") => true,
+            Some("table") | None => false,
+            _ => has_cell_image(&child),
+        })
+}
+
 #[derive(Default)]
 struct TableStructure {
     headers: bool,
     blocks: bool,
+    illustrated: bool,
     html: bool,
 }
 
@@ -1283,6 +1294,7 @@ fn inspect_table(node: &Node<'_>, structure: &mut TableStructure) {
                     structure.html |= ["colspan", "rowspan", "scope", "headers"]
                         .iter()
                         .any(|name| cell.attr(name).is_some());
+                    structure.illustrated |= has_cell_image(&cell);
                     structure.blocks |= has_block(&cell)
                         || cell.children().into_iter().any(|n| n.tag_name() == Some("p"));
                 }
@@ -1337,7 +1349,8 @@ fn table_handler(handlers: &dyn Handlers, element: &Element) -> Option<HandlerRe
     }
     let mut structure = TableStructure::default();
     inspect_table(node, &mut structure);
-    if structure.html || (structure.headers && structure.blocks) {
+    // Keep icons attached to their values and preserve explicit empty cells.
+    if structure.html || structure.illustrated || (structure.headers && structure.blocks) {
         return Some(html_block(node));
     }
     let mut rows = Vec::new();
@@ -1735,6 +1748,19 @@ mod tests {
             "<table><tr><td>a</td><td><h4>The Trunk</h4></td></tr><tr><td>b</td><td>c</td></tr></table>",
         );
         assert_eq!(md, "a\n\n#### The Trunk\n\nb\n\nc");
+    }
+
+    #[test]
+    fn headerless_illustrated_rows_keep_their_cells() {
+        let md = convert(
+            r#"<table><tr><td><img src="cell.png" alt="price category"/></td><td></td><td>8 €</td></tr></table>"#,
+        );
+        assert!(md.starts_with("<table>"), "{md}");
+        assert!(
+            md.contains(r#"<img src="cell.png" alt="price category">"#),
+            "{md}"
+        );
+        assert!(md.contains("<td></td><td>8 €</td>"), "{md}");
     }
 
     #[test]
