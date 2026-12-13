@@ -4,6 +4,13 @@ Bookconv converts EPUB Presentation MathML into native Office Math paragraphs an
 
 The [audit](audit.py) reads MathML in source spine order and Office Math in exported Word paragraph order. It compares whitespace-normalized mathematical characters, counts of the supported structural elements within each equation, and inline or display placement. The check does not measure Word rendering, equation spacing, or font metrics. [Raw counts](results.csv)
 
+| Input | Bookconv equations passing all checks | Calibre 9.20.0 native equations | Previous Bookconv native equations |
+| --- | ---: | ---: | ---: |
+| Authored fixture | 7/7 | 0/7 | 0/7 |
+| *A First Course in Linear Algebra* | 10,281/10,281 | 0/10,281 | 0/10,281 |
+
+All three converters produced a DOCX for both inputs.
+
 Microsoft Open XML SDK 3.3.0 reported zero errors in both Bookconv DOCX files. The authored fixture and the EPUB regenerated from its Bookconv DOCX passed EPUBCheck 5.4.0 with zero errors or warnings. The round trip retained all seven equations, including the five displayed equations.
 
 For the 46 other available complex EPUBs, the DOCX archive members matched the previous Bookconv build after normalizing creation and modification timestamps.

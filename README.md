@@ -151,7 +151,7 @@ On the EPUBs both tools converted in the list-marker audit, Bookconv matched **7
 
 On nine EPUBs with typed notes, Bookconv preserved **300/300** native Word note references with matching text, type, and marker. Calibre 9.20.0 matched **32/300**. All nine Bookconv documents passed Microsoft Open XML SDK validation with zero errors. [DOCX notes comparison](bench/docx-export/#native-footnotes-and-endnotes)
 
-Bookconv exported **10,281/10,281** equations in *A First Course in Linear Algebra* as editable Word equations with matching mathematical characters, structure counts, and placement. On a seven-equation fixture, Bookconv matched **7/7** and Calibre 9.20.0 preserved **0/7** as native equations. Both Bookconv DOCX files passed Microsoft Open XML SDK validation. [Word equation export audit](bench/docx-export/equations/)
+Bookconv exported **10,281/10,281** equations in *A First Course in Linear Algebra* as editable Word equations with matching mathematical characters, structure counts, and placement. Calibre 9.20.0 preserved **0/10,281** as native equations. On a seven-equation fixture, Bookconv matched **7/7** and Calibre preserved **0/7**. Both Bookconv DOCX files passed Microsoft Open XML SDK validation. [Word equation export audit](bench/docx-export/equations/)
 
 Bookconv matched the source verse indentation in **4/4 published EPUB samples** through EPUB → Markdown → EPUB. The previous Bookconv build and Calibre 9.20.0 each matched **0/4** sampled offsets. An authored fixture verified that four leading spaces after a verse line break survived the round trip. [Verse layout audit](bench/complex/README.md#verse-indentation-through-markdown)
 
