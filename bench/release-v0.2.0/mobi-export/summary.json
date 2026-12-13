@@ -1,0 +1,20 @@
+{
+  "bookconv": {
+    "attempts": 300,
+    "successes": 300,
+    "failures": 0,
+    "total_wall_seconds": 3.4297916669997903,
+    "median_success_wall_seconds": 0.009322167000163972,
+    "median_success_peak_rss_bytes": 8339456.0,
+    "max_peak_rss_bytes": 32473088
+  },
+  "calibre": {
+    "attempts": 300,
+    "successes": 300,
+    "failures": 0,
+    "total_wall_seconds": 220.32461282800432,
+    "median_success_wall_seconds": 0.6226462704998994,
+    "median_success_peak_rss_bytes": 177995776.0,
+    "max_peak_rss_bytes": 287539200
+  }
+}

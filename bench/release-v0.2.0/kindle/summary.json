@@ -1,0 +1,58 @@
+{
+  "MOBI": {
+    "tools": {
+      "bookconv": {
+        "attempts": 300,
+        "successes": 300,
+        "failures": 0,
+        "total_wall_seconds": 6.617278208998869,
+        "median_success_wall_seconds": 0.01754066649982633,
+        "median_success_peak_rss_bytes": 11952128.0,
+        "max_peak_rss_bytes": 58818560
+      },
+      "calibre": {
+        "attempts": 300,
+        "successes": 299,
+        "failures": 1,
+        "total_wall_seconds": 149.35033275400292,
+        "median_success_wall_seconds": 0.42959574999986216,
+        "median_success_peak_rss_bytes": 154894336,
+        "max_peak_rss_bytes": 360333312
+      }
+    },
+    "matched_successes": 299,
+    "matched_wall_seconds": {
+      "bookconv": 6.538977792999503,
+      "calibre": 147.68972883800234
+    },
+    "calibre_to_bookconv_wall_time_ratio": 22.586057563326786
+  },
+  "AZW3": {
+    "tools": {
+      "bookconv": {
+        "attempts": 300,
+        "successes": 300,
+        "failures": 0,
+        "total_wall_seconds": 5.728936669001996,
+        "median_success_wall_seconds": 0.015041458000268904,
+        "median_success_peak_rss_bytes": 10969088.0,
+        "max_peak_rss_bytes": 52363264
+      },
+      "calibre": {
+        "attempts": 300,
+        "successes": 300,
+        "failures": 0,
+        "total_wall_seconds": 138.60108546000265,
+        "median_success_wall_seconds": 0.42202070799976354,
+        "median_success_peak_rss_bytes": 137641984.0,
+        "max_peak_rss_bytes": 257081344
+      }
+    },
+    "matched_successes": 300,
+    "matched_wall_seconds": {
+      "bookconv": 5.728936669001996,
+      "calibre": 138.60108546000265
+    },
+    "calibre_to_bookconv_wall_time_ratio": 24.19316069768101
+  }
+}

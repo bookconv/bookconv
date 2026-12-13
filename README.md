@@ -32,8 +32,8 @@
 
 | Highlight | Details |
 | --- | --- |
-| ⚡ **Fast** | On the 300-book Project Gutenberg corpus, Calibre 9.20.0 took **27× to 101× as long** as Bookconv, depending on the route. [Benchmarks](#benchmarks) |
-| 🪶 **Light** | Median peak memory stayed **under 10 MiB** on every 300-book route, compared with **98 to 175 MiB** for Calibre. |
+| ⚡ **Fast** | In the v0.2.0 audit, Calibre 9.20.0 took **22.4× to 64.2× as much total time** across the ten measured routes. [Benchmarks](#benchmarks) |
+| 🪶 **Light** | Bookconv v0.2.0 used **5.0 to 11.4 MiB** median peak process memory across the ten measured routes. |
 | 🔒 **Local** | Conversion runs on your machine. The browser interface listens only on loopback, and the server needs no npm packages at runtime. |
 | ✅ **Checked** | EPUBCheck 5.4.0 found **zero errors or warnings** in all 600 Kindle-to-EPUB outputs from the release audit. Every figure links to its method and raw results. |
 | 📚 **Faithful** | Navigation, print-page maps, MathML, ruby, verse indentation, right-to-left and vertical text, fonts, and narration survive routes where Calibre drops them. [Fidelity audits](BENCHMARKS.md#content-fidelity) |
@@ -111,32 +111,32 @@ Open the address printed in your terminal, usually `http://127.0.0.1:4173/`. Kee
 
 ## Benchmarks
 
-Every run used release builds on an Apple M4 with macOS 27.0, ran one conversion at a time in a fresh process, alternated tool order, and counted startup and output writing in wall time. Success means a zero exit code and nonempty output.
+The exact macOS arm64 executable packaged for v0.2.0 converted all 3,000 inputs on an Apple M4 with macOS 27.0. Each timing includes process startup and output writing. The harness ran one conversion at a time and alternated tool order. [Release benchmark results and provenance](bench/release-v0.2.0/) · [Historical measurements](BENCHMARKS.md)
 
-**How many times longer Calibre 9.20.0 took than Bookconv (300-book corpus routes):**
+**Calibre 9.20.0 total time divided by Bookconv v0.2.0 total time on matched successful inputs**
 
 ```mermaid
 %%{init: {"xyChart": {"width": 760, "height": 460, "showDataLabel": true}, "themeVariables": {"xyChart": {"plotColorPalette": "#f97316"}}}}%%
 xychart-beta horizontal
-    x-axis ["Markdown → EPUB", "EPUB → MOBI", "AZW3 → EPUB", "EPUB → AZW3", "MOBI → EPUB", "EPUB → DOCX", "EPUB → TXT", "EPUB → Markdown", "EPUB → HTMLZ", "EPUB → KEPUB"]
-    y-axis "Calibre time ÷ Bookconv time" 0 --> 110
-    bar [101.1, 56.9, 56.1, 52.4, 51.0, 45.0, 42.7, 40.2, 30.7, 26.8]
+    x-axis ["EPUB → legacy MOBI", "EPUB → AZW3", "EPUB → TXT (body text)", "Markdown → EPUB", "EPUB → DOCX", "EPUB → HTMLZ", "EPUB → Markdown", "AZW3 → EPUB", "MOBI → EPUB", "EPUB → Kobo KEPUB"]
+    y-axis "Calibre time ÷ Bookconv time" 0 --> 70
+    bar [64.2, 57.1, 46.0, 43.1, 38.1, 33.7, 27.1, 24.2, 22.6, 22.4]
 ```
 
-| Conversion (300 inputs) | Succeeded, Bookconv · Calibre | Total time, Bookconv · Calibre | Speed ratio | Median peak RSS, Bookconv · Calibre |
+| Conversion (300 inputs per route) | Succeeded, Bookconv · Calibre | Matched total time, Bookconv · Calibre | Calibre time ÷ Bookconv time | Median peak RSS, Bookconv · Calibre |
 | --- | ---: | ---: | ---: | ---: |
-| EPUB → Markdown | 300 · 300 | 8.01 s · 322.01 s | **40.2×** | 6.9 MiB · 103.4 MiB |
-| MOBI → EPUB | 300 · 299 | 14.24 s · 725.43 s | **51.0×** | 9.8 MiB · 149.5 MiB |
-| AZW3 → EPUB | 300 · 300 | 12.32 s · 691.02 s | **56.1×** | 8.9 MiB · 132.4 MiB |
-| Markdown → EPUB | 300 · 300 | 12.06 s · 1,219.44 s | **101.1×** | 6.3 MiB · 175.3 MiB |
-| EPUB → legacy MOBI | 300 · 300 | 3.830 s · 217.829 s | **56.9×** | 7.3 MiB · 169.6 MiB |
-| EPUB → AZW3 | 300 · 300 | 3.035 s · 159.029 s | **52.4×** | 5.9 MiB · 151.7 MiB |
-| EPUB → DOCX | 300 · 300 | 6.772 s · 304.853 s | **45.0×** | 6.8 MiB · 131.5 MiB |
-| EPUB → TXT (body text) | 300 · 300 | 3.078 s · 131.362 s | **42.7×** | 6.4 MiB · 104.6 MiB |
-| EPUB → HTMLZ | 300 · 300 | 5.458 s · 167.438 s | **30.7×** | 4.5 MiB · 160.5 MiB |
-| EPUB → Kobo KEPUB | 300 · 300 | 6.102 s · 163.341 s | **26.8×** | 5.5 MiB · 97.6 MiB |
+| EPUB → Markdown | 300 · 300 | 4.97 s · 134.88 s | **27.1×** | 9.8 MiB · 103.0 MiB |
+| MOBI → EPUB | 300 · 299 | 6.54 s · 147.69 s | **22.6×** | 11.4 MiB · 147.7 MiB |
+| AZW3 → EPUB | 300 · 300 | 5.73 s · 138.60 s | **24.2×** | 10.5 MiB · 131.3 MiB |
+| Markdown → EPUB | 300 · 300 | 4.76 s · 205.18 s | **43.1×** | 7.3 MiB · 175.0 MiB |
+| EPUB → legacy MOBI | 300 · 300 | 3.43 s · 220.32 s | **64.2×** | 8.0 MiB · 169.8 MiB |
+| EPUB → AZW3 | 300 · 300 | 2.63 s · 150.01 s | **57.1×** | 6.5 MiB · 151.7 MiB |
+| EPUB → DOCX | 300 · 300 | 5.95 s · 226.53 s | **38.1×** | 8.4 MiB · 131.3 MiB |
+| EPUB → TXT (body text) | 300 · 300 | 2.55 s · 117.17 s | **46.0×** | 7.0 MiB · 104.3 MiB |
+| EPUB → HTMLZ | 300 · 300 | 3.95 s · 133.18 s | **33.7×** | 5.0 MiB · 160.4 MiB |
+| EPUB → Kobo KEPUB | 300 · 300 | 3.93 s · 88.12 s | **22.4×** | 5.9 MiB · 97.8 MiB |
 
-The MOBI ratio uses the 299 inputs both tools converted, because Calibre's default EPUB conversion hit a reproducible splitting error on Gutenberg title 22167 ([log](bench/kindle-performance/failures/1-pg22167-images-calibre.log)). Background load varied during the Kindle and Markdown runs, and the Markdown ratio reflects that loaded run. The KEPUB row compares Calibre's direct Kobo transfer; its full conversion took 46.9× as long. These timings compare these routes on this corpus, not every possible book.
+The KEPUB row uses Calibre's direct Kobo transfer. Wall-time ratios use inputs that both tools converted successfully. Calibre again reported a splitting error on the legacy MOBI edition of Gutenberg title 22167. Bookconv converted it successfully. Peak RSS measures the process high-water mark. [Calibre failure log](bench/release-v0.2.0/kindle/failures/1-pg22167-images-calibre.log)
 
 Smaller authored and published sets also cover DOCX, FictionBook, HTMLZ, CBZ, plain text, complex Kindle editions, fonts, narration, and right-to-left and vertical layouts.
 
