@@ -7,6 +7,7 @@
 
 use percent_encoding::percent_decode_str;
 use regex::Regex;
+use std::collections::HashSet;
 use std::ops::Range;
 use std::sync::LazyLock;
 use url::Url;
@@ -168,6 +169,35 @@ fn with_leading_space(source: &str, range: Range<usize>) -> Range<usize> {
     before..range.end
 }
 
+/// A default namespace declared in a start tag.
+static DEFAULT_XMLNS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\sxmlns\s*=").unwrap());
+
+/// The offset just past the `>` that closes the start tag beginning at `start`.
+fn start_tag_end(source: &str, start: usize) -> Option<usize> {
+    let mut quote = None;
+    let close = source.as_bytes()[start..].iter().position(|&byte| match quote {
+        Some(open) => {
+            if byte == open {
+                quote = None;
+            }
+            false
+        }
+        None if matches!(byte, b'"' | b'\'') => {
+            quote = Some(byte);
+            false
+        }
+        None => byte == b'>',
+    })?;
+    Some(start + close + 1)
+}
+
+/// The content between an element's start and end tags, or `None` for an empty-element tag.
+fn content_range(source: &str, element: Range<usize>) -> Option<Range<usize>> {
+    let start = start_tag_end(source, element.start)?;
+    let end = element.start + source[element.clone()].rfind("</")?;
+    (start <= end && !source[..start].ends_with("/>")).then_some(start..end)
+}
+
 /// Calibre can flatten EPUB switching elements and their alternative's root
 /// to XHTML. Repair a well-formed switch while retaining its default branch.
 fn restore_switch(
@@ -226,8 +256,6 @@ fn restore_switch(
                 .first_child()
                 .map_or(foreign.range().end, |child| child.range().start)];
             // A namespace already declared on the tag cannot be redeclared.
-            static DEFAULT_XMLNS: LazyLock<Regex> =
-                LazyLock::new(|| Regex::new(r"\sxmlns\s*=").unwrap());
             if DEFAULT_XMLNS.is_match(opening) {
                 return None;
             }
@@ -303,6 +331,11 @@ fn presentation_self_link(node: roxmltree::Node<'_, '_>, filename: &str) -> bool
 
 /// Repair one XHTML document. `exists` reports whether a file name is part of the book.
 pub(super) fn repair_document(document: &mut String, filename: &str, exists: &dyn Fn(&str) -> bool) {
+    // Entities declared by the document expand without bound, and the nodes
+    // they expand to have no place of their own in the markup to edit.
+    if document.contains("<!ENTITY") {
+        return;
+    }
     let options = roxmltree::ParsingOptions { allow_dtd: true, ..Default::default() };
     let Ok(tree) = roxmltree::Document::parse_with_options(document, options) else {
         return;
@@ -314,6 +347,8 @@ pub(super) fn repair_document(document: &mut String, filename: &str, exists: &dy
     let mut removed: Vec<Range<usize>> = Vec::new();
     let (mut needs_epub, mut needs_ssml) = (false, false);
     let mut vocabularies: Vec<&(&str, &str)> = Vec::new();
+    // Where the last math element seen ends; nodes are visited in document order.
+    let mut math_end = 0;
     // Relative links in a document with a remote <base> point at that site, not into the book.
     let base = tree
         .descendants()
@@ -436,30 +471,70 @@ pub(super) fn repair_document(document: &mut String, filename: &str, exists: &dy
             _ => None,
         };
         if let Some(holder) = keep_inside {
-            let fallback: String = holder
-                .into_iter()
-                .flat_map(|holder| holder.children())
-                .filter(|child| !child.has_tag_name((XHTML, "param")))
-                .map(|child| &source[child.range()])
-                .collect();
-            edits.push((node.range(), fallback));
-            removed.push(node.range());
+            let range = node.range();
+            // An ID can be a link target, so an empty anchor keeps it.
+            let anchor = node
+                .attributes()
+                .find(|attribute| attribute.namespace().is_none() && attribute.name() == "id")
+                .map(|id| {
+                    let qualified = source[range.start + 1..]
+                        .split([' ', '\t', '\r', '\n', '/', '>'])
+                        .next()
+                        .unwrap_or("");
+                    let prefix = qualified.strip_suffix(name).unwrap_or("");
+                    format!("<{prefix}span {}></{prefix}span>", &source[id.range()])
+                })
+                .unwrap_or_default();
+            // Only the tags around the fallback go, so repairs inside it still apply.
+            let kept = holder.and_then(|holder| {
+                content_range(source, holder.range()).map(|content| (holder, content))
+            });
+            match kept {
+                Some((holder, content)) => {
+                    edits.push((range.start..content.start, anchor));
+                    removed.push(range.start..content.start);
+                    removed.push(content.end..range.end);
+                    removed.extend(
+                        holder
+                            .children()
+                            .filter(|child| child.has_tag_name((XHTML, "param")))
+                            .map(|child| child.range()),
+                    );
+                }
+                None => {
+                    edits.push((range.clone(), anchor));
+                    removed.push(range);
+                }
+            }
             continue;
         }
         // MathML that lost its namespace: declare it on the root math element and
         // leave everything inside to MathML's own attribute rules.
-        if node.ancestors().skip(1).any(|parent| parent.has_tag_name((XHTML, "math"))) {
+        if node.range().start < math_end {
             continue;
         }
         if name == "math" {
+            math_end = node.range().end;
             let at = node.range().start + 1 + name.len();
-            edits.push((at..at, format!(" xmlns=\"{MATHML}\"")));
+            // A prefixed name or a namespace declared on the tag is left as it is.
+            let bare = start_tag_end(source, node.range().start)
+                .and_then(|end| source.get(at..end))
+                .is_some_and(|rest| {
+                    rest.starts_with([' ', '\t', '\r', '\n', '/', '>']) && !DEFAULT_XMLNS.is_match(rest)
+                });
+            if bare {
+                edits.push((at..at, format!(" xmlns=\"{MATHML}\"")));
+            }
             continue;
         }
         if name == "hgroup" {
             repair_heading_group(node, source, &mut edits);
         }
         let self_link = presentation_self_link(node, filename);
+        // A prefix bound to another namespace here cannot be used for a restored name.
+        let prefix_free = |prefix: &str, namespace: &str| {
+            node.lookup_namespace_uri(Some(prefix)).is_none_or(|bound| bound == namespace)
+        };
         for attribute in node.attributes().filter(|attribute| attribute.namespace().is_none()) {
             let value = attribute.value().trim();
             match attribute.name() {
@@ -499,8 +574,12 @@ pub(super) fn repair_document(document: &mut String, filename: &str, exists: &dy
                     edits.push((with_leading_space(source, attribute.range()), String::new()));
                 }
                 "ph" | "alphabet" => {
-                    edits.push((attribute.range_qname(), format!("ssml:{}", attribute.name())));
-                    needs_ssml = true;
+                    if node.attribute((SSML, attribute.name())).is_some() {
+                        edits.push((with_leading_space(source, attribute.range()), String::new()));
+                    } else if prefix_free("ssml", SSML) {
+                        edits.push((attribute.range_qname(), format!("ssml:{}", attribute.name())));
+                        needs_ssml = true;
+                    }
                 }
                 "type" => {
                     let keep = OWN_TYPE.contains(&name)
@@ -513,7 +592,7 @@ pub(super) fn repair_document(document: &mut String, filename: &str, exists: &dy
                         matches!(name, "ul" | "li" | "ol") && LIST_MARKERS.contains(&value);
                     if obsolete_marker || value.is_empty() || node.attribute((OPS, "type")).is_some() {
                         edits.push((with_leading_space(source, attribute.range()), String::new()));
-                    } else {
+                    } else if prefix_free("epub", OPS) {
                         edits.push((attribute.range_qname(), "epub:type".to_string()));
                         needs_epub = true;
                         for vocabulary in VOCABULARIES {
@@ -535,12 +614,15 @@ pub(super) fn repair_document(document: &mut String, filename: &str, exists: &dy
         .find(|c: char| c.is_whitespace() || c == '>' || c == '/')
         .unwrap_or(0);
     for (needed, prefix, namespace) in [(needs_epub, "epub", OPS), (needs_ssml, "ssml", SSML)] {
-        if needed && root.lookup_namespace_uri(Some(prefix)) != Some(namespace) {
+        if needed && root.lookup_namespace_uri(Some(prefix)).is_none() {
             edits.push((root_name_end..root_name_end, format!(" xmlns:{prefix}=\"{namespace}\"")));
         }
     }
     // Vocabulary prefixes used by restored epub:type values must be declared on the root.
-    if !vocabularies.is_empty() && root.attribute((OPS, "prefix")).is_none() {
+    if !vocabularies.is_empty()
+        && root.attribute((OPS, "prefix")).is_none()
+        && root.lookup_namespace_uri(Some("epub")).is_none_or(|bound| bound == OPS)
+    {
         let declared: Vec<String> = vocabularies
             .iter()
             .map(|(prefix, uri)| format!("{prefix}: {uri}"))
@@ -555,42 +637,77 @@ pub(super) fn repair_document(document: &mut String, filename: &str, exists: &dy
             )),
         }
     }
-    for range in &removed {
-        if !edits.iter().any(|(edit, _)| edit == range) {
-            edits.push((range.clone(), String::new()));
-        }
-    }
-    // Drop edits that fall inside a removed or replaced element, then apply from the end.
+    // Outer ranges first, so everything that can contain a range sorts before it.
+    let outer_first = |range: &Range<usize>| (range.start, std::cmp::Reverse(range.end));
+    removed.sort_by_key(outer_first);
+    removed.dedup();
+    let replaced: HashSet<Range<usize>> = edits.iter().map(|(range, _)| range.clone()).collect();
+    edits.extend(
+        removed.iter().filter(|range| !replaced.contains(*range)).map(|range| (range.clone(), String::new())),
+    );
+    // Drop edits that fall inside a removed or replaced element.
+    edits.sort_by_key(|(range, _)| outer_first(range));
+    let (mut passed, mut gone_until) = (0, None::<usize>);
     edits.retain(|(range, _)| {
-        !removed
-            .iter()
-            .any(|gone| gone != range && gone.start <= range.start && range.end <= gone.end)
+        while passed < removed.len() && outer_first(&removed[passed]) < outer_first(range) {
+            gone_until = gone_until.max(Some(removed[passed].end));
+            passed += 1;
+        }
+        gone_until.is_none_or(|end| range.end > end)
     });
-    edits.sort_by(|a, b| b.0.start.cmp(&a.0.start).then(b.0.end.cmp(&a.0.end)));
     if edits.is_empty() {
         return;
     }
-    let mut repaired = document.clone();
-    // Applied from the end. Two repairs can ask for the same change, or for
-    // changes that overlap; the later one in the document wins and anything
-    // reaching into text already rewritten is skipped, so no edit is applied twice.
-    let mut rewritten_from = repaired.len();
-    for (range, replacement) in edits {
-        if range.end > rewritten_from {
+    // At one position an insertion goes before a replacement.
+    edits.sort_by(|a, b| a.0.start.cmp(&b.0.start).then(a.0.end.cmp(&b.0.end)));
+    let mut repaired = String::with_capacity(document.len());
+    let mut at = 0;
+    for (range, replacement) in &edits {
+        // Two repairs can ask for the same change, or for changes that
+        // overlap. The one that starts first wins (removing an attribute
+        // starts before rewriting its value) and the other is skipped, so
+        // nothing is applied twice and a clash never cancels the clean-up.
+        if range.start < at {
             continue;
         }
-        rewritten_from = range.start;
-        repaired.replace_range(range, &replacement);
+        let Some(kept) = document.get(at..range.start) else { continue };
+        if !document.is_char_boundary(range.end) {
+            continue;
+        }
+        repaired.push_str(kept);
+        repaired.push_str(replacement);
+        at = range.end;
     }
+    let Some(rest) = document.get(at..) else { return };
+    repaired.push_str(rest);
     *document = repaired;
 }
 
-/// Remove `@font-face` rules whose only source is an empty `url()`, left behind when a font is dropped.
+/// Remove the empty `url()` sources left behind when a font is dropped, and
+/// every `@font-face` rule that has no other source.
 pub(super) fn repair_css(css: &str) -> String {
-    static EMPTY_FONT: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r#"(?is)@font-face\s*\{[^{}]*\bsrc\s*:\s*url\(\s*(?:""|'')?\s*\)\s*;?[^{}]*\}\s*"#).unwrap()
-    });
-    EMPTY_FONT.replace_all(css, "").into_owned()
+    const EMPTY: &str = r#"url\(\s*(?:""|'')?\s*\)(?:\s*format\([^()]*\))?"#;
+    static FONT_FACE: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"(?is)@font-face\s*\{([^{}]*)\}\s*").unwrap());
+    static LISTED: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(&format!(r"(?is){EMPTY}\s*,\s*|\s*,\s*{EMPTY}")).unwrap());
+    static ALONE: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(&format!(r"(?is)\bsrc\s*:\s*{EMPTY}\s*;?\s*")).unwrap());
+    static SOURCE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\bsrc\s*:").unwrap());
+    FONT_FACE
+        .replace_all(css, |rule: &regex::Captures| {
+            let (whole, body) = (rule.get(0).unwrap(), rule.get(1).unwrap());
+            if !ALONE.is_match(body.as_str()) && !LISTED.is_match(body.as_str()) {
+                return whole.as_str().to_owned();
+            }
+            let sources = LISTED.replace_all(body.as_str(), "");
+            let sources = ALONE.replace_all(&sources, "");
+            if !SOURCE.is_match(&sources) {
+                return String::new();
+            }
+            format!("{}{sources}{}", &css[whole.start()..body.start()], &css[body.end()..whole.end()])
+        })
+        .into_owned()
 }
 
 #[cfg(test)]
@@ -682,7 +799,7 @@ mod tests {
             "",
         );
         assert!(xhtml.contains(r#"<math xmlns="http://www.w3.org/1998/Math/MathML" alttext="x"><mi type="x">x</mi></math>"#));
-        assert!(xhtml.contains("</p><p>Plain <b>fallback</b></p></body>"));
+        assert!(xhtml.contains(r#"</p><span id="s"></span><p>Plain <b>fallback</b></p></body>"#));
         assert!(!xhtml.contains("<switch") && !xhtml.contains("<case"));
 
         let xhtml = repaired(

@@ -6,9 +6,8 @@ mod remote_fonts;
 use crate::publication::{Publication, TocEntry};
 use crate::util::{content_uuid, page_progression, utc_now_iso, xml_escape};
 use anyhow::{Context, Result};
-use std::fs::File;
 use std::io::Write;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipWriter};
@@ -68,11 +67,52 @@ pub(crate) struct FixedLayout {
 
 pub fn write(book: &Publication, out: &Path) -> Result<()> {
     anyhow::ensure!(!book.parts.is_empty(), "the book has no readable content");
-    let file = File::create(out).with_context(|| format!("cannot create {}", out.display()))?;
-    write_package(book, file, None, |i, zip| {
+    check_names(book)?;
+    let parent = out
+        .parent()
+        .filter(|path| !path.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let mut builder = tempfile::Builder::new();
+    #[cfg(unix)]
+    builder.permissions(std::os::unix::fs::PermissionsExt::from_mode(0o666));
+    let mut temp = builder
+        .tempfile_in(parent)
+        .with_context(|| format!("cannot create {}", out.display()))?;
+    write_package(book, temp.as_file_mut(), None, |i, zip| {
         zip.write_all(&book.resources[i].data)?;
         Ok(())
-    })
+    })?;
+    temp.persist(out)
+        .with_context(|| format!("cannot create {}", out.display()))?;
+    Ok(())
+}
+
+fn check_names(book: &Publication) -> Result<()> {
+    let mut seen = HashSet::from(["content.opf", "nav.xhtml", "toc.ncx"]);
+    let names = book
+        .parts
+        .iter()
+        .map(|part| part.name.as_str())
+        .chain(book.styles.iter().map(|style| style.name.as_str()))
+        .chain(book.resources.iter().map(|resource| resource.name.as_str()));
+    for name in names {
+        let safe = !name.contains(|c: char| c.is_control() || matches!(c, '\\' | ':'))
+            && name
+                .split('/')
+                .all(|component| !matches!(component, "" | "." | ".."));
+        anyhow::ensure!(safe, "unsafe file name inside the book: {name:?}");
+        anyhow::ensure!(seen.insert(name), "duplicate file name inside the book: {name}");
+    }
+    Ok(())
+}
+
+fn label(text: &str) -> String {
+    let text = xml_escape(text);
+    if text.trim().is_empty() {
+        "Untitled".to_string()
+    } else {
+        text
+    }
 }
 
 pub(crate) fn write_package(
@@ -82,6 +122,7 @@ pub(crate) fn write_package(
     mut write_resource: impl FnMut(usize, &mut dyn Write) -> Result<()>,
 ) -> Result<()> {
     anyhow::ensure!(!book.parts.is_empty(), "the book has no readable content");
+    check_names(book)?;
     let mut zip = ZipWriter::new(file);
     let stored = SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
     let deflated = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
@@ -106,7 +147,7 @@ pub(crate) fn write_package(
             layout.map_or(&book.parts[0].xhtml, |fixed| &fixed.identifier_seed)
         ])
     );
-    let etitle = xml_escape(&book.title);
+    let etitle = label(&book.title);
     let elang = xml_escape(&book.language);
 
     let mut opf = format!(
@@ -200,10 +241,12 @@ pub(crate) fn write_package(
             s.media_type
         ));
     }
+    let mut cover = false;
     for (i, r) in book.resources.iter().enumerate() {
         let mut properties = Vec::new();
-        if r.cover {
+        if r.cover && !cover {
             properties.push("cover-image");
+            cover = true;
         }
         if r.media_type == "image/svg+xml" {
             if let Ok(markup) = std::str::from_utf8(&r.data) {
@@ -270,11 +313,17 @@ pub(crate) fn write_package(
 <head><meta name=\"dtb:uid\" content=\"{uid}\"/></head>\n\
 <docTitle><text>{etitle}</text></docTitle>\n<navMap>\n"
     );
+    let mut levels: Vec<usize> = Vec::new();
     let mut open = 0;
     let mut play_order: HashMap<&str, usize> = HashMap::new();
     for (i, entry) in toc.iter().enumerate() {
-        // A missing parent in a damaged index cannot create an empty navigation node.
-        let depth = entry.depth.min(open);
+        // A missing parent in a damaged index cannot create an empty navigation node,
+        // and entries at one source level stay siblings.
+        while levels.last().is_some_and(|&level| level >= entry.depth) {
+            levels.pop();
+        }
+        let depth = levels.len();
+        levels.push(entry.depth);
         while open > depth + 1 {
             nav.push_str("</li></ol>\n");
             ncx.push_str("</navPoint>\n");
@@ -286,7 +335,7 @@ pub(crate) fn write_package(
         } else if open > 0 {
             nav.push_str("<ol>\n");
         }
-        let (l, h) = (xml_escape(&entry.label), xml_escape(&entry.href));
+        let (l, h) = (label(&entry.label), xml_escape(&entry.href));
         nav.push_str(&format!("<li><a href=\"{h}\">{l}</a>"));
         // NCX requires entries with the same target to share one playOrder.
         let next = play_order.len() + 1;
@@ -372,6 +421,7 @@ pub(crate) fn write_package(
 mod tests {
     use super::*;
     use crate::publication::{Part, TocEntry};
+    use std::fs::File;
     use std::io::Read;
 
     fn part(name: &str, body: &str) -> Part {

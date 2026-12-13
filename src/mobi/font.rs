@@ -6,14 +6,15 @@ use flate2::read::ZlibDecoder;
 use std::borrow::Cow;
 use std::io::Read;
 
-pub(super) fn read(record: &[u8], number: usize) -> Option<Resource> {
+/// `budget` is the most bytes the decoded font may take.
+pub(super) fn read(record: &[u8], number: usize, budget: usize) -> Option<Resource> {
     if !record.starts_with(b"FONT") {
         return None;
     }
     let size = u32be(record, 4).ok()? as usize;
     let flags = u32be(record, 8).ok()?;
     let start = u32be(record, 12).ok()? as usize;
-    if size == 0 || size > 50 * 1024 * 1024 || start < 24 || flags & !3 != 0 {
+    if size == 0 || size > budget.min(50 * 1024 * 1024) || start < 24 || flags & !3 != 0 {
         return None;
     }
     let mut payload = Cow::Borrowed(record.get(start..)?);
@@ -24,12 +25,11 @@ pub(super) fn read(record: &[u8], number: usize) -> Option<Resource> {
             return None;
         }
         let key = record[..start].get(key_start..key_start.checked_add(key_len)?)?;
-        // The format masks the first 52 repetitions of a key stored in the record.
-        let limit = key.len().saturating_mul(52);
+        // The format masks the first 1040 bytes with a key stored in the record.
         for (byte, mask) in payload
             .to_mut()
             .iter_mut()
-            .take(limit)
+            .take(1040)
             .zip(key.iter().cycle())
         {
             *byte ^= mask;

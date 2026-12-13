@@ -449,7 +449,11 @@ pub(crate) fn export(input: &Path, output: &Path) -> Result<String> {
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
-    let mut temp = tempfile::NamedTempFile::new_in(parent)
+    let mut builder = tempfile::Builder::new();
+    #[cfg(unix)]
+    builder.permissions(std::os::unix::fs::PermissionsExt::from_mode(0o666));
+    let mut temp = builder
+        .tempfile_in(parent)
         .with_context(|| format!("cannot create KEPUB in {}", parent.display()))?;
     let mut zip = ZipWriter::new(temp.as_file_mut());
     zip.start_file(

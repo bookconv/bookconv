@@ -194,7 +194,7 @@ impl Header {
             fdst: if version >= 8 { field(0xc0) } else { NONE },
             fragment_index: if version >= 8 { field(0xf8) } else { NONE },
             skeleton_index: if version >= 8 { field(0xfc) } else { NONE },
-            title: title.trim().to_string(),
+            title: metadata_text(&title),
             exth,
         })
     }
@@ -208,7 +208,7 @@ impl Header {
         self.exth
             .iter()
             .filter(|(k, _)| *k == kind)
-            .map(|(_, d)| decode(d, self.codepage).trim().to_string())
+            .map(|(_, d)| metadata_text(&decode(d, self.codepage)))
             .filter(|s| !s.is_empty())
             .collect()
     }
@@ -231,7 +231,7 @@ impl Header {
             25 => "ru",
             32 => "ur",
             57 => "hi",
-            _ => "en",
+            _ => "und",
         }
         .to_string()
     }
@@ -256,6 +256,15 @@ pub(crate) fn decode(bytes: &[u8], codepage: u32) -> String {
             _ => b as char,
         })
         .collect()
+}
+
+/// A metadata string without the control characters that XML cannot carry.
+fn metadata_text(text: &str) -> String {
+    text.chars()
+        .filter(|c| !(c.is_control() || matches!(c, '\u{fffe}' | '\u{ffff}')) || matches!(c, '\t' | '\n' | '\r'))
+        .collect::<String>()
+        .trim()
+        .to_string()
 }
 
 /// Size of the trailing entries appended to a text record.
@@ -444,14 +453,11 @@ pub(crate) fn resources_in(c: &Container, ranges: &[(usize, usize)], cover: Opti
                 })
             } else if let Some(media) = media(rec, number) {
                 Some(media)
-            } else if font_bytes < MAX_FONT_BYTES {
-                // Fonts are stored compressed, so their total size is capped.
-                let font = font::read(rec, number);
-                font_bytes += font.as_ref().map_or(0, |f| f.data.len());
-                // The font that crosses the cap is not kept either.
-                font.filter(|_| font_bytes <= MAX_FONT_BYTES)
             } else {
-                None
+                // Fonts are stored compressed, so their total size is capped.
+                let font = font::read(rec, number, MAX_FONT_BYTES - font_bytes);
+                font_bytes += font.as_ref().map_or(0, |f| f.data.len());
+                font
             };
             names.push(resource.as_ref().map(|item| item.name.clone()));
             items.extend(resource);

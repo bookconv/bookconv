@@ -7,6 +7,8 @@ use crate::mdexport::{visibility, writing};
 use crate::mdexport::{converter, strip_non_content, yaml_string, Backgrounds, Prep, Styles};
 use crate::util::{page_progression, resolve, text_direction};
 use anyhow::{anyhow, bail, Context, Result};
+use html5ever::{parse_document, tendril::TendrilSink, ParseOpts};
+use markup5ever_rcdom::{Handle, NodeData, RcDom};
 use percent_encoding::percent_decode_str;
 use std::collections::{HashMap, HashSet};
 use std::fs::File;
@@ -41,6 +43,14 @@ pub(crate) fn destination(base: &str, href: &str) -> Option<Destination> {
 }
 
 const OPS_NS: &str = "http://www.idpf.org/2007/ops";
+
+const ENTRY_LIMIT: usize = 256 << 20;
+const MARKUP_LIMIT: usize = 64 << 20;
+const METADATA_LIMIT: usize = 16 << 20;
+const TOTAL_LIMIT: u64 = 2 << 30;
+const MAX_NESTING: usize = 256;
+const MAX_TABLE_NESTING: usize = 8;
+const UNBALANCED_LIMIT: usize = 16 << 20;
 
 pub(crate) struct PageLink {
     pub target: Destination,
@@ -103,6 +113,8 @@ pub struct Book {
     pub(crate) package_path: String,
     pub(crate) archive: ZipArchive<File>,
     font_obfuscation: fonts::Obfuscation,
+    /// Bytes `read_bytes` and `copy_member` may still take out of the archive.
+    unread: u64,
 }
 
 pub struct MarkdownExport {
@@ -281,6 +293,7 @@ impl Book {
             package_path: opf_path,
             archive,
             font_obfuscation: fonts::Obfuscation::read(encryption.as_deref(), &doc),
+            unread: TOTAL_LIMIT,
         };
         Ok(book)
     }
@@ -293,14 +306,32 @@ impl Book {
     }
 
     pub(crate) fn read_bytes(&mut self, path: &str) -> Result<Vec<u8>> {
+        self.read_within(path, ENTRY_LIMIT)
+    }
+
+    fn read_within(&mut self, path: &str, limit: usize) -> Result<Vec<u8>> {
         let mut f = self
             .archive
             .by_name(path)
             .with_context(|| format!("file {path} is listed in the book but missing"))?;
+        let limit = (limit as u64).min(self.unread);
+        anyhow::ensure!(f.size() <= limit, "file {path} is too large");
         let mut buf = Vec::with_capacity(f.size() as usize);
-        f.read_to_end(&mut buf)
+        f.by_ref()
+            .take(limit + 1)
+            .read_to_end(&mut buf)
             .with_context(|| format!("file {path} is corrupt"))?;
+        anyhow::ensure!(buf.len() as u64 <= limit, "file {path} is too large");
+        self.unread -= buf.len() as u64;
         Ok(buf)
+    }
+
+    fn read_chapter(&mut self, path: &str) -> Result<Vec<u8>> {
+        let bytes = self.read_within(path, MARKUP_LIMIT)?;
+        Ok(match utf16(&bytes) {
+            Some(text) => text.into_bytes(),
+            None => bytes,
+        })
     }
 
     pub(crate) fn read_bytes_limited(&mut self, path: &str, limit: usize) -> Result<Vec<u8>> {
@@ -324,8 +355,11 @@ impl Book {
             entry.is_file() && !entry.is_symlink() && entry.enclosed_name().is_some(),
             "invalid EPUB file entry {path}"
         );
-        std::io::copy(&mut entry, &mut output)
+        let limit = (ENTRY_LIMIT as u64).min(self.unread);
+        let copied = std::io::copy(&mut entry.by_ref().take(limit + 1), &mut output)
             .with_context(|| format!("cannot copy EPUB file {path}"))?;
+        anyhow::ensure!(copied <= limit, "file {path} is too large");
+        self.unread -= copied;
         Ok(())
     }
 
@@ -354,9 +388,10 @@ impl Book {
         let mut sheets = HashMap::new();
         let mut written = 0;
         for path in &chapters {
-            let bytes = self.read_bytes(path)?;
+            let bytes = self.read_chapter(path)?;
             let html = crate::plain::decode(&bytes)
                 .with_context(|| format!("cannot decode EPUB chapter {path}"))?;
+            check_nesting(&html, path)?;
             let mut styles = Styles::default();
             for href in prep.linked_css(&html) {
                 let css = sheets
@@ -503,8 +538,9 @@ impl Book {
         }
         let mut texts: Vec<String> = Vec::with_capacity(chapters.len());
         for path in &chapters {
-            let bytes = self.read_bytes(path)?;
+            let bytes = self.read_chapter(path)?;
             let html = String::from_utf8_lossy(&bytes);
+            check_nesting(&html, path)?;
             let html = if let Some(points) = text_points.get(path) {
                 insert_page_anchors(html.as_ref(), path, points, &mut page_links)
             } else {
@@ -544,7 +580,7 @@ impl Book {
         }).collect();
         let embedded_resources: HashSet<_> = self.manifest.iter().map(|item| item.path.clone()).collect();
         let mut reserved_names: HashSet<_> = image_paths.iter()
-            .filter_map(|path| path.rsplit('/').next().map(str::to_owned))
+            .map(|path| file_name(path).to_lowercase())
             .collect();
         let mut inline_images = Vec::new();
         let mut next_svg = 0;
@@ -592,25 +628,21 @@ impl Book {
         let converter = converter(Arc::new(styles));
 
         let mut names: HashMap<String, String> = HashMap::new(); // zip path -> file name
-        let mut taken: HashSet<String> = HashSet::new();
+        let mut taken: HashSet<String> =
+            inline_images.iter().map(|(name, _)| name.clone()).collect();
         let mut order: Vec<String> = Vec::new();
 
         let mut next_chapter = 0;
+        let mut unbalanced = 0;
         let mut direction = None;
         let mut writing = writing::Layout::default();
         for (path, is_chapter) in &reading_order {
             if !*is_chapter {
                 // A page that is only an image keeps its place in the book.
-                let base = path.rsplit('/').next().unwrap_or("image").to_string();
                 let name = match names.get(path) {
                     Some(n) => n.clone(),
                     None => {
-                        let n = if taken.contains(&base) {
-                            format!("{}-{}", names.len(), base)
-                        } else {
-                            base
-                        };
-                        taken.insert(n.clone());
+                        let n = unique_name(file_name(path), names.len(), &mut taken);
                         names.insert(path.clone(), n.clone());
                         order.push(path.clone());
                         n
@@ -622,7 +654,10 @@ impl Book {
                     out.push_str(&anchor);
                     out.push_str("\n\n");
                 }
-                out.push_str(&format!("![]({images_dir}/{name})\n\n"));
+                out.push_str(&format!(
+                    "![]({})\n\n",
+                    link_destination(&format!("{images_dir}/{name}"))
+                ));
                 continue;
             }
             let (html, body) = (&texts[next_chapter], &bodies[next_chapter]);
@@ -644,13 +679,7 @@ impl Book {
                 let name = match names.get(target) {
                     Some(n) => n.clone(),
                     None => {
-                        let base = target.rsplit('/').next().unwrap_or("image").to_string();
-                        let n = if taken.contains(&base) {
-                            format!("{}-{}", names.len(), base)
-                        } else {
-                            base
-                        };
-                        taken.insert(n.clone());
+                        let n = unique_name(file_name(target), names.len(), &mut taken);
                         names.insert(target.to_string(), n.clone());
                         order.push(target.to_string());
                         n
@@ -659,6 +688,7 @@ impl Book {
                 Some(format!("{images_dir}/{name}"))
             };
             let prepared = prep.rewrite(body, path, &links, &backgrounds, &mut image);
+            check_converter_nesting(prepared.as_str(), path, &mut unbalanced)?;
             let md = converter
                 .convert(prepared.as_str())
                 .map_err(|e| anyhow!("could not convert chapter {path}: {e}"))?;
@@ -731,8 +761,74 @@ pub(crate) fn read_member_limited<R: Read>(
 fn read_text(archive: &mut ZipArchive<File>, name: &str) -> Result<String> {
     let mut f = archive.by_name(name)?;
     let mut buf = Vec::new();
-    f.read_to_end(&mut buf)?;
-    Ok(String::from_utf8_lossy(&buf).into_owned())
+    f.by_ref()
+        .take(METADATA_LIMIT as u64 + 1)
+        .read_to_end(&mut buf)?;
+    anyhow::ensure!(buf.len() <= METADATA_LIMIT, "file {name} is too large");
+    Ok(utf16(&buf).unwrap_or_else(|| String::from_utf8_lossy(&buf).into_owned()))
+}
+
+/// The text of a UTF-16 document, recognised by its byte order mark or by the
+/// first characters of an XML declaration.
+fn utf16(bytes: &[u8]) -> Option<String> {
+    let (encoding, skip) = match bytes {
+        [0xFF, 0xFE, ..] => (encoding_rs::UTF_16LE, 2),
+        [0xFE, 0xFF, ..] => (encoding_rs::UTF_16BE, 2),
+        [b'<', 0, b'?', 0, ..] => (encoding_rs::UTF_16LE, 0),
+        [0, b'<', 0, b'?', ..] => (encoding_rs::UTF_16BE, 0),
+        _ => return None,
+    };
+    Some(encoding.decode_without_bom_handling(&bytes[skip..]).0.into_owned())
+}
+
+/// The last segment of a zip path, safe to use as a file name on any system.
+fn file_name(path: &str) -> String {
+    let name = path.rsplit('/').next().unwrap_or_default();
+    let name: String = name
+        .chars()
+        .map(|c| if c.is_control() || matches!(c, '\\' | ':') { '_' } else { c })
+        .collect();
+    if name.is_empty() || name.chars().all(|c| c == '.') {
+        "image".to_owned()
+    } else {
+        name
+    }
+}
+
+/// A name no earlier image has, comparing without regard to case.
+fn unique_name(base: String, count: usize, taken: &mut HashSet<String>) -> String {
+    let mut name = base.clone();
+    let mut number = count;
+    while !taken.insert(name.to_lowercase()) {
+        name = format!("{number}-{base}");
+        number += 1;
+    }
+    name
+}
+
+/// A Markdown link destination, escaped the way the HTML converter writes one.
+fn link_destination(destination: &str) -> String {
+    let brackets = destination.starts_with('<')
+        || destination
+            .chars()
+            .any(|c| c == ' ' || (c.is_ascii_control() && c != '\r' && c != '\n'));
+    let mut out = String::with_capacity(destination.len() + 4);
+    if brackets {
+        out.push('<');
+    }
+    for c in destination.chars() {
+        match c {
+            '\\' | '&' | '(' | ')' => out.extend(['\\', c]),
+            '<' | '>' if brackets => out.extend(['\\', c]),
+            '\r' => out.push_str("&#13;"),
+            '\n' => out.push_str("&#10;"),
+            _ => out.push(c),
+        }
+    }
+    if brackets {
+        out.push('>');
+    }
+    out
 }
 
 fn document_direction(html: &str) -> Option<&'static str> {
@@ -810,20 +906,297 @@ pub(crate) fn insert_page_anchors<'a>(
     std::borrow::Cow::Owned(html)
 }
 
+/// Each tag in `html` as (offset of its `<`, closing?, name, text after the name),
+/// skipping comments and CDATA sections.
+fn tags(html: &str) -> impl Iterator<Item = (usize, bool, &str, &str)> {
+    let mut at = 0;
+    std::iter::from_fn(move || loop {
+        let start = at + html[at..].find('<')?;
+        let rest = &html[start + 1..];
+        at = start + 1;
+        for (open, close) in [("!--", "-->"), ("![CDATA[", "]]>")] {
+            if let Some(inner) = rest.strip_prefix(open) {
+                at = inner.find(close).map_or(html.len(), |end| html.len() - inner.len() + end + close.len());
+            }
+        }
+        let closing = rest.starts_with('/');
+        let tag = &rest[closing as usize..];
+        let len = tag
+            .find(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, ':' | '-' | '_' | '.')))
+            .unwrap_or(tag.len());
+        if tag.starts_with(|c: char| c.is_ascii_alphabetic()) {
+            return Some((start, closing, &tag[..len], &tag[len..]));
+        }
+    })
+}
+
+fn named(name: &str, names: &[&str]) -> bool {
+    names.iter().any(|other| name.eq_ignore_ascii_case(other))
+}
+
+/// Refuse a chapter whose elements nest too deeply, counting the way an XML
+/// parser nests them.
+fn check_nesting(html: &str, path: &str) -> Result<()> {
+    const VOID: [&str; 14] = [
+        "area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param",
+        "source", "track", "wbr",
+    ];
+    // HTML lets these end tags be left out: a start tag ends an open element of
+    // the first kind unless one of the second kind was opened after it.
+    const IMPLIED_END: [(&[&str], &[&str]); 6] = [
+        (&["p"], &["table", "td", "th"]),
+        (&["a"], &["table", "td", "th"]),
+        (&["li"], &["ul", "ol", "table"]),
+        (&["dt", "dd"], &["dl", "table"]),
+        (&["tr"], &["table"]),
+        (&["td", "th"], &["tr", "table"]),
+    ];
+    let mut open: Vec<&str> = Vec::new();
+    for (_, closing, name, rest) in tags(html) {
+        if closing {
+            if let Some(depth) = open.iter().rposition(|other| name.eq_ignore_ascii_case(other)) {
+                open.truncate(depth);
+            }
+            continue;
+        }
+        let end = rest.find('>').unwrap_or(rest.len());
+        if rest[..end].ends_with('/') || named(name, &VOID) {
+            continue;
+        }
+        if let Some((same, scope)) = IMPLIED_END.iter().find(|(same, _)| named(name, same)) {
+            let ended = open
+                .iter()
+                .rposition(|other| named(other, same) || named(other, scope))
+                .filter(|&depth| named(open[depth], same));
+            if let Some(depth) = ended {
+                open.truncate(depth);
+            }
+        }
+        open.push(name);
+        anyhow::ensure!(open.len() <= MAX_NESTING, "chapter {path} nests its markup too deeply to convert");
+    }
+    Ok(())
+}
+
+/// Refuse markup the Markdown converter cannot follow: it recurses once per
+/// nested element and renders the content of nested tables again at each level.
+fn check_converter_nesting(html: &str, path: &str, unbalanced: &mut usize) -> Result<()> {
+    let (depth, tables) = match balanced_nesting(html) {
+        Some(nesting) => nesting,
+        None => {
+            *unbalanced += html.len();
+            anyhow::ensure!(
+                *unbalanced <= UNBALANCED_LIMIT,
+                "chapter {path} is not well-formed XHTML and too large to convert"
+            );
+            parsed_nesting(html)
+        }
+    };
+    anyhow::ensure!(
+        depth <= MAX_NESTING && tables <= MAX_TABLE_NESTING,
+        "chapter {path} nests its markup too deeply to convert"
+    );
+    Ok(())
+}
+
+/// How deeply elements and tables nest in markup that an HTML parser reads just
+/// as it is written: every tag balanced, and nothing whose reading depends on
+/// what came before it. `None` for any other markup.
+fn balanced_nesting(html: &str) -> Option<(usize, usize)> {
+    const VOID: [&str; 19] = [
+        "area", "base", "basefont", "bgsound", "br", "col", "embed", "frame", "hr", "image",
+        "img", "input", "keygen", "link", "meta", "param", "source", "track", "wbr",
+    ];
+    const RAW_TEXT: [&str; 10] = [
+        "script", "style", "title", "textarea", "xmp", "iframe", "noembed", "noframes",
+        "noscript", "plaintext",
+    ];
+    // Start tags that end SVG or MathML content, and elements of theirs whose
+    // children are HTML again.
+    const BREAKOUT: [&str; 45] = [
+        "b", "big", "blockquote", "body", "br", "center", "code", "dd", "div", "dl", "dt", "em",
+        "embed", "font", "h1", "h2", "h3", "h4", "h5", "h6", "head", "hr", "i", "img", "li",
+        "listing", "menu", "meta", "nobr", "ol", "p", "pre", "ruby", "s", "small", "span",
+        "strong", "strike", "sub", "sup", "table", "tt", "u", "ul", "var",
+    ];
+    const INTEGRATION: [&str; 9] = [
+        "foreignobject", "desc", "title", "annotation-xml", "mi", "mo", "mn", "ms", "mtext",
+    ];
+    let after = |text: &str| html.len() - text.len();
+    // Open elements, each with whether its children are SVG or MathML.
+    let mut open: Vec<(&str, bool)> = Vec::new();
+    let (mut deepest, mut tables, mut most_tables) = (0, 0, 0);
+    let mut at = 0;
+    while let Some(found) = html[at..].find('<') {
+        let rest = &html[at + found + 1..];
+        if let Some(comment) = rest.strip_prefix("!--") {
+            if comment.starts_with('>') || comment.starts_with("->") {
+                return None;
+            }
+            let end = comment.find("-->")?;
+            if comment[..end].contains("--!>") {
+                return None;
+            }
+            at = after(comment) + end + 3;
+            continue;
+        }
+        if rest.starts_with("![CDATA[") {
+            return None;
+        }
+        let closing = rest.starts_with('/');
+        let tag = &rest[usize::from(closing)..];
+        if !tag.starts_with(|c: char| c.is_ascii_alphabetic()) {
+            at = if closing || rest.starts_with(['!', '?']) {
+                after(rest) + rest.find('>')? + 1
+            } else {
+                after(rest)
+            };
+            continue;
+        }
+        let len = tag.find(|c: char| c.is_ascii_whitespace() || matches!(c, '/' | '>'))?;
+        let name = &tag[..len];
+        let (attributes, self_closing) = tag_end(&tag[len..])?;
+        at = after(tag) + len + attributes;
+        if closing {
+            let (top, _) = open.pop()?;
+            if !top.eq_ignore_ascii_case(name) {
+                return None;
+            }
+            tables -= usize::from(named(name, &["table"]));
+            continue;
+        }
+        let inside_foreign = open.last().is_some_and(|(_, foreign)| *foreign);
+        let foreign = inside_foreign || named(name, &["svg", "math"]);
+        if inside_foreign && named(name, &BREAKOUT) || !inside_foreign && named(name, &RAW_TEXT) {
+            return None;
+        }
+        if foreign && self_closing || !foreign && named(name, &VOID) {
+            continue;
+        }
+        if self_closing {
+            return None;
+        }
+        open.push((name, foreign && !named(name, &INTEGRATION)));
+        tables += usize::from(named(name, &["table"]));
+        deepest = deepest.max(open.len());
+        most_tables = most_tables.max(tables);
+        if deepest > MAX_NESTING {
+            break;
+        }
+    }
+    Some((deepest, most_tables))
+}
+
+/// The length of what follows a tag's name, through its `>`, and whether the
+/// tag ends in `/>`, as the HTML tokenizer reads attributes.
+fn tag_end(rest: &str) -> Option<(usize, bool)> {
+    let bytes = rest.as_bytes();
+    let mut i = 0;
+    loop {
+        while bytes.get(i)?.is_ascii_whitespace() {
+            i += 1;
+        }
+        match bytes[i] {
+            b'>' => return Some((i + 1, false)),
+            b'/' if bytes.get(i + 1) == Some(&b'>') => return Some((i + 2, true)),
+            b'/' => {
+                i += 1;
+                continue;
+            }
+            _ => i += 1,
+        }
+        while !matches!(*bytes.get(i)?, b'=' | b'>' | b'/') && !bytes[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        while bytes.get(i)?.is_ascii_whitespace() {
+            i += 1;
+        }
+        if bytes[i] != b'=' {
+            continue;
+        }
+        i += 1;
+        while bytes.get(i)?.is_ascii_whitespace() {
+            i += 1;
+        }
+        match bytes[i] {
+            quote @ (b'"' | b'\'') => {
+                i += 1;
+                while *bytes.get(i)? != quote {
+                    i += 1;
+                }
+                i += 1;
+            }
+            b'>' => return Some((i + 1, false)),
+            _ => {
+                while *bytes.get(i)? != b'>' && !bytes[i].is_ascii_whitespace() {
+                    i += 1;
+                }
+            }
+        }
+    }
+}
+
+/// How deeply elements and tables nest in the tree an HTML parser builds. The
+/// tree is measured while it grows, because the parser slows down with depth.
+fn parsed_nesting(html: &str) -> (usize, usize) {
+    let mut parser = parse_document(RcDom::default(), ParseOpts::default());
+    let mut unmeasured = 0;
+    let mut rest = html;
+    while !rest.is_empty() {
+        let mut end = rest.len().min(4 << 10);
+        while !rest.is_char_boundary(end) {
+            end += 1;
+        }
+        let (chunk, tail) = rest.split_at(end);
+        rest = tail;
+        unmeasured += chunk.matches('<').count();
+        parser.process(chunk.into());
+        if unmeasured > 2048 {
+            let nesting = tree_nesting(&parser.tokenizer.sink.sink.document);
+            if nesting.0 > MAX_NESTING || nesting.1 > MAX_TABLE_NESTING {
+                return nesting;
+            }
+            unmeasured = 0;
+        }
+    }
+    tree_nesting(&parser.finish().document)
+}
+
+fn tree_nesting(root: &Handle) -> (usize, usize) {
+    let mut deepest = (0, 0);
+    let mut pending = vec![(root.clone(), 0, 0)];
+    while let Some((node, mut depth, mut tables)) = pending.pop() {
+        if let NodeData::Element { name, .. } = &node.data {
+            depth += 1;
+            tables += usize::from(&*name.local == "table");
+            deepest = (deepest.0.max(depth), deepest.1.max(tables));
+        }
+        pending.extend(node.children.borrow().iter().map(|child| (child.clone(), depth, tables)));
+    }
+    deepest
+}
+
 /// The inside of `<body>`, or the whole text when there is no body tag.
 fn body_of(html: &str) -> &str {
-    let lower_start = html.find("<body").or_else(|| html.find("<BODY"));
-    let Some(start) = lower_start else { return html };
-    let Some(open_end) = html[start..].find('>') else {
-        return html;
-    };
-    let content_start = start + open_end + 1;
-    let end = html
-        .rfind("</body>")
-        .or_else(|| html.rfind("</BODY>"))
-        .unwrap_or(html.len());
-    if end < content_start {
-        return html;
+    let mut content_start = None;
+    let mut end = html.len();
+    for (start, closing, name, rest) in tags(html) {
+        if !name.eq_ignore_ascii_case("body") {
+            continue;
+        }
+        if closing {
+            if content_start.is_some() {
+                end = start;
+            }
+        } else if content_start.is_none() {
+            let Some(open_end) = rest.find('>') else {
+                return html;
+            };
+            content_start = Some(html.len() - rest.len() + open_end + 1);
+        }
     }
-    &html[content_start..end]
+    match content_start {
+        Some(content_start) if content_start <= end => &html[content_start..end],
+        _ => html,
+    }
 }

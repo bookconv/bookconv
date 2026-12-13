@@ -118,10 +118,10 @@ describe("Markdown never pulls image files from this computer into the EPUB", ()
     }
   });
 
-  test("an existing file that is not an image type is not read", async () => {
-    const txt = path.join(scratch, "secret.txt");
-    const { chapter } = await textOnly(`# T\n\n![x](${txt})\n\n![y](/etc/hosts)\n\n![z](/etc/passwd)\n`, "non-image");
-    assert.ok(!chapter.includes("TOP-SECRET") && !chapter.includes("localhost") && !chapter.includes("root:"));
+  test("an existing file that is not an image type is refused, not read", async () => {
+    for (const file of [path.join(scratch, "secret.txt"), "/etc/hosts", "/etc/passwd"]) {
+      await refused(`# T\n\n![x](${file})\n`, file);
+    }
   });
 
   test("http(s) images are left as links and never fetched", async () => {
@@ -149,9 +149,10 @@ describe("Markdown never pulls image files from this computer into the EPUB", ()
     assert.ok(chapter.includes(`<img src="file://${secretPng}"`), chapter);
   });
 
-  test("raw HTML <img> tags are passed through as text, not embedded", async () => {
-    const { chapter } = await textOnly(`# T\n\n<img src="${secretPng}">\n\n<p><img src='../../x.png'/></p>\n`, "html img");
-    assert.ok(chapter.includes(secretPng), chapter);
+  test("raw HTML <img> tags are refused when they name an existing file and otherwise stay links", async () => {
+    await refused(`# T\n\n<img src="${secretPng}">\n`, "html img");
+    const { chapter } = await textOnly("# T\n\n<p><img src='../../x.png'/></p>\n", "html img, missing file");
+    assert.ok(chapter.includes("../../x.png"), chapter);
   });
 
   test("a long or misleading list of missing images cannot break the summary header", async () => {
@@ -290,13 +291,15 @@ describe("crafted EPUBs cannot read or write outside their request folder", () =
     // EPUB -> Markdown keeps "![](/abs/path.png)" as text; feeding that Markdown back must not embed the file.
     const target = path.join(scratch, "real.png");
     await fs.writeFile(target, PNG);
-    const epub = craftedEpub({ href: "img/ok.png", entry: "OEBPS/img/none.png", extraBody: `<img src="${target}"/>` });
+    const epub = craftedEpub({ href: "img/ok.png", entry: "OEBPS/img/ok.png", extraBody: `<img src="${target}"/>` });
     const toMd = await api(srv, "convert", { name: "Crafted.epub", to: "md" }, epub);
-    const md = await toMd.text();
-    if (toMd.status === 200 && md.includes(target)) {
-      const back = await api(srv, "convert", { name: "Crafted.md", to: "epub" }, md);
-      assert.equal(await expectError(back, 422), LOCAL_IMAGES);
-    }
+    const body = Buffer.from(await toMd.arrayBuffer());
+    assert.equal(toMd.status, 200, body.toString().slice(0, 200));
+    const { file } = await unzip(body, scratch, "crafted.zip");
+    const md = (await run("unzip", ["-p", file, "Crafted.md"])).stdout;
+    assert.ok(md.includes(target), md);
+    const back = await api(srv, "convert", { name: "Crafted.md", to: "epub" }, md);
+    assert.equal(await expectError(back, 422), LOCAL_IMAGES);
     assert.deepEqual(await srv.leftovers(), []);
   });
 });

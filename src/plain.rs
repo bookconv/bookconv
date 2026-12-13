@@ -18,6 +18,8 @@ static HEADING: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i)^(?:(?:chapter|book|part|section|chapitre|capítulo|kapitel)\s+(?:[0-9]+|[ivxlcdm]+)\b.*|prologue|epilogue|preface|appendix)$").unwrap()
 });
 
+const MAX_SECTIONS: usize = 4_096;
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum ImageDescriptions {
     Include,
@@ -51,6 +53,64 @@ pub(crate) fn decode(bytes: &[u8]) -> Result<Cow<'_, str>> {
             .decode_without_bom_handling(bytes)
             .0)
     }
+}
+
+/// Deepest element nesting an XML parser reaches in `text`. `None` means the
+/// DOCTYPE has an internal subset, whose entities this scan does not expand.
+pub(crate) fn xml_nesting(text: &str) -> Option<usize> {
+    let bytes = text.as_bytes();
+    let after = |from: usize, end: &[u8]| {
+        bytes[from..]
+            .windows(end.len())
+            .position(|window| window == end)
+            .map(|at| from + at + end.len())
+    };
+    let tag_end = |from: usize, subset: bool| {
+        let mut quote = None;
+        for (at, &byte) in bytes.iter().enumerate().skip(from) {
+            match quote {
+                Some(open) if open == byte => quote = None,
+                Some(_) => {}
+                None if matches!(byte, b'"' | b'\'') => quote = Some(byte),
+                None if byte == b'>' || subset && byte == b'[' => return Some(at),
+                None => {}
+            }
+        }
+        None
+    };
+    let (mut depth, mut deepest, mut next) = (0usize, 0usize, 0usize);
+    while let Some(start) = bytes[next..].iter().position(|&byte| byte == b'<') {
+        let start = next + start;
+        let rest = &bytes[start..];
+        let end = if rest.starts_with(b"<!--") {
+            after(start + 4, b"-->")
+        } else if rest.starts_with(b"<![CDATA[") {
+            after(start + 9, b"]]>")
+        } else if rest.starts_with(b"<?") {
+            after(start + 2, b"?>")
+        } else if rest.starts_with(b"<!") {
+            let end = tag_end(start, true);
+            if end.is_some_and(|end| bytes[end] == b'[') {
+                return None;
+            }
+            end.map(|end| end + 1)
+        } else if rest.starts_with(b"</") {
+            depth = depth.saturating_sub(1);
+            after(start + 2, b">")
+        } else {
+            let end = tag_end(start, false);
+            if end.is_some_and(|end| bytes[end - 1] != b'/') {
+                depth += 1;
+                deepest = deepest.max(depth);
+            }
+            end.map(|end| end + 1)
+        };
+        let Some(end) = end else {
+            break;
+        };
+        next = end;
+    }
+    Some(deepest)
 }
 
 pub fn read(path: &Path, opts: &Options) -> Result<Publication> {
@@ -109,7 +169,7 @@ pub fn read(path: &Path, opts: &Options) -> Result<Publication> {
         text
     };
     for (index, page) in text.split('\u{c}').enumerate() {
-        if index != 0 {
+        if index != 0 && book.parts.len() + 1 < MAX_SECTIONS {
             finish_part(&mut book, &label, &mut content);
             label = format!("Section {}", book.parts.len() + 1);
         }
@@ -126,8 +186,10 @@ pub fn read(path: &Path, opts: &Options) -> Result<Publication> {
             }
             let trimmed = paragraph.trim();
             if trimmed.len() <= 120 && !trimmed.contains('\n') && HEADING.is_match(trimmed) {
-                finish_part(&mut book, &label, &mut content);
-                label = trimmed.to_owned();
+                if book.parts.len() + 1 < MAX_SECTIONS {
+                    finish_part(&mut book, &label, &mut content);
+                    label = trimmed.to_owned();
+                }
                 writeln!(content, "<h1>{}</h1>", xml_escape(&paragraph)).unwrap();
             } else {
                 writeln!(

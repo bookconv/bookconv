@@ -148,7 +148,11 @@ fn attribute<'a>(tag: &str, name: &str, value: &'a str) -> Option<Cow<'a, str>> 
 }
 
 pub(super) fn artwork(bytes: &[u8]) -> Option<Cow<'_, [u8]>> {
-    let document = Document::parse(std::str::from_utf8(bytes).ok()?).ok()?;
+    let text = std::str::from_utf8(bytes).ok()?;
+    if crate::plain::xml_nesting(text).is_some_and(|depth| depth > super::XML_NESTING) {
+        return None;
+    }
+    let document = Document::parse(text).ok()?;
     let root = document.root_element();
     if !root.has_tag_name((SVG, "svg")) {
         return None;
