@@ -17,11 +17,11 @@ fn family(input: &mut Parser<'_, '_>) -> Option<String> {
             value.expect_ident_matching("font-family")?;
             value.expect_colon()?;
             if let Ok(quoted) = value.try_parse(Parser::expect_string_cloned) {
-                return Ok::<_, ParseError<'_, ()>>(quoted.to_ascii_lowercase());
+                return Ok::<_, ParseError<'_, ()>>(quoted.to_string());
             }
-            let mut words = vec![value.expect_ident()?.to_ascii_lowercase()];
+            let mut words = vec![value.expect_ident()?.to_string()];
             while !value.is_exhausted() {
-                words.push(value.expect_ident()?.to_ascii_lowercase());
+                words.push(value.expect_ident()?.to_string());
             }
             Ok(words.join(" "))
         });
@@ -65,6 +65,30 @@ fn faces(css: &str) -> Vec<Face> {
         at_boundary = matches!(token, Token::Semicolon | Token::CurlyBracketBlock);
     }
     faces
+}
+
+pub(super) fn embedded_faces(css: &str) -> Vec<(String, Vec<u8>)> {
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    faces(css)
+        .into_iter()
+        .filter_map(|face| {
+            let mut bytes = None;
+            crate::htmlbook::css::rewrite(&css[face.range], &mut |url| {
+                if bytes.is_none() {
+                    if let Some((kind, data)) = url.split_once(";base64,") {
+                        if matches!(kind, "data:font/ttf" | "data:font/otf") {
+                            bytes = STANDARD
+                                .decode(data)
+                                .ok()
+                                .filter(|bytes| bytes.len() <= super::RESOURCE_LIMIT);
+                        }
+                    }
+                }
+                None
+            });
+            Some((face.family, bytes?))
+        })
+        .collect()
 }
 
 #[derive(Default)]
@@ -128,7 +152,8 @@ impl References {
         let mut output = String::new();
         let mut start = 0;
         for face in faces(css) {
-            let mut words = face.family.split_ascii_whitespace();
+            let family = face.family.to_ascii_lowercase();
+            let mut words = family.split_ascii_whitespace();
             if face.family.is_ascii() && words.any(|word| !self.words.contains(word)) {
                 output.push_str(&css[start..face.range.start]);
                 start = face.range.end;

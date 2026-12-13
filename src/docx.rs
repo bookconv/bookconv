@@ -807,7 +807,12 @@ impl Writer<'_> {
                     .filter(|s| !s.is_empty())
                     .or_else(|| n.attribute("title"))
             });
-        let relationship = drawing.descendants().find_map(|n| {
+        let vector = drawing.descendants().find_map(|node| {
+            node.has_tag_name((crate::docxexport::OFFICE_SVG, "svgBlip"))
+                .then(|| relation_attr(node, "embed"))
+                .flatten()
+        });
+        let raster = drawing.descendants().find_map(|n| {
             if n.has_tag_name("blip") {
                 relation_attr(n, "embed")
             } else if n.has_tag_name("imagedata") {
@@ -816,7 +821,7 @@ impl Writer<'_> {
                 None
             }
         });
-        if let Some(id) = relationship {
+        for id in vector.into_iter().chain(raster) {
             if let Some(name) = self.image(id)? {
                 write!(
                     out,

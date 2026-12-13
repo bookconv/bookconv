@@ -491,3 +491,71 @@ fn ruby_guides_remain_paired_through_word_and_epub() {
     let nav = member(&mut rebuilt, "OEBPS/nav.xhtml");
     assert!(nav.contains(">Reading 日本 today</a>"));
 }
+
+#[test]
+fn svg_drawings_have_native_vectors_and_compatible_fallbacks() {
+    let dir = tempfile::tempdir().unwrap();
+    let epub = dir.path().join("symbols.epub");
+    let docx_path = dir.path().join("symbols.docx");
+    let roundtrip = dir.path().join("rebuilt.epub");
+    convert_file(
+        Path::new("tests/fixtures/html-vector/index.html"),
+        &epub,
+        &Options::default(),
+    )
+    .unwrap();
+    convert_file(&epub, &docx_path, &Options::default()).unwrap();
+
+    let mut archive = ZipArchive::new(File::open(&docx_path).unwrap()).unwrap();
+    let xml = member(&mut archive, "word/document.xml");
+    let word = Document::parse(&xml).unwrap();
+    let namespace = "http://schemas.microsoft.com/office/drawing/2016/SVG/main";
+    let relationships = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+    let svgs: Vec<_> = word
+        .descendants()
+        .filter(|node| node.has_tag_name((namespace, "svgBlip")))
+        .collect();
+    assert_eq!(svgs.len(), 2);
+    for (index, drawing) in svgs.iter().enumerate() {
+        let id = index + 1;
+        assert_eq!(
+            drawing.attribute((relationships, "embed")),
+            Some(format!("vector{id}").as_str())
+        );
+        let fallback = drawing
+            .ancestors()
+            .find(|node| node.has_tag_name("blip"))
+            .unwrap();
+        assert_eq!(
+            fallback.attribute((relationships, "embed")),
+            Some(format!("image{id}").as_str())
+        );
+        let fallback = archive
+            .by_name(&format!("word/media/image{id}.png"))
+            .unwrap();
+        let mut png = Vec::new();
+        std::io::BufReader::new(fallback)
+            .read_to_end(&mut png)
+            .unwrap();
+        assert_eq!(image::load_from_memory(&png).unwrap().width(), 480);
+        let svg = member(&mut archive, &format!("word/media/vector{id}.svg"));
+        assert!(svg.contains("<path"));
+    }
+    let imported = docx::read(&docx_path, &Options::default()).unwrap();
+    assert_eq!(
+        imported
+            .resources
+            .iter()
+            .filter(|asset| asset.media_type == "image/svg+xml")
+            .count(),
+        2
+    );
+    assert_eq!(imported.resources.len(), 2);
+    convert_file(&docx_path, &roundtrip, &Options::default()).unwrap();
+    let xml = member(
+        &mut ZipArchive::new(File::open(&roundtrip).unwrap()).unwrap(),
+        "OEBPS/document.xhtml",
+    );
+    assert!(xml.contains("Marked channel"));
+    assert!(xml.contains("Night beacon"));
+}

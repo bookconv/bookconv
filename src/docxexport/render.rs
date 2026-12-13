@@ -404,16 +404,30 @@ impl Renderer<'_, '_> {
         let width = (image.width as f64 * scale * 9525.0).round() as u64;
         let height = (image.height as f64 * scale * 9525.0).round() as u64;
         let alt = xml_escape(alt);
+        let blip = if image.svg.is_some() {
+            let namespace = super::vector::OFFICE_SVG;
+            format!(
+                concat!(
+                    r#"<a:blip r:embed="image{0}"><a:extLst>"#,
+                    r#"<a:ext uri="{{96DAC541-7B7A-43D3-8B79-37D633B846F1}}">"#,
+                    r#"<asvg:svgBlip xmlns:asvg="{1}" r:embed="vector{0}"/>"#,
+                    "</a:ext></a:extLst></a:blip>",
+                ),
+                id, namespace
+            )
+        } else {
+            format!(r#"<a:blip r:embed="image{id}"/>"#)
+        };
         write!(p.runs, concat!(
             r#"<w:r><w:drawing><wp:inline><wp:extent cx="{width}" cy="{height}"/>"#,
             r#"<wp:docPr id="{occurrence}" name="Image {occurrence}" descr="{alt}"/><a:graphic>"#,
             r#"<a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture">"#,
             r#"<pic:pic><pic:nvPicPr><pic:cNvPr id="0" name="Image {id}" descr="{alt}"/><pic:cNvPicPr/></pic:nvPicPr>"#,
-            r#"<pic:blipFill><a:blip r:embed="image{id}"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill>"#,
+            r#"<pic:blipFill>{blip}<a:stretch><a:fillRect/></a:stretch></pic:blipFill>"#,
             r#"<pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="{width}" cy="{height}"/></a:xfrm>"#,
             r#"<a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr>"#,
             "</pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>",
-        ), width=width, height=height, occurrence=occurrence, alt=alt, id=id).unwrap();
+        ), width=width, height=height, occurrence=occurrence, alt=alt, id=id, blip=blip).unwrap();
         p.started = true;
     }
 
@@ -466,6 +480,19 @@ impl Renderer<'_, '_> {
                     .and_then(|n| n.text())
             })
             .unwrap_or(fallback);
+        let spine_page = path == self.path && node == node.document().root_element();
+        let vector = crate::svg_bundle::vector_content(node);
+        let allow_blank = spine_page
+            && !vector
+            && !node
+                .descendants()
+                .any(|node| node.has_tag_name((SVG, "image")));
+        if spine_page || vector {
+            if let Some(id) = self.export.vector_image(node, path, allow_blank)? {
+                self.drawing(id, alt, p, if spine_page { 832.0 } else { 864.0 });
+                return Ok(());
+            }
+        }
         if let Some(source) = node
             .descendants()
             .find(|n| n.has_tag_name((SVG, "image")))
@@ -1049,11 +1076,11 @@ pub(super) fn document(pages: &[Page], export: &mut Export<'_>) -> Result<Docume
         references: HashMap::new(),
         next_note_id: 1,
     };
-    let mut previous_raster = false;
+    let mut previous_image = false;
     for (index, page) in pages.iter().enumerate() {
         renderer.path = &page.path;
         let mut paragraph = Paragraph {
-            page_break_before: previous_raster,
+            page_break_before: previous_image,
             ..Paragraph::default()
         };
         renderer.mark("", &mut paragraph);
@@ -1067,8 +1094,13 @@ pub(super) fn document(pages: &[Page], export: &mut Export<'_>) -> Result<Docume
                     .ancestors()
                     .find_map(|node| node.attribute("dir"))
                     .is_some_and(|dir| dir.eq_ignore_ascii_case("rtl"));
+                let svg_page = root.has_tag_name((SVG, "svg"));
+                if svg_page {
+                    paragraph.page_break_before = index > 0;
+                    paragraph.alignment = Some("center");
+                }
                 renderer.walk(root, &mut paragraph, &mut out, Font::default(), 0)?;
-                previous_raster = false;
+                previous_image = svg_page;
             }
             Content::Raster => {
                 let image = renderer
@@ -1079,7 +1111,7 @@ pub(super) fn document(pages: &[Page], export: &mut Export<'_>) -> Result<Docume
                 paragraph.alignment = Some("center");
                 // Reserve room for line spacing within the printable page.
                 renderer.drawing(image, "", &mut paragraph, 832.0);
-                previous_raster = true;
+                previous_image = true;
             }
         }
         paragraph.flush(&mut out, false);

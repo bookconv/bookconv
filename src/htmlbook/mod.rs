@@ -4,6 +4,8 @@ pub(crate) mod css;
 mod source;
 mod vector;
 
+pub(crate) use vector::artwork as safe_svg_artwork;
+
 use crate::md2epub::Options;
 use crate::mobi::xhtml::{serialize_body_with, ALLOWED, DROP};
 use crate::publication::{Part, Publication, PublicationMetadata, Resource, Style, TocEntry};
