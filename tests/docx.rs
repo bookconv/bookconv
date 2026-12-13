@@ -72,3 +72,91 @@ fn docx_preserves_structure_notes_images_and_metadata() {
     drop(book);
     std::fs::remove_file(output).unwrap();
 }
+
+#[test]
+fn equations_keep_math_structure_in_the_epub_package() {
+    use zip::write::SimpleFileOptions;
+    use zip::ZipWriter;
+
+    let dir = tempfile::tempdir().unwrap();
+    let fixture = std::fs::read_to_string("tests/fixtures/docx-equations/document.xml").unwrap();
+    for strict in [false, true] {
+        let input = dir.path().join(format!("equations-{strict}.docx"));
+        let output = dir.path().join(format!("equations-{strict}.epub"));
+        let mut docx =
+            ZipArchive::new(std::fs::File::open("tests/fixtures/field-journal.docx").unwrap())
+                .unwrap();
+        let mut writer = ZipWriter::new(std::fs::File::create(&input).unwrap());
+        let source = if strict {
+            fixture.replace(
+                "http://schemas.openxmlformats.org/officeDocument/2006/math",
+                "http://purl.oclc.org/ooxml/officeDocument/math",
+            )
+        } else {
+            fixture.clone()
+        };
+        for i in 0..docx.len() {
+            let mut member = docx.by_index(i).unwrap();
+            writer
+                .start_file(member.name(), SimpleFileOptions::default())
+                .unwrap();
+            if member.name() == "word/document.xml" {
+                use std::io::Write;
+                writer.write_all(source.as_bytes()).unwrap();
+            } else {
+                std::io::copy(&mut member, &mut writer).unwrap();
+            }
+        }
+        writer.finish().unwrap();
+        convert_file(&input, &output, &Options::default()).unwrap();
+
+        let mut epub = ZipArchive::new(std::fs::File::open(output).unwrap()).unwrap();
+        let opf = std::io::read_to_string(epub.by_name("OEBPS/content.opf").unwrap()).unwrap();
+        assert!(opf.contains(
+            "href=\"document.xhtml\" media-type=\"application/xhtml+xml\" properties=\"mathml\""
+        ));
+        let body = std::io::read_to_string(epub.by_name("OEBPS/document.xhtml").unwrap()).unwrap();
+        let document = roxmltree::Document::parse_with_options(
+            &body,
+            roxmltree::ParsingOptions {
+                allow_dtd: true,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let namespace = "http://www.w3.org/1998/Math/MathML";
+        let equations: Vec<_> = document
+            .descendants()
+            .filter(|node| node.has_tag_name((namespace, "math")))
+            .collect();
+        assert_eq!(equations.len(), 9);
+        assert_eq!(equations[0].attribute("display"), None);
+        assert_eq!(
+            equations[0].parent().unwrap().text(),
+            Some("The inline expression ")
+        );
+        assert!(equations[1..]
+            .iter()
+            .all(|eq| eq.attribute("display") == Some("block")));
+        for (index, tag) in [
+            (0, "msubsup"),
+            (1, "mfrac"),
+            (1, "mroot"),
+            (2, "msqrt"),
+            (3, "mtable"),
+            (4, "munderover"),
+            (5, "msubsup"),
+            (6, "mover"),
+            (7, "mmultiscripts"),
+            (8, "mtable"),
+        ] {
+            assert!(equations[index]
+                .descendants()
+                .any(|node| node.has_tag_name((namespace, tag))));
+        }
+        assert!(body.contains("<mn>12.5</mn>"));
+        assert!(body.contains("<mo largeop=\"true\" movablelimits=\"false\">∑</mo>"));
+        assert!(body.contains("<mi>cos</mi><mo>\u{2061}</mo>"));
+        assert!(body.contains("<mfrac linethickness=\"0\">"));
+    }
+}
