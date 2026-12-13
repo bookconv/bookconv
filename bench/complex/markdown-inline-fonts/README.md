@@ -41,3 +41,35 @@ done
 python3 -B "$audit" report "$proof" corpus/complex/epub accessible_epub_3 eloquent-javascript progit authored
 python3 -B bench/complex/markdown-fonts/audit_corpus.py "$bin" "$PRIOR_BOOKCONV" "$EPUBCHECK_JAR" corpus/complex/epub
 ```
+
+## Font shorthand
+
+An authored EPUB exercises font family, weight, slant, and stretch specified together with the CSS `font` shorthand. It covers resetting omitted longhands, explicit inheritance, a reader-default reset, malformed declarations, source order, and precedence for `!important`. Bookconv matched the source typeface at **13/13** text samples in Chrome 158.0.8127.108 on both passes through Markdown. Calibre 9.20.0 and the previous Bookconv build each matched **1/13**, the reader-default case. The comparison measures face selection in Chromium. Font size, line height, small caps, system font keywords, relative weights, and conditional stylesheets are outside its scope. [Per-sample results](shorthand.csv) · [CSS font shorthand](https://www.w3.org/TR/css-fonts-4/#font-prop)
+
+EPUBCheck 5.4.0 reported zero errors or warnings in both Bookconv outputs. For all **47/47** complex corpus EPUBs, the rebuilt package entries matched the prior build after normalizing the OPF modification timestamp. [Corpus comparison](shorthand-corpus.csv)
+
+To reproduce, use `PRIOR_BOOKCONV` built at `9bf335d` with the same corpus, compiler, and local validation tools as above.
+
+```sh
+cargo build --locked --release
+proof=target/proof-font-shorthand
+bin=target/release/bookconv
+audit=bench/complex/markdown-inline-fonts/audit.py
+mkdir -p "$proof"/{candidate,repeat,calibre,baseline}
+
+python3 -B "$audit" fixture corpus/complex/epub/wasteland-otf.epub "$proof/shorthand.epub" --shorthand
+"$PRIOR_BOOKCONV" convert "$proof/shorthand.epub" "$proof/baseline/shorthand.md"
+"$PRIOR_BOOKCONV" convert "$proof/baseline/shorthand.md" "$proof/baseline/shorthand.epub"
+ebook-convert "$proof/shorthand.epub" "$proof/calibre/shorthand.txt" --txt-output-formatting markdown
+ebook-convert "$proof/calibre/shorthand.txt" "$proof/calibre/shorthand.epub" --formatting-type markdown --epub-version 3
+"$bin" convert "$proof/shorthand.epub" "$proof/candidate/shorthand.md"
+"$bin" convert "$proof/candidate/shorthand.md" "$proof/candidate/shorthand.epub"
+"$bin" convert "$proof/candidate/shorthand.epub" "$proof/repeat/shorthand.md"
+"$bin" convert "$proof/repeat/shorthand.md" "$proof/repeat/shorthand.epub"
+
+python3 -B "$audit" report "$proof" corpus/complex/epub shorthand
+for run in candidate repeat; do
+  java -jar "$EPUBCHECK_JAR" "$proof/$run/shorthand.epub"
+done
+python3 -B bench/complex/markdown-fonts/audit_corpus.py "$bin" "$PRIOR_BOOKCONV" "$EPUBCHECK_JAR" corpus/complex/epub
+```

@@ -1,0 +1,14 @@
+input,sample,expected_face,bookconv,calibre,previous,second_pass
+shorthand,body,OldStandardTT-Bold,1,0,0,1
+shorthand,reset,OldStandardTT-Regular,1,0,0,1
+shorthand,slant,OldStandardTT-Italic,1,0,0,1
+shorthand,relative-size,OldStandardTT-Italic,1,0,0,1
+shorthand,important,OldStandardTT-Italic,1,0,0,1
+shorthand,longhand,OldStandardTT-Regular,1,0,0,1
+shorthand,invalid,OldStandardTT-Bold,1,0,0,1
+shorthand,inherit,OldStandardTT-Bold,1,0,0,1
+shorthand,initial,reader default,1,1,1,1
+shorthand,stretch,OldStandardTT-Italic,1,0,0,1
+shorthand,stretch-reset,OldStandardTT-Regular,1,0,0,1
+shorthand,oblique,OldStandardTT-Italic,1,0,0,1
+shorthand,important-longhand,OldStandardTT-Regular,1,0,0,1

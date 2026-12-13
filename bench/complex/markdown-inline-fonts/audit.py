@@ -30,6 +30,22 @@ MARKERS = {
         "redefined": "SameFamilyOtherFace",
     },
 }
+SHORTHAND = {
+    "body": ("ShorthandBody", "OldStandardTT-Bold"),
+    "reset": ("ShorthandReset", "OldStandardTT-Regular"),
+    "slant": ("ShorthandSlant", "OldStandardTT-Italic"),
+    "relative-size": ("ShorthandPercent", "OldStandardTT-Italic"),
+    "important": ("ShorthandImportant", "OldStandardTT-Italic"),
+    "longhand": ("ShorthandLonghand", "OldStandardTT-Regular"),
+    "invalid": ("ShorthandInvalid", "OldStandardTT-Bold"),
+    "inherit": ("ShorthandInherit", "OldStandardTT-Bold"),
+    "initial": ("ShorthandInitial", None),
+    "stretch": ("ShorthandStretch", "OldStandardTT-Italic"),
+    "stretch-reset": ("ShorthandWidthReset", "OldStandardTT-Regular"),
+    "oblique": ("ShorthandOblique", "OldStandardTT-Italic"),
+    "important-longhand": ("ShorthandEarlierImportant", "OldStandardTT-Regular"),
+}
+MARKERS["shorthand"] = {name: marker for name, (marker, _) in SHORTHAND.items()}
 EXPECTED = {
     "body": ["OldStandardTT-Regular"],
     "span": ["OldStandardTT-Bold"],
@@ -41,7 +57,35 @@ EXPECTED = {
 }
 
 
-def fixture(seed, output):
+SHORTHAND_FIRST = """<html xmlns="http://www.w3.org/1999/xhtml" lang="en">
+<head><title>One</title><style>
+@font-face{font-family:"Proof Family";src:url(Regular.otf)}
+@font-face{font-family:"Proof Family";src:url(Bold.otf);font-weight:700}
+@font-face{font-family:"Proof Family";src:url(Italic.otf);font-style:italic}
+@font-face{font-family:Width;src:url(Regular.otf);font-stretch:normal}
+@font-face{font-family:Width;src:url(Italic.otf);font-stretch:condensed}
+@font-face{font-family:Slant;src:url(Regular.otf)}
+@font-face{font-family:Slant;src:url(Italic.otf);font-style:oblique 12deg}
+body{font:700 1rem/1.4 "Proof Family",serif}
+h2{font:18pt "Proof Family",serif}
+.important{font:italic large "Proof Family",serif!important;font-style:normal}
+</style></head><body><h1>One</h1>
+<p>ShorthandBody</p><h2>ShorthandReset</h2>
+<p style="font:400 italic 1em/normal Proof Family,serif">ShorthandSlant</p>
+<p style="font:italic 90%/120% 'Proof Family',serif">ShorthandPercent</p>
+<p class="important" style="font-family:monospace">ShorthandImportant</p>
+<p style="font:bold 1rem 'Proof Family';font-weight:400">ShorthandLonghand</p>
+<p style="font-weight:700;font:italic 1rem">ShorthandInvalid</p>
+<p><code style="font:inherit">ShorthandInherit</code></p>
+<p style="font:initial">ShorthandInitial</p>
+<p style="font:condensed 18px Width">ShorthandStretch</p>
+<p style="font-stretch:condensed;font:18px Width">ShorthandWidthReset</p>
+<p style="font:oblique 12deg 18px Slant">ShorthandOblique</p>
+<p style="font-weight:400!important;font:bold 18px 'Proof Family'">ShorthandEarlierImportant</p>
+</body></html>"""
+
+
+def fixture(seed, output, shorthand=False):
     assets = {}
     with ZipFile(seed) as archive:
         for name in ("Regular", "Bold", "Italic"):
@@ -67,7 +111,7 @@ media-type="application/xhtml+xml"/></manifest><spine><itemref idref="one"/><ite
 xmlns:epub="http://www.idpf.org/2007/ops" lang="en"><head><title>Contents</title></head><body>
 <nav epub:type="toc"><h1>Contents</h1><ol><li><a href="one.xhtml">One</a></li>
 <li><a href="two.xhtml">Two</a></li></ol></nav></body></html>""")
-        archive.writestr("one.xhtml", """<html xmlns="http://www.w3.org/1999/xhtml" lang="en">
+        archive.writestr("one.xhtml", SHORTHAND_FIRST if shorthand else """<html xmlns="http://www.w3.org/1999/xhtml" lang="en">
 <head><title>One</title><style>
 @font-face{font-family:Shared;src:url(Regular.otf)}
 @font-face{font-family:Distinct;src:url(Bold.otf)}
@@ -108,12 +152,15 @@ def report(proof, corpus, names):
         failures = []
         for name in names:
             markers = MARKERS[name]
-            source = (proof if name == "authored" else corpus) / f"{name}.epub"
+            source = (proof if name in ("authored", "shorthand") else corpus) / f"{name}.epub"
             expected = body_fonts.render_faces(page, cdp, source, markers)
             if name == "authored":
                 assert expected == EXPECTED, expected
                 for route in ("candidate", "repeat"):
                     check_indentation(proof / route / source.name)
+            elif name == "shorthand":
+                assert expected == {key: [font] if font else []
+                                    for key, (_, font) in SHORTHAND.items()}, expected
             else:
                 assert expected.keys() == markers.keys() and all(expected.values()), (name, expected)
             paths = [proof / route / source.name for route in ("candidate", "calibre", "baseline", "repeat")]
@@ -134,12 +181,13 @@ if __name__ == "__main__":
     create = commands.add_parser("fixture")
     create.add_argument("seed", type=Path)
     create.add_argument("output", type=Path)
+    create.add_argument("--shorthand", action="store_true")
     audit = commands.add_parser("report")
     audit.add_argument("proof", type=Path)
     audit.add_argument("corpus", type=Path)
     audit.add_argument("names", nargs="*", choices=list(MARKERS))
     args = parser.parse_args()
     if args.command == "fixture":
-        fixture(args.seed, args.output)
+        fixture(args.seed, args.output, args.shorthand)
     else:
-        report(args.proof, args.corpus, args.names or list(MARKERS))
+        report(args.proof, args.corpus, args.names or [name for name in MARKERS if name != "shorthand"])
