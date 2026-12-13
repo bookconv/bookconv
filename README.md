@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/banner.svg" alt="Bookconv: fast, local ebook conversion for EPUB, Kindle, Markdown, Word, Kobo, FictionBook, HTML, comics and plain text" width="100%">
+  <img src="docs/banner.jpg" alt="Bookconv: fast, local ebook conversion for EPUB, Kindle, Markdown, DOCX, KEPUB, FB2, HTML, CBZ and TXT, shown with a folder of books" width="100%">
 </p>
 
 <p align="center">
