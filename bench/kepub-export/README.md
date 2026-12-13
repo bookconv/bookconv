@@ -83,8 +83,33 @@ for tool in source bookconv calibre-kobo calibre; do
   mkdir -p "$run/check/$tool"
   java -cp "$EPUBCHECK_JAR" bench/EpubCheckBatch.java "$run/$tool" "$run/check/$tool" 0 1
 done
-python3 -B bench/kepub-export/bench_fixed_layout.py "$run/source" \
+python3 -B bench/kepub-export/benchmark.py "$run/source" \
   target/release/bookconv "$run/timing" > "$run/timing.csv"
+```
+
+## Synchronized narration comparison
+
+The narration run uses the four checksum-pinned EPUBs in the complex corpus with chapter-linked media overlays. It covers three editions of *Kusamakura* and one edition of *Moby-Dick*. The audit follows the OPF manifest links to SMIL files, then resolves each cue's text fragment and audio file. It compares text with whitespace normalized, audio by SHA-256, and the recorded start and end offsets. It also checks each chapter's cue order, original SMIL bytes, and package metadata for narration. One publisher archive contains an extra SMIL file that the manifest does not attach to any chapter. The audit counts the cues a compliant reading system can discover through the manifest. [EPUB 3.3 media overlays](https://www.w3.org/TR/epub-33/#sec-media-overlays) · [Per-book results and input hashes](media-overlays/overlays.csv)
+
+| Measure | Bookconv | Calibre device transfer | Calibre full conversion |
+| --- | ---: | ---: | ---: |
+| Books converted | 4/4 | 4/4 | 4/4 |
+| Original ordered chapter sequences matched | 7/7 | 7/7 | 0/7 |
+| Cues with matching text, audio and offsets | 1,137/1,137 | 1,137/1,137 | 0/1,137 |
+| Original linked SMIL files matched by bytes | 7/7 | 7/7 | 0/7 |
+| Original audio assets matched by bytes per book | 6/6 | 6/6 | 0/6 |
+| Original narration metadata records matched | 16/16 | 16/16 | 0/16 |
+| Outputs with zero EPUBCheck errors | 4/4 | 0/4 | 0/4 |
+
+Bookconv and Calibre's device-transfer path kept the complete chapter-linked narration. Calibre's full conversion removed the media-overlay links, SMIL files, and audio assets. EPUBCheck 5.4.0 found zero new errors or warnings in Bookconv's outputs. Each Calibre device-transfer output reported `OPF-014` for an XHTML document missing a scripted declaration. Three Bookconv outputs retain the same `OPF-086c` warning as their corresponding source book. Audio playback and highlighting on Kobo hardware remain untested. [Per-file EPUBCheck results](media-overlays/epubcheck.csv)
+
+On the Apple M4, both Bookconv and Calibre device transfer completed **12/12** attempts across three serial passes with alternating tool order. Bookconv took **0.586 s** total at **5.9 MiB** median peak RSS. Calibre took **9.555 s** at **182.7 MiB**. Bookconv was **16.3× faster** at this sample size, including startup and output writes. [Per-attempt timings](media-overlays/timing.csv) · [Run metadata](media-overlays/run.json)
+
+To reproduce, use the [fixed-layout procedure](#reproduce-the-fixed-layout-comparison) with the four source files from [overlays.csv](media-overlays/overlays.csv) in a new run directory. Replace the Chromium audit with this command. The converter, EPUBCheck, and timing commands apply to both runs.
+
+```sh
+python3 -B bench/kepub-export/audit_media_overlays.py "$run/source" \
+  "$run/bookconv" "$run/calibre-kobo" "$run/calibre" > "$run/overlays.csv"
 ```
 
 ## Reproduce
