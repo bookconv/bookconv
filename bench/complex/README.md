@@ -83,6 +83,26 @@ All **110 complex Kindle inputs** and **600 pinned Gutenberg Kindle inputs** con
 
 Calibre used EPUB 3 with HTML flow splitting disabled. Chromium measured identical title and subtitle positions before and after repair in the *Creative Commons* cover page. For each *Eloquent JavaScript* edition, EPUBCheck recorded 10 HTTP font warnings and 10 warnings about the remote-resources declaration, even though the source SVG stylesheets contain the font URL. The original URL and SVG bytes are preserved. The two *Hefty Water* editions retain their prior switch deprecation warnings. [Comparison](results/kf8-conformance/comparison.csv) · [Diagnostics](results/kf8-conformance/messages.csv) · [Cover positions](results/kf8-conformance/subtitle.json) · [Versions and options](results/kf8-conformance/run.json)
 
+### Kindle page navigation
+
+Bookconv restores the EPUB page list from links embedded in the Kindle reading order. Where an embedded list is unavailable, it builds one from labelled EPUB or ARIA page markers, assigning an anchor to a labelled marker that lacks one. This comparison covers XHTML page navigation. [EPUB accessibility techniques for page navigation](https://www.w3.org/TR/2025/NOTE-epub-a11y-tech-111-20250502/)
+
+| Inputs | Page links in the source EPUBs | Rebuilt Bookconv | Calibre 9.20.0 with EPUB 3 |
+|---|---:|---:|---:|
+| Three standalone KF8 AZW3 editions | 262 | 262 | 0 |
+| Three MOBI+KF8 combo editions | 262 | 262 | 0 |
+
+The audit compares each output navigation document with the corresponding original EPUB. It checks labels and target IDs in order and resolves each link against the output spine. All six inputs converted in both tools. The previous Bookconv build emitted no page list. The original lists identified 24 destinations without semantic markers in the Kindle XHTML, including page 14 in both WCAG editions. [Bookconv](page-navigation/bookconv.csv) · [Calibre](page-navigation/calibre.csv) · [Previous Bookconv](page-navigation/baseline.csv)
+
+The regression run used 710 hash-verified Kindle inputs. Only the six benchmarked editions changed after normalizing the package modification timestamp. In all six, the navigation document was the only changed ZIP entry. Bookconv also retained all 524 links through Kindle → Markdown → EPUB. EPUBCheck 5.4.0 reported zero errors and warnings across all twelve direct and round-trip outputs. [Corpus diff](page-navigation/packages.csv) · [Markdown audit](page-navigation/markdown-roundtrip.csv) · [EPUBCheck results](page-navigation/epubcheck.csv) · [Run metadata](page-navigation/run.json)
+
+To reproduce, use the input names and hashes in the corpus diff. Rebuild the six EPUBs with Bookconv and with Calibre’s `--epub-version 3` option, then pass the corresponding original EPUB and the rebuilt files to the audit.
+
+```sh
+python3 -B bench/complex/audit_kindle_page_navigation.py \
+  corpus/complex/epub/WCAG.epub BOOKCONV_OUTPUT.epub CALIBRE_OUTPUT.epub
+```
+
 ### Tables through Markdown
 
 Bookconv uses pipe tables for simple grids with a single header row. It keeps HTML for features that pipe tables cannot represent, including merged cells, captions, row headers and complex cells in data tables. A link to a table row stays on that row. The EPUB writer packages images inside HTML tables alongside images written with ordinary Markdown syntax.
