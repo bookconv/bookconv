@@ -163,6 +163,7 @@ impl Comic {
                 publisher: field("Publisher").map(str::to_owned),
                 description: field("Summary").map(str::to_owned),
                 subjects: names(field("Genre")).into_iter().chain(names(field("Tags"))).collect(),
+                ..PublicationMetadata::default()
             },
             parts: Vec::with_capacity(pages.len()),
             styles: vec![Style {

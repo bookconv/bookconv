@@ -1,6 +1,6 @@
 # EPUB to AZW3
 
-Bookconv writes standalone KF8 with PalmDOC compression. The writer carries across reading-order XHTML, native nested navigation, internal links, linked CSS, SVG, JPEG, PNG, GIF, and unobfuscated TrueType and OpenType fonts. [KF8 format reference](https://wiki.mobileread.com/wiki/KF8)
+Bookconv writes standalone KF8 with PalmDOC compression. The writer carries across reading-order XHTML, native nested navigation, internal links, linked CSS, SVG, JPEG, PNG, GIF, and TrueType and OpenType fonts. It supports WOFF 1 wrappers and EPUB's IDPF font obfuscation. [KF8 format reference](https://wiki.mobileread.com/wiki/KF8)
 
 ## Performance
 
@@ -26,6 +26,29 @@ Bookconv was **52.4× faster** across the 300 checksum-pinned Gutenberg EPUBs, w
 Libmobi 0.12 independently unpacked all 600 files. The image count includes unreferenced manifest raster images. The one missing from Calibre’s files was a title border from Gutenberg title 24366. Link counts cover emitted destinations. [Per-book fidelity results](fidelity.csv) · [Libmobi source revision](https://github.com/bfabiszewski/libmobi/tree/906274205c11944b628da1c553b255acb1af7c55)
 
 An authored fixture exercises text, styled XHTML, nested navigation, an accented link destination, CSS imports, SVG, raster images, and an embedded TrueType font. Bookconv and Calibre read its AZW3, and libmobi recovered identical font bytes. Bookconv’s reimport passed EPUBCheck 5.4.0 without errors or warnings. Libmobi leaves a nested CSS-to-CSS import in Kindle form when the imported stylesheet has no direct XHTML reference. Physical Kindle devices and pixel-level layout are outside the audit.
+
+### WOFF and obfuscated fonts
+
+Across four published editions of *The Waste Land*, all three conversion runs completed every input. These counts show how many fonts preserved every source font table, ignoring the checksum adjustment that changes when a font is wrapped or unpacked. [Pinned editions](../complex/manifest.csv) · [Per-edition results](fonts.csv)
+
+| EPUB font format | Bookconv | Calibre 9.20.0 | Previous Bookconv |
+| --- | ---: | ---: | ---: |
+| OpenType | 3/3 | 3/3 | 3/3 |
+| OpenType, IDPF obfuscated | 3/3 | 3/3 | 0/3 |
+| WOFF 1 | 3/3 | 0/3 | 0/3 |
+| WOFF 1, IDPF obfuscated | 3/3 | 0/3 | 0/3 |
+| Total | 12/12 | 6/12 | 3/12 |
+
+Libmobi extracted the fonts, and FontTools 4.61.1 validated their table checksums. The six OpenType faces were also byte-identical to the corresponding unobfuscated font files. EPUBCheck 5.4.0 found zero errors or warnings across all four Bookconv reimports. Chromium 158 loaded all 12 CSS font faces in the rebuilt chapters and matched the glyph pixels and advance width of a sample line for each face against the plain reference edition.
+
+In the wider corpus, 342 of the 345 successful AZW3 exports were byte-identical to the build at `776c3a2`. Only the three editions with newly supported fonts changed. The two raster-spine editions that failed in that run now convert on both Kindle export routes. [Raster-spine comparison](../mobi-export/#images-listed-directly-in-the-epub-spine) · [IDPF obfuscation algorithm](https://www.w3.org/TR/epub-33/#x4-4-4-obfuscation-algorithm) · [WOFF 1 format](https://www.w3.org/TR/WOFF/)
+
+Export each pinned edition with Bookconv and with `ebook-convert input.epub output.azw3 --no-inline-toc`. Pass the unobfuscated EPUB of the matching font format to the audit, including when the measured AZW3 was built from an obfuscated edition. The audit uses FontTools and the libmobi revision listed above.
+
+```sh
+python3 -B bench/azw3-export/audit_fonts.py PLAIN_REFERENCE.epub OUTPUT.azw3 \
+  --mobitool /path/to/mobitool
+```
 
 ## Print-page navigation
 

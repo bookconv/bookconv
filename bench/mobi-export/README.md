@@ -75,6 +75,27 @@ java -cp /path/to/epubcheck.jar bench/EpubCheckBatch.java reimported reports 0 1
 
 For the Calibre comparison, use `ebook-convert book.mobi calibre-output/book.epub --epub-version 3 --flow-size 0` and run the validator with separate output and reports directories.
 
+## Images listed directly in the EPUB spine
+
+On the published raster-spine editions of *Haruko* and *Page Blanche*, Bookconv completed all four exports to legacy MOBI and AZW3. Calibre 9.20.0 returned “Spine is empty” on all four attempts. The previous Bookconv build at `15b0ff2` also rejected all four. [Input provenance](../complex/manifest.csv) · [Per-file validation](spine-images.csv)
+
+On each route, the rebuilt EPUB kept all **22/22 pages** in order and preserved each image byte for byte. It also retained all **4/4 contents links** and **22/22 print-page links** to the corresponding pages. Libmobi 0.12 independently recovered the same ordered images from the Kindle containers. EPUBCheck 5.4.0 reported zero errors or warnings in all four Bookconv reimports. The export writes image pages as reflowable Kindle chapters. This audit covers file order, image payloads, and navigation. Kindle device paging and fixed-layout spreads remain unverified.
+
+The regression comparison covered 347 source EPUBs per route. All 345 previously successful MOBI files and all 345 previously successful AZW3 files matched byte for byte. The only new outputs were the two raster-spine editions on each route.
+
+To reproduce with either route, replace `book.mobi` with `book.azw3` for KF8.
+
+```sh
+bookconv convert source.epub book.mobi
+bookconv convert book.mobi rebuilt.epub
+mkdir -p unpacked
+mobitool -e -o unpacked book.mobi
+python3 -B bench/mobi-export/audit_spine_images.py source.epub rebuilt.epub \
+  --libmobi-epub unpacked/book.epub
+```
+
+The Calibre comparison used `ebook-convert source.epub book.mobi --mobi-file-type old --no-inline-toc` and `ebook-convert source.epub book.azw3 --no-inline-toc`.
+
 ## Reproduce
 
 Restore the pinned EPUBs and use the Python dependencies listed in the fidelity guide. Build `mobitool` from the revision above. [Fidelity audit dependencies](../FIDELITY.md#reproduce)

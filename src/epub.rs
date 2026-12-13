@@ -1,6 +1,7 @@
 //! EPUB reading: container, package document, spine, and Markdown export.
 
 pub(crate) mod cfi;
+mod fonts;
 
 use crate::mdexport::{visibility, writing};
 use crate::mdexport::{converter, strip_non_content, yaml_string, Backgrounds, Prep, Styles};
@@ -96,11 +97,12 @@ pub struct Book {
     pub manifest: Vec<ManifestItem>,
     /// Indices into `manifest`, in reading order.
     pub spine: Vec<usize>,
-    page_progression: Option<&'static str>,
+    pub(crate) page_progression: Option<&'static str>,
     navigation: Option<String>,
     ncx: Option<String>,
     pub(crate) package_path: String,
     pub(crate) archive: ZipArchive<File>,
+    font_obfuscation: fonts::Obfuscation,
 }
 
 pub struct MarkdownExport {
@@ -190,13 +192,12 @@ impl Book {
             )
         })?;
 
-        if let Ok(enc) = read_text(&mut archive, "META-INF/encryption.xml") {
-            if enc.contains("xmlenc#aes") {
-                bail!(
-                    "{} is DRM-protected; bookconv does not remove DRM",
-                    path.display()
-                );
-            }
+        let encryption = read_text(&mut archive, "META-INF/encryption.xml").ok();
+        if encryption.as_deref().is_some_and(|xml| xml.contains("xmlenc#aes")) {
+            bail!(
+                "{} is DRM-protected; bookconv does not remove DRM",
+                path.display()
+            );
         }
 
         let container = read_text(&mut archive, "META-INF/container.xml")
@@ -279,6 +280,7 @@ impl Book {
                 .and_then(page_progression),
             package_path: opf_path,
             archive,
+            font_obfuscation: fonts::Obfuscation::read(encryption.as_deref(), &doc),
         };
         Ok(book)
     }
@@ -307,6 +309,10 @@ impl Book {
             .by_name(path)
             .with_context(|| format!("EPUB entry is missing: {path}"))?;
         read_member_limited(&mut entry, path, limit)
+    }
+
+    pub(crate) fn restore_font(&self, path: &str, bytes: &mut [u8]) -> bool {
+        self.font_obfuscation.restore(path, bytes)
     }
 
     pub(crate) fn copy_member(&mut self, path: &str, mut output: impl Write) -> Result<()> {

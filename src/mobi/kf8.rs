@@ -913,7 +913,10 @@ pub(super) fn build(c: &Container, main: &Header, h: &Header) -> Result<Publicat
     }
 
     Ok(Publication {
-        metadata: Default::default(),
+        metadata: crate::publication::PublicationMetadata {
+            page_progression: super::kindle_page_progression(main, h),
+            ..Default::default()
+        },
         title,
         authors,
         language,

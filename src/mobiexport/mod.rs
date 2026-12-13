@@ -26,6 +26,26 @@ const CHAPTER_LIMIT: usize = 16 << 20;
 const TOTAL_LIMIT: usize = 128 << 20;
 const IMAGE_LIMIT: usize = 32 << 20;
 
+struct SpinePage {
+    path: String,
+    raster: bool,
+}
+
+fn reading_order(book: &Book) -> Vec<SpinePage> {
+    book.spine
+        .iter()
+        .map(|&i| &book.manifest[i])
+        .filter_map(|item| {
+            let raster = match item.media_type.as_str() {
+                "image/jpeg" | "image/png" | "image/gif" => true,
+                "application/xhtml+xml" | "text/html" | "image/svg+xml" | "" => false,
+                _ => return None,
+            };
+            Some(SpinePage { path: item.path.clone(), raster })
+        })
+        .collect()
+}
+
 fn external(href: &str) -> bool {
     href.split_once(':').is_some_and(|(scheme, _)| {
         ["https", "http", "mailto"]
@@ -109,6 +129,15 @@ enum Step {
 }
 
 impl Renderer<'_> {
+    fn chapter_start(&mut self, path: &str) {
+        self.anchors
+            .entry(Destination {
+                path: path.to_owned(),
+                fragment: String::new(),
+            })
+            .or_insert(self.text.len());
+    }
+
     fn image(&mut self, base: &str, src: &str) -> Result<Option<usize>> {
         let Some(target) = destination(base, src) else {
             return Ok(None);
@@ -247,12 +276,7 @@ impl Renderer<'_> {
             .find(|node| element(node, XHTML, "body"))
             .cloned()
             .context("EPUB chapter has no body")?;
-        self.anchors
-            .entry(Destination {
-                path: path.to_owned(),
-                fragment: String::new(),
-            })
-            .or_insert(self.text.len());
+        self.chapter_start(path);
         let (embedded, linked) = self.styles(path, &html)?;
         let mut stack: Vec<_> = body
             .children
@@ -427,6 +451,9 @@ fn metadata(
     if let Some(id) = &book.identifier {
         metadata.push((113, id.as_bytes().to_vec()));
     }
+    if let Some(direction) = book.page_progression {
+        metadata.push((crate::mobi::EXTH_PAGE_PROGRESSION as usize, direction.as_bytes().to_vec()));
+    }
     for (kind, local) in [
         (101, "publisher"),
         (103, "description"),
@@ -469,20 +496,9 @@ pub(crate) fn export(input: &Path, output: &Path) -> Result<String> {
                 .to_owned()
         });
     let language = book.language.clone().unwrap_or_else(|| "und".into());
-    let paths: Vec<_> = book
-        .spine
-        .iter()
-        .map(|&i| &book.manifest[i])
-        .filter(|item| {
-            matches!(
-                item.media_type.as_str(),
-                "application/xhtml+xml" | "text/html" | "image/svg+xml" | ""
-            )
-        })
-        .map(|item| item.path.clone())
-        .collect();
+    let pages = reading_order(&book);
     ensure!(
-        !paths.is_empty(),
+        !pages.is_empty(),
         "EPUB has no readable documents for MOBI export"
     );
     let cover = cover_id(&package)
@@ -523,9 +539,22 @@ pub(crate) fn export(input: &Path, output: &Path) -> Result<String> {
         .map(|path| renderer.image(path, ""))
         .transpose()?
         .flatten();
-    for (i, path) in paths.iter().enumerate() {
+    for (i, page) in pages.iter().enumerate() {
+        let path = &page.path;
         if i > 0 {
             renderer.text.push_str("<mbp:pagebreak/>");
+        }
+        if page.raster {
+            let number = renderer.image(path, "")?
+                .with_context(|| format!("unsupported MOBI spine image {path}"))?;
+            renderer.chapter_start(path);
+            write!(
+                renderer.text,
+                "<p align=\"center\"><img recindex=\"{number:05}\" alt=\"Page {}\"/></p>",
+                i + 1
+            )
+            .unwrap();
+            continue;
         }
         let bytes = renderer.book.read_bytes_limited(path, CHAPTER_LIMIT)?;
         let content = crate::plain::decode(&bytes)?;
@@ -564,12 +593,12 @@ pub(crate) fn export(input: &Path, output: &Path) -> Result<String> {
         })
         .collect();
     if headings.is_empty() {
-        for (i, path) in paths.iter().enumerate() {
+        for (i, page) in pages.iter().enumerate() {
             if let Some(offset) = renderer.position(&Destination {
-                path: path.clone(),
+                path: page.path.clone(),
                 fragment: String::new(),
             }) {
-                let label = if paths.len() == 1 {
+                let label = if pages.len() == 1 {
                     title.clone()
                 } else {
                     format!("Part {}", i + 1)
@@ -615,7 +644,7 @@ pub(crate) fn export(input: &Path, output: &Path) -> Result<String> {
     )?;
     Ok(format!(
         "{} chapters, {} images",
-        paths.len(),
+        pages.len(),
         renderer.images.len()
     ))
 }

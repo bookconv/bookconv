@@ -6,7 +6,7 @@ use zip::{write::SimpleFileOptions, ZipWriter};
 const PNG: &[u8] = include_bytes!("fixtures/html-survey/illustrations/river.png");
 const FONT: &[u8] = include_bytes!("fixtures/bookconv-fixture.ttf");
 
-fn fixture(path: &Path) {
+fn fixture(path: &Path, obfuscate_font: bool) {
     let mut zip = ZipWriter::new(std::fs::File::create(path).unwrap());
     let opts = SimpleFileOptions::default();
     zip.start_file("mimetype", opts).unwrap();
@@ -26,15 +26,29 @@ fn fixture(path: &Path) {
     let second = r##"<html xmlns="http://www.w3.org/1999/xhtml" lang="fr-CA"><head><title>Second</title></head><body><h2 id="étage">Café notes</h2><p id="trail">The next page.</p><p><a href="one.xhtml#quay">Return</a></p></body></html>"##;
     let nav = r##"<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><head><title>Contents</title></head><body><nav epub:type="toc"><ol><li><a href="chapters/one.xhtml#quay">Quay</a><ol><li><a href="chapters/caf%C3%A9.xhtml#%C3%A9tage">Café notes</a></li></ol></li></ol></nav><nav epub:type="page-list"><ol><li><a href="chapters/one.xhtml#quay">iv</a></li><li><a href="chapters/caf%C3%A9.xhtml#%C3%A9tage">1</a></li><li><a href="chapters/caf%C3%A9.xhtml#trail">Appendix Ω (A|B), &amp; &quot;notes&quot;</a></li></ol></nav></body></html>"##;
     let svg = br##"<svg xmlns="http://www.w3.org/2000/svg" width="50" height="50"><rect width="50" height="50" fill="#47a"/><path d="M4 8 L10 20 L36 30" stroke="white"/></svg>"##;
+    let mut package = String::from_utf8(package.to_vec()).unwrap();
+    let mut font = FONT.to_vec();
+    if obfuscate_font {
+        package = package.replace(
+            "<dc:identifier id=\"id\">urn:bookconv:fixture</dc:identifier>",
+            "<dc:identifier>other</dc:identifier><dc:identifier id=\"id\"> urn:bookconv:\nfixture </dc:identifier>",
+        );
+        let key = b"\x55\x69\x34\x0c\xa1\xed\x28\x2f\xa2\x84\x99\x79\x9f\xd8\xe9\x17\x31\x0f\x30\x2e";
+        for (byte, mask) in font.iter_mut().take(1040).zip(key.iter().cycle()) {
+            *byte ^= mask;
+        }
+        zip.start_file("META-INF/encryption.xml", opts).unwrap();
+        zip.write_all(br#"<encryption xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><EncryptedData xmlns="http://www.w3.org/2001/04/xmlenc#"><EncryptionMethod Algorithm="http://www.idpf.org/2008/embedding"/><CipherData><CipherReference URI="art/%66ixture.ttf"/></CipherData></EncryptedData></encryption>"#).unwrap();
+    }
     for (name, bytes) in [
         ("META-INF/container.xml", container.as_slice()),
-        ("book.opf", package.as_slice()),
+        ("book.opf", package.as_bytes()),
         ("chapters/one.xhtml", first.as_bytes()),
         ("chapters/café.xhtml", second.as_bytes()),
         ("nav.xhtml", nav.as_bytes()),
         ("art/river.png", PNG),
         ("art/map.svg", svg.as_slice()),
-        ("art/fixture.ttf", FONT),
+        ("art/fixture.ttf", font.as_slice()),
         ("styles/base.css", br#"@import "extra.css"; @font-face { font-family: Fixture; src: url("../art/fixture.ttf"); } .art { background-image: url("../art/river.png"); font-family: Fixture }"#.as_slice()),
         ("styles/extra.css", b".art { color: navy }".as_slice()),
     ] {
@@ -49,7 +63,7 @@ fn azw3_keeps_chapters_links_styles_fonts_and_artwork() {
     let tmp = tempfile::tempdir().unwrap();
     let epub = tmp.path().join("from.epub");
     let azw3 = tmp.path().join("out.AZW3");
-    fixture(&epub);
+    fixture(&epub, false);
     convert_file(&epub, &azw3, &Options::default()).unwrap();
     let info = mobi::info(&azw3).unwrap();
     assert!(!info.drm);
@@ -122,4 +136,17 @@ fn azw3_keeps_chapters_links_styles_fonts_and_artwork() {
     assert!(rules.contains(&format!("url(\"{}\")", image.name)));
     assert_eq!(book.styles[2].media_type, "image/svg+xml");
     assert!(book.styles[2].content.contains("<path"));
+}
+
+#[test]
+fn azw3_restores_idpf_fonts_using_the_declared_unique_identifier() {
+    let tmp = tempfile::tempdir().unwrap();
+    let epub = tmp.path().join("obfuscated.epub");
+    let azw3 = tmp.path().join("out.azw3");
+    fixture(&epub, true);
+    convert_file(&epub, &azw3, &Options::default()).unwrap();
+    let book = mobi::read(&azw3).unwrap();
+    let font = book.resources.iter().find(|font| font.media_type == "font/ttf").unwrap();
+    assert_eq!(font.data, FONT);
+    assert!(book.styles[0].content.contains(&format!("url(\"{}\")", font.name)));
 }

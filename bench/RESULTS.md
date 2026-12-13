@@ -105,6 +105,12 @@ After integrating the Kindle reader changes, all 600 corpus outputs again passed
 
 After repairing legacy MOBI markup, **73/73 EPUB → MOBI → EPUB round trips** passed EPUBCheck with zero errors or warnings, up from 50/73. Calibre 9.20.0 produced 21/73 clean EPUBs from the same MOBI files. Bookconv preserved the labels, order, and resolving targets of all **15,691** print-page links. [Legacy MOBI reimport audit](mobi-export/#legacy-mobi-reimport-conformance)
 
+On four font-bearing editions of *The Waste Land*, Bookconv preserved **12/12** embedded font faces through EPUB → AZW3, including WOFF 1 and IDPF-obfuscated fonts. Calibre 9.20.0 preserved **6/12**. All four Bookconv AZW3 editions reimported as EPUB and passed EPUBCheck with zero errors or warnings. [AZW3 font fidelity audit](azw3-export/#woff-and-obfuscated-fonts)
+
+On two EPUBs with images listed directly in the spine, Bookconv completed **4/4** MOBI and AZW3 exports. Calibre 9.20.0 completed **0/4**. Both Bookconv routes preserved all **22/22** images byte for byte in spine order, along with all **22/22** print-page links. All four EPUB reimports passed EPUBCheck without errors or warnings. [Raster-spine audit](mobi-export/#images-listed-directly-in-the-epub-spine)
+
+On ten right-to-left EPUBs, Bookconv preserved page-turn direction in **10/10 legacy MOBI** and **10/10 AZW3** files, including all 20 EPUB round trips. Calibre 9.20.0 preserved the native setting in **0/9** legacy MOBI and **9/9** AZW3 exports, and one input failed on both Calibre routes. [Kindle page progression audit](complex/README.md#kindle-page-progression)
+
 ## What has been verified
 
 | Work | Evidence |

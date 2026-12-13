@@ -4,7 +4,7 @@ pub(crate) mod pages;
 mod remote_fonts;
 
 use crate::publication::{Publication, TocEntry};
-use crate::util::{content_uuid, utc_now_iso, xml_escape};
+use crate::util::{content_uuid, page_progression, utc_now_iso, xml_escape};
 use anyhow::{Context, Result};
 use std::fs::File;
 use std::io::Write;
@@ -233,12 +233,14 @@ pub(crate) fn write_package(
             xml_escape(href),
         ));
     }
-    let direction = match layout {
-        Some(fixed) if fixed.rtl => " page-progression-direction=\"rtl\"",
-        Some(_) => " page-progression-direction=\"ltr\"",
-        None => "",
-    };
-    opf.push_str(&format!("</manifest>\n<spine toc=\"ncx\"{direction}>\n"));
+    let direction = layout
+        .map(|fixed| if fixed.rtl { "rtl" } else { "ltr" })
+        .or_else(|| book.metadata.page_progression.and_then(page_progression));
+    opf.push_str("</manifest>\n<spine toc=\"ncx\"");
+    if let Some(direction) = direction {
+        opf.push_str(&format!(" page-progression-direction=\"{direction}\""));
+    }
+    opf.push_str(">\n");
     for i in 0..book.parts.len() {
         opf.push_str(&format!("<itemref idref=\"p{}\"/>\n", i + 1));
     }

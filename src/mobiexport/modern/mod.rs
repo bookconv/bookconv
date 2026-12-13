@@ -1,8 +1,9 @@
 //! Preserve EPUB documents and local resource relationships in standalone KF8.
 
 mod css;
+mod woff;
 
-use super::{container::Metadata, destination, index::Heading, kf8, metadata, Destination};
+use super::{container::Metadata, destination, index::Heading, kf8, metadata, reading_order, Destination};
 use crate::epub::{insert_page_anchors, parse_xml, Book};
 use crate::epubwrite::pages::marker_label;
 use crate::htmlz::{cover_id, navigation};
@@ -10,6 +11,7 @@ use crate::util::{raster_type, xml_escape};
 use anyhow::{ensure, Context, Result};
 use flate2::{write::ZlibEncoder, Compression};
 use roxmltree::{Document, Node};
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::io::Write;
 use std::ops::Range;
@@ -23,6 +25,7 @@ struct Assets {
     flows: Vec<(String, String, Vec<u8>)>,
     resources: Vec<Vec<u8>>,
     urls: HashMap<String, String>,
+    font_formats: HashMap<String, &'static str>,
     cover: Option<u32>,
 }
 
@@ -42,6 +45,7 @@ impl Assets {
             flows: Vec::new(),
             resources: Vec::new(),
             urls: HashMap::new(),
+            font_formats: HashMap::new(),
             cover: None,
         };
         let mut total = 0;
@@ -59,11 +63,12 @@ impl Assets {
                     "application/vnd.ms-opentype"
                         | "application/x-font-ttf"
                         | "application/font-sfnt"
+                        | "application/font-woff"
                 );
             if !(flow || font || mime.starts_with("image/")) || out.urls.contains_key(&path) {
                 continue;
             }
-            let bytes = book.read_bytes_limited(&path, MEMBER_LIMIT)?;
+            let mut bytes = book.read_bytes_limited(&path, MEMBER_LIMIT)?;
             total += bytes.len();
             ensure!(total <= TOTAL_LIMIT, "AZW3 resources exceed the size limit");
             if flow {
@@ -73,7 +78,20 @@ impl Assets {
                 out.flows.push((path, media_type, bytes));
                 continue;
             }
+            let mut rewritten_font = false;
             let (record, media) = if font {
+                if !book.restore_font(&path, &mut bytes) {
+                    continue;
+                }
+                if bytes.starts_with(b"wOFF") {
+                    let limit = MEMBER_LIMIT.min(TOTAL_LIMIT - total + bytes.len());
+                    let Some(sfnt) = woff::unpack(&bytes, limit) else {
+                        continue;
+                    };
+                    total += sfnt.len().saturating_sub(bytes.len());
+                    bytes = sfnt;
+                    rewritten_font = true;
+                }
                 match bytes.get(..4) {
                     Some(b"OTTO") => (font_record(&bytes)?, "application/x-font-otf"),
                     Some(b"\0\x01\0\0" | b"true") => {
@@ -92,8 +110,12 @@ impl Assets {
                 out.cover = Some(out.resources.len() as u32);
             }
             let number = kf8::base32(out.resources.len() + 1, 4);
-            out.urls
-                .insert(path, format!("kindle:embed:{number}?mime={media}"));
+            let url = format!("kindle:embed:{number}?mime={media}");
+            if rewritten_font {
+                let format = if media == "application/x-font-otf" { "opentype" } else { "truetype" };
+                out.font_formats.insert(url.clone(), format);
+            }
+            out.urls.insert(path, url);
             out.resources.push(record);
         }
         Ok(out)
@@ -105,6 +127,12 @@ impl Assets {
         }
         let target = destination(base, href)?;
         self.urls.get(&target.path).cloned()
+    }
+
+    fn css_url(&self, base: &str, href: &str) -> Option<(String, Option<&'static str>)> {
+        let url = self.url(base, href)?;
+        let format = self.font_formats.get(&url).copied();
+        Some((url, format))
     }
 }
 
@@ -197,7 +225,7 @@ fn patches(
                     .filter(Node::is_text)
                     .filter_map(|node| node.text())
                     .collect::<String>();
-                let rewritten = css::rewrite(&value, &|href| assets.url(path, href));
+                let rewritten = css::rewrite(&value, &|href| assets.css_url(path, href));
                 if rewritten != value {
                     patches.push(Patch::text(range, xml_escape(&rewritten)));
                 }
@@ -229,7 +257,7 @@ fn patches(
                 | "marker-mid" | "marker-end"
                     if value.contains('(') =>
                 {
-                    Some(css::rewrite(value, &|href| assets.url(path, href)))
+                    Some(css::rewrite(value, &|href| assets.css_url(path, href)))
                 }
                 _ => None,
             };
@@ -390,28 +418,17 @@ pub(super) fn export(input: &Path, output: &Path) -> Result<String> {
     let raw_package = book.read_bytes_limited(&package_path, MEMBER_LIMIT)?;
     let package = crate::plain::decode(&raw_package)?;
     let package = parse_xml(&package).context("cannot read EPUB package for AZW3 export")?;
-    let paths: Vec<_> = book
-        .spine
-        .iter()
-        .map(|&i| &book.manifest[i])
-        .filter(|item| {
-            matches!(
-                item.media_type.as_str(),
-                "application/xhtml+xml" | "text/html" | "image/svg+xml" | ""
-            )
-        })
-        .map(|item| item.path.clone())
-        .collect();
+    let spine = reading_order(&book);
     ensure!(
-        !paths.is_empty(),
+        !spine.is_empty(),
         "EPUB has no readable documents for AZW3 export"
     );
-    ensure!(paths.len() <= u16::MAX as usize, "too many AZW3 chapters");
-    let pages = paths
+    ensure!(spine.len() <= u16::MAX as usize, "too many AZW3 chapters");
+    let pages = spine
         .iter()
-        .rev()
         .enumerate()
-        .map(|(i, path)| (path.clone(), paths.len() - 1 - i))
+        .rev()
+        .map(|(i, page)| (page.path.clone(), i))
         .collect();
     let cover = cover_id(&package)
         .and_then(|id| book.manifest.iter().find(|item| item.id == id))
@@ -434,9 +451,21 @@ pub(super) fn export(input: &Path, output: &Path) -> Result<String> {
     let mut print_pages = book.print_pages();
     let text_points = book.page_text_points(&print_pages);
     let mut packed = Packed::new(print_pages.is_empty());
-    for path in &paths {
-        let bytes = book.read_bytes_limited(path, MEMBER_LIMIT)?;
-        let source = crate::plain::decode(&bytes)?;
+    for (i, page) in spine.iter().enumerate() {
+        let path = &page.path;
+        let bytes;
+        let source = if page.raster {
+            let number = i + 1;
+            let url = assets.urls.get(path)
+                .with_context(|| format!("unsupported AZW3 spine image {path}"))?;
+            let url = xml_escape(url);
+            Cow::Owned(format!(
+                "<html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title>Page {number}</title></head><body><p style=\"text-align:center;margin:0\"><img src=\"{url}\" alt=\"Page {number}\" style=\"max-width:100%;height:auto\"/></p></body></html>"
+            ))
+        } else {
+            bytes = book.read_bytes_limited(path, MEMBER_LIMIT)?;
+            crate::plain::decode(&bytes)?
+        };
         let source = match text_points.get(path) {
             Some(points) => insert_page_anchors(&source, path, points, &mut print_pages),
             None => source,
@@ -476,7 +505,7 @@ pub(super) fn export(input: &Path, output: &Path) -> Result<String> {
     }
     if headings.is_empty() {
         for (n, chapter) in packed.chapters.iter().enumerate() {
-            let label = if paths.len() == 1 {
+            let label = if spine.len() == 1 {
                 title.clone()
             } else {
                 format!("Part {}", n + 1)
@@ -497,7 +526,7 @@ pub(super) fn export(input: &Path, output: &Path) -> Result<String> {
         if media == "text/css" {
             packed
                 .text
-                .push_str(&css::rewrite(&source, &|href| assets.url(path, href)));
+                .push_str(&css::rewrite(&source, &|href| assets.css_url(path, href)));
         } else {
             let document =
                 parse_xml(&source).with_context(|| format!("invalid EPUB SVG {path}"))?;
@@ -528,7 +557,7 @@ pub(super) fn export(input: &Path, output: &Path) -> Result<String> {
     )?;
     Ok(format!(
         "{} chapters, {} resources, {} styles or SVG flows",
-        paths.len(),
+        spine.len(),
         assets.resources.len(),
         assets.flows.len()
     ))

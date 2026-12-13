@@ -33,6 +33,7 @@ pub struct PublicationMetadata {
     pub publisher: Option<String>,
     pub description: Option<String>,
     pub subjects: Vec<String>,
+    pub page_progression: Option<&'static str>,
 }
 
 pub struct Publication {
