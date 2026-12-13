@@ -175,6 +175,8 @@ Bookconv matched the source typeface at **6/6 heading and code samples** across 
 
 On an authored EPUB with CSS font shorthand, Bookconv matched **13/13** source font selections through Markdown, including weight and stretch resets. Calibre 9.20.0 matched **1/13** on the same route. [Font shorthand comparison](bench/complex/markdown-inline-fonts/#font-shorthand)
 
+On an authored EPUB with different screen and print fonts, Bookconv matched **22/22** font selections across both media types through Markdown. Calibre 9.20.0 matched **3/22**. [Screen and print font audit](bench/complex/markdown-inline-fonts/#screen-and-print-typefaces)
+
 Bookconv and Calibre both passed all **23 static visibility cases** in a browser-checked EPUB → Markdown fixture. Bookconv also preserved the linked on-demand note. The Calibre export omitted its text and target. [Visibility audit](bench/complex/README.md#hidden-text-and-linked-notes-through-markdown)
 
 Bookconv preserved **97/97 definition lists** through EPUB → Markdown → EPUB. Calibre 9.20.0 preserved **0/97** on the same 12 books with its definition-list import extension enabled. [Definition-list fidelity audit](bench/complex/README.md#definition-lists-through-markdown)

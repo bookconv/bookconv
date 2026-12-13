@@ -483,6 +483,7 @@ pub fn convert(
     let front_sequence = |key| fm.get(key).map(Vec::as_slice).unwrap_or_default();
     let (font_css, font_files) = fonts::restore(
         base_dir, front_sequence("font-faces"), front_sequence("font-families"),
+        front_sequence("font-print-families"),
     );
     let file = File::create(out).with_context(|| format!("cannot create {}", out.display()))?;
     let mut zip = ZipWriter::new(file);

@@ -73,3 +73,36 @@ for run in candidate repeat; do
 done
 python3 -B bench/complex/markdown-fonts/audit_corpus.py "$bin" "$PRIOR_BOOKCONV" "$EPUBCHECK_JAR" corpus/complex/epub
 ```
+
+## Screen and print typefaces
+
+Bookconv preserves embedded face selection for simple CSS screen and print media types through EPUB → Markdown → EPUB. The authored EPUB uses nested `@media` rules, a conditional `@import`, linked and inline stylesheets, and a chapter that uses a custom typeface only in print. Two code samples test when the text inherits the chapter family and when it uses the reader's monospace face. The match count includes reader-default cases. [CSS media queries](https://www.w3.org/TR/mediaqueries-4/)
+
+Chrome 158.0.8127.108 matched **22/22** source font selections on each Bookconv pass. Calibre 9.20.0 matched **3/22**, and the previous Bookconv build matched **4/22**. Both rebuilt Bookconv EPUBs preserved all three font files byte for byte and passed EPUBCheck 5.4.0 with zero errors or warnings. Viewport, color scheme, and other media features remain outside the supported media-type rules. [Per-sample results](media.csv)
+
+All **47** complex corpus round trips matched the prior build after normalizing OPF timestamps. All **26** earlier font samples still matched on both Bookconv passes. [Corpus comparison](media-corpus.csv)
+
+Set `PRIOR_BOOKCONV` to a build of `b8f9512`. Use the same local validation tools as above.
+
+```sh
+cargo build --locked --release
+proof=target/proof-font-media
+bin=target/release/bookconv
+audit=bench/complex/markdown-inline-fonts/audit.py
+mkdir -p "$proof"/{candidate,repeat,calibre,baseline}
+
+python3 -B "$audit" fixture corpus/complex/epub/wasteland-otf.epub "$proof/media.epub" --media
+"$PRIOR_BOOKCONV" convert "$proof/media.epub" "$proof/baseline/media.md"
+"$PRIOR_BOOKCONV" convert "$proof/baseline/media.md" "$proof/baseline/media.epub"
+ebook-convert "$proof/media.epub" "$proof/calibre/media.txt" --txt-output-formatting markdown
+ebook-convert "$proof/calibre/media.txt" "$proof/calibre/media.epub" --formatting-type markdown --epub-version 3
+"$bin" convert "$proof/media.epub" "$proof/candidate/media.md"
+"$bin" convert "$proof/candidate/media.md" "$proof/candidate/media.epub"
+"$bin" convert "$proof/candidate/media.epub" "$proof/repeat/media.md"
+"$bin" convert "$proof/repeat/media.md" "$proof/repeat/media.epub"
+python3 -B "$audit" report "$proof" corpus/complex/epub media
+for run in candidate repeat; do
+  java -jar "$EPUBCHECK_JAR" "$proof/$run/media.epub"
+done
+python3 -B bench/complex/markdown-fonts/audit_corpus.py "$bin" "$PRIOR_BOOKCONV" "$EPUBCHECK_JAR" corpus/complex/epub
+```
