@@ -98,6 +98,18 @@ python3 -B bench/azw3-export/audit_roundtrip_resources.py INPUT.epub REBUILT.epu
 java -jar /path/to/epubcheck.jar REBUILT.epub
 ```
 
+### Complex AZW3 round trips
+
+The full comparison used 47 checksum-pinned complex source EPUBs, Bookconv `d7b014a`, Calibre 9.20.0, and EPUBCheck 5.4.0. Both converters used their usual AZW3 paths, with Calibre’s inline table of contents disabled. Calibre reimported with EPUB 3 selected and size-based splitting disabled. [Source corpus and licenses](../complex/manifest.csv) · [Per-file exits and diagnostics](complex-roundtrips.csv)
+
+| EPUB → AZW3 → EPUB | Bookconv | Calibre |
+| --- | ---: | ---: |
+| Round trips completed | 47/47 | 43/47 |
+| Rebuilt EPUBs with zero errors | 46/47 | 8/43 |
+| Rebuilt EPUBs with zero errors and warnings | 43/47 | 7/43 |
+
+Calibre failed with an empty-spine error on two raster-spine and two SVG-spine books. Bookconv converted all four, with one EPUBCheck error in the SVG-spine edition of *Sous le Vent*. An SVG processing instruction in that edition still points at the stylesheet’s original relative path after the exporter renames it. All ten right-to-left source EPUBs in the [page progression audit](../complex/README.md#kindle-page-progression) now pass on the Bookconv AZW3 route.
+
 ## Reproduce
 
 Restore the pinned EPUBs and build `mobitool` from the revision above. [Fidelity audit dependencies](../FIDELITY.md#reproduce)
