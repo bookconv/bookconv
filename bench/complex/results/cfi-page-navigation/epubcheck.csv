@@ -1,0 +1,4 @@
+converter,file,fatal,error,warning
+bookconv,georgia-cfi.epub,0,0,0
+baseline,georgia-cfi.epub,0,0,0
+calibre,georgia-cfi.epub,0,2,0
