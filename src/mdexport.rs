@@ -2,6 +2,7 @@
 //! internal links, anchors), and the element handlers layered over `htmd`.
 
 pub(crate) mod list_style;
+pub(crate) mod pagination;
 pub(crate) mod visibility;
 pub(crate) mod verse;
 pub(crate) mod writing;

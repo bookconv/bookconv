@@ -45,6 +45,10 @@ Bookconv exports Presentation MathML as native Word equations. The comparison co
 
 Bookconv preserved the right-to-left setting on 266 matching Word text blocks across two published EPUBs. The authored fixture also exercises lists, tables, inline direction, and overrides. [Results and reproduction](reading-direction/)
 
+### EPUB page breaks
+
+Bookconv preserved 108 CSS-forced heading starts across three published EPUBs as native Word page breaks. The audit also checks print rules, lists, tables, inline breaks, and odd- and even-page section starts. [Results and reproduction](pagination/)
+
 ### Native SVG artwork
 
 Bookconv embeds static SVG art as native Word drawings with PNG fallbacks. The comparison covers authored linked illustrations, inline SVG artwork, and two books with SVG pages in the spine. [Results and reproduction](vector/)

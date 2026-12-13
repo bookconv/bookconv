@@ -1,8 +1,8 @@
-//! Read the screen styles used by Word export.
+//! Read the styles used by Word export.
 
 use super::{Book, CHAPTER_LIMIT};
 use crate::epub::destination;
-use crate::mdexport::{list_style::Marker, visibility, Backgrounds};
+use crate::mdexport::{list_style::Marker, pagination::Break, visibility, Backgrounds};
 use roxmltree::Node;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -11,12 +11,28 @@ use std::sync::Arc;
 pub(super) struct PageStyles {
     backgrounds: Backgrounds,
     visibility: Vec<Arc<visibility::Sheet>>,
+    pagination: Vec<Arc<visibility::Sheet>>,
+    has_pagination: bool,
 }
 
 impl PageStyles {
-    fn apply(&mut self, background: &Backgrounds, sheet: &Arc<visibility::Sheet>) {
-        self.backgrounds.extend(background);
-        self.visibility.push(Arc::clone(sheet));
+    fn apply(&mut self, sheet: &Sheet, screen: bool, print: bool) {
+        if screen {
+            self.backgrounds.extend(&sheet.background);
+            self.visibility.push(Arc::clone(&sheet.screen));
+        }
+        if print {
+            self.has_pagination |= sheet.print.sets_pagination();
+            self.pagination.push(Arc::clone(&sheet.print));
+        }
+    }
+
+    pub(super) fn page_breaks(&self, node: Node<'_, '_>, block: bool) -> [Option<Break>; 2] {
+        if self.has_pagination || node.attribute("style").is_some() {
+            visibility::page_breaks(node, self.pagination.iter().map(Arc::as_ref), block)
+        } else {
+            [None; 2]
+        }
     }
 
     pub(super) fn marker(&self, node: Node<'_, '_>) -> Option<Marker> {
@@ -71,18 +87,23 @@ fn only_span<'a, 'input>(node: Node<'a, 'input>) -> Option<Node<'a, 'input>> {
     only_child(node).filter(|child| child.has_tag_name("span"))
 }
 
-type Sheet = (Backgrounds, Arc<visibility::Sheet>);
+struct Sheet {
+    background: Backgrounds,
+    screen: Arc<visibility::Sheet>,
+    print: Arc<visibility::Sheet>,
+}
 
 fn stylesheet(css: &str, path: &str) -> Sheet {
     let mut background = Backgrounds::default();
     background.add_css(css, path);
-    (
+    Sheet {
         background,
-        Arc::new(visibility::Sheet::parse_with_markers(
+        screen: Arc::new(visibility::Sheet::parse_with_markers(
             css,
             css.to_ascii_lowercase().contains("list-style"),
         )),
-    )
+        print: Arc::new(visibility::Sheet::parse_pagination(css)),
+    }
 }
 
 pub(super) struct Stylesheets {
@@ -105,7 +126,7 @@ impl Stylesheets {
 
     pub(super) fn page(&mut self, root: Node<'_, '_>, path: &str, book: &mut Book) -> PageStyles {
         let mut result = PageStyles::default();
-        if !root.descendants().any(|node| {
+        let use_screen = root.descendants().any(|node| {
             matches!(node.tag_name().name(), "ol" | "ul")
                 || node.has_tag_name("span")
                     && node
@@ -116,21 +137,24 @@ impl Stylesheets {
                         .and_then(|text| text.text())
                         .and_then(|text| crate::plain::isolated_initial(text.trim()))
                         .is_some()
-        }) {
-            return result;
-        }
+        });
         let Some(head) = root.children().find(|node| node.has_tag_name("head")) else {
             return result;
         };
-        for node in head.children().filter(|node| {
-            !node.has_attribute("disabled")
-                && node.attribute("media").is_none_or(visibility::screen_media)
-        }) {
+        for node in head
+            .children()
+            .filter(|node| !node.has_attribute("disabled"))
+        {
+            let media = node.attribute("media");
+            let screen = use_screen && media.is_none_or(visibility::screen_media);
+            let print = media.is_none_or(visibility::print_media);
+            if !screen && !print {
+                continue;
+            }
             match node.tag_name().name() {
                 "style" => {
                     if let Some(css) = node.text() {
-                        let (background, sheet) = stylesheet(css, path);
-                        result.apply(&background, &sheet);
+                        result.apply(&stylesheet(css, path), screen, print);
                     }
                 }
                 "link"
@@ -150,8 +174,8 @@ impl Stylesheets {
                         let css = crate::plain::decode(&bytes).ok()?;
                         Some(stylesheet(&css, path))
                     });
-                    if let Some((background, sheet)) = sheet {
-                        result.apply(background, sheet);
+                    if let Some(sheet) = sheet {
+                        result.apply(sheet, screen, print);
                     }
                 }
                 _ => {}

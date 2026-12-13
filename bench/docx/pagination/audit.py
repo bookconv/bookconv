@@ -71,9 +71,10 @@ def check_bookconv_markup(path):
     assert classes["bookconv-page-even"].text == "EvenStart"
     assert "break-before:recto" in css and "break-before:verso" in css
     assert any(n.get("class") == "bookconv-page-before" for n in body.iterfind(".//{*}tr"))
-    linked = body.find(".//{*}a/{*}strong/{*}span[@class='bookconv-page-inline']")
-    assert linked is not None
-    assert linked.tail == "ManualAfter"
+    linked = next(n for n in body.iterfind(".//{*}a")
+                  if n.find(".//{*}span[@class='bookconv-page-inline']") is not None)
+    assert "".join(linked.itertext()) == "ManualBeforeManualAfter"
+    assert "".join(text for n in linked.findall("{*}strong") for text in n.itertext()) == "ManualBeforeManualAfter"
 
 
 def check_parity(path):

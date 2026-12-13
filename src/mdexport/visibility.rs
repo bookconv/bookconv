@@ -1,6 +1,6 @@
 //! Apply static visibility and verse layout before Markdown export.
 
-use super::{list_style, verse, writing};
+use super::{list_style, pagination, verse, writing};
 
 use cssparser::{
     parse_important, AtRuleParser, CowRcStr, DeclarationParser, ParseError, Parser, ParserInput,
@@ -13,6 +13,7 @@ use std::collections::HashMap;
 #[derive(Clone, Copy)]
 struct Display {
     hidden: bool,
+    block: bool,
     important: bool,
 }
 
@@ -68,6 +69,21 @@ impl<'i> DeclarationParser<'i> for Declarations {
         }
         Ok(Display {
             hidden,
+            block: matches!(
+                value.to_ascii_lowercase().as_str(),
+                "block"
+                    | "flow-root"
+                    | "list-item"
+                    | "flex"
+                    | "grid"
+                    | "table"
+                    | "table-row"
+                    | "table-row-group"
+                    | "table-header-group"
+                    | "table-footer-group"
+                    | "table-cell"
+                    | "table-caption"
+            ),
             important: input.try_parse(parse_important).is_ok(),
         })
     }
@@ -282,6 +298,7 @@ struct Rule {
     verse_layout: std::sync::Arc<str>,
     writing: writing::Declarations,
     list_marker: Option<(list_style::Marker, bool)>,
+    pagination: pagination::Declarations,
 }
 
 pub(crate) struct Sheet(Vec<Rule>);
@@ -294,10 +311,19 @@ pub(crate) fn screen_media(media: &str) -> bool {
             .any(|value| value.eq_ignore_ascii_case("all") || value.eq_ignore_ascii_case("screen"))
 }
 
+pub(crate) fn print_media(media: &str) -> bool {
+    media.trim().is_empty()
+        || media
+            .split(',')
+            .map(str::trim)
+            .any(|value| value.eq_ignore_ascii_case("all") || value.eq_ignore_ascii_case("print"))
+}
+
 struct SheetParser {
     depth: u8,
     writing: bool,
     list_markers: bool,
+    paginated: bool,
 }
 
 impl<'i> AtRuleParser<'i> for SheetParser {
@@ -312,7 +338,14 @@ impl<'i> AtRuleParser<'i> for SheetParser {
     ) -> Result<(), ParseError<'i, ()>> {
         let start = input.position();
         while input.next().is_ok() {}
-        if self.depth < 8 && name.eq_ignore_ascii_case("media") && screen_media(input.slice_from(start))
+        let media = input.slice_from(start);
+        if self.depth < 8
+            && name.eq_ignore_ascii_case("media")
+            && if self.paginated {
+                print_media(media)
+            } else {
+                screen_media(media)
+            }
         {
             Ok(())
         } else {
@@ -358,7 +391,11 @@ impl<'i> QualifiedRuleParser<'i> for SheetParser {
         let start = input.state();
         let display = display(input);
         input.reset(&start);
-        let verse_layout: std::sync::Arc<str> = verse::layout(input).into();
+        let verse_layout: std::sync::Arc<str> = if self.paginated {
+            "".into()
+        } else {
+            verse::layout(input).into()
+        };
         let writing = if self.writing {
             input.reset(&start);
             writing::declarations(input)
@@ -371,7 +408,13 @@ impl<'i> QualifiedRuleParser<'i> for SheetParser {
         } else {
             None
         };
+        let pagination = if self.paginated {
+            pagination::declarations(input)
+        } else {
+            [None; 2]
+        };
         if display.is_none()
+            && pagination.iter().all(Option::is_none)
             && verse_layout.is_empty()
             && writing.is_empty()
             && list_marker.is_none()
@@ -386,6 +429,7 @@ impl<'i> QualifiedRuleParser<'i> for SheetParser {
                 verse_layout: verse_layout.clone(),
                 writing,
                 list_marker,
+                pagination,
             })
             .collect())
     }
@@ -407,11 +451,26 @@ impl Sheet {
     }
 
     pub(crate) fn parse_with_markers(css: &str, list_markers: bool) -> Self {
+        Self::parse_rules(css, list_markers, false)
+    }
+
+    pub(crate) fn sets_pagination(&self) -> bool {
+        self.0
+            .iter()
+            .any(|rule| rule.pagination.iter().any(Option::is_some))
+    }
+
+    pub(crate) fn parse_pagination(css: &str) -> Self {
+        Self::parse_rules(css, false, true)
+    }
+
+    fn parse_rules(css: &str, list_markers: bool, paginated: bool) -> Self {
         let mut input = ParserInput::new(css);
         let mut parser = SheetParser {
             depth: 0,
-            writing: writing::might_contain(css),
+            writing: !paginated && writing::might_contain(css),
             list_markers,
+            paginated,
         };
         Self(
             StyleSheetParser::new(&mut Parser::new(&mut input), &mut parser)
@@ -420,6 +479,63 @@ impl Sheet {
                 .collect(),
         )
     }
+}
+
+pub(crate) fn page_breaks<'a>(
+    node: Node<'_, '_>,
+    sheets: impl Iterator<Item = &'a Sheet>,
+    block: bool,
+) -> [Option<pagination::Break>; 2] {
+    let mut edges = [None; 2];
+    let mut display = None;
+    for rule in sheets.flat_map(|sheet| &sheet.0) {
+        if !rule
+            .selector
+            .matches(node, rule.selector.compounds.len() - 1, &mut 256)
+        {
+            continue;
+        }
+        let specificity = rule.selector.specificity;
+        for (index, declaration) in rule.pagination.iter().copied().enumerate() {
+            if let Some((value, important)) = declaration {
+                let rank = (important, false, specificity);
+                if edges[index].is_none_or(|(old_rank, _)| rank >= old_rank) {
+                    edges[index] = Some((rank, value));
+                }
+            }
+        }
+        if let Some(value) = rule.display {
+            let rank = (value.important, false, specificity);
+            if display.is_none_or(|(old_rank, _)| rank >= old_rank) {
+                display = Some((rank, value));
+            }
+        }
+    }
+    if let Some(css) = node.attribute("style") {
+        let mut input = ParserInput::new(css);
+        let mut input = Parser::new(&mut input);
+        let start = input.state();
+        for (index, declaration) in pagination::declarations(&mut input).into_iter().enumerate() {
+            if let Some((value, important)) = declaration {
+                let rank = (important, true, [0; 3]);
+                if edges[index].is_none_or(|(old_rank, _)| rank >= old_rank) {
+                    edges[index] = Some((rank, value));
+                }
+            }
+        }
+        input.reset(&start);
+        if let Some(value) = self::display(&mut input) {
+            let rank = (value.important, true, [0; 3]);
+            if display.is_none_or(|(old_rank, _)| rank >= old_rank) {
+                display = Some((rank, value));
+            }
+        }
+    }
+    if display.is_some_and(|(_, value)| value.hidden || !value.block) || !block && display.is_none()
+    {
+        return [None; 2];
+    }
+    edges.map(|edge| edge.and_then(|(_, value)| value))
 }
 
 pub(crate) fn list_marker<'a>(

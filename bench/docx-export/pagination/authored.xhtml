@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<html xmlns="http://www.w3.org/1999/xhtml" lang="en" xml:lang="en">
+<head>
+<title>Forced page starts</title>
+<style>
+h2.chapter { page-break-before: always }
+h2.reset { break-before: auto }
+#override { break-before: page !important }
+.after { page-break-after: always }
+.row { page-break-before: always }
+.inline { display: block; break-after: page }
+@media print { .print { break-before: page } }
+@media screen { .print { break-before: auto } .screen-only { break-before: page } }
+.recto { break-before: recto }
+.verso { break-before: verso }
+</style>
+</head>
+<body>
+<p>FirstMarker</p>
+<h2 class="chapter">ChapterStart</h2>
+<h2 class="chapter reset">ResetStays</h2>
+<h2 id="override" style="break-before: auto">ImportanceWins</h2>
+<p class="after">BreakAfter</p>
+<section><p>FollowingBlock</p></section>
+<p class="print">PrintBreak</p>
+<p class="screen-only">ScreenStays</p>
+<p style="page-break-before: always">InlineCssBefore</p>
+<p><a href="https://example.org/">InlineBefore<span class="inline"></span>InlineAfter</a></p>
+<ol><li>FirstItem</li><li style="break-before: page">ListStart</li></ol>
+<table style="break-before: page">
+<tr><td>TableStart</td></tr>
+<tr class="row"><td>RowStart</td></tr>
+</table>
+<p class="recto">RectoStart</p>
+<p class="verso">VersoStart</p>
+</body>
+</html>

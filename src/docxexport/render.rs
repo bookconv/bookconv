@@ -2,7 +2,7 @@ use super::notes::{self, Kind, Reference};
 use super::styles::{PageStyles, Stylesheets};
 use super::{anchor, body, Content, Export, Page, SVG};
 use crate::epub::{destination, parse_xml, Destination};
-use crate::mdexport::list_style::Marker;
+use crate::mdexport::{list_style::Marker, pagination::Break};
 use crate::util::{text_direction, xml_escape};
 use anyhow::{ensure, Context, Result};
 use roxmltree::Node;
@@ -197,6 +197,12 @@ impl Paragraph {
         self.started = false;
     }
 
+    fn page_break(&mut self) {
+        self.runs.push_str(r#"<w:r><w:br w:type="page"/></w:r>"#);
+        self.pending_space = false;
+        self.started = false;
+    }
+
     fn flush(&mut self, out: &mut String, empty: bool) {
         if self.runs.is_empty() && !empty && self.number.is_none() {
             return;
@@ -280,11 +286,67 @@ struct Renderer<'a, 'b> {
     path: &'a str,
     styles: PageStyles,
     in_note: bool,
+    table_depth: usize,
+    pending_break: Option<Break>,
+    section_start: Option<&'static str>,
+    has_content: bool,
+    right_to_left_pages: bool,
     references: HashMap<Destination, Vec<Reference>>,
     next_note_id: usize,
 }
 
+fn section_properties(out: &mut String, start: Option<&str>) {
+    out.push_str("<w:sectPr>");
+    if let Some(start) = start {
+        write!(out, r#"<w:type w:val="{start}"/>"#).unwrap();
+    }
+    out.push_str(r#"<w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720" w:gutter="0"/></w:sectPr>"#);
+}
+
 impl Renderer<'_, '_> {
+    fn queue_break(&mut self, kind: Option<Break>) {
+        let Some(kind) = kind else { return };
+        // At adjoining boundaries a side-specific break takes precedence.
+        if kind == Break::Page && self.pending_break.is_some() {
+            return;
+        }
+        self.pending_break = Some(match kind {
+            Break::Left if self.right_to_left_pages => Break::Recto,
+            Break::Right if self.right_to_left_pages => Break::Verso,
+            Break::Left => Break::Verso,
+            Break::Right => Break::Recto,
+            other => other,
+        });
+    }
+
+    fn start_section(&mut self, out: &mut String) {
+        let start = match self.pending_break {
+            Some(Break::Recto) => "oddPage",
+            Some(Break::Verso) => "evenPage",
+            _ => return,
+        };
+        self.pending_break = None;
+        if !self.has_content && start == "oddPage" {
+            return;
+        }
+        out.push_str("<w:p><w:pPr>");
+        section_properties(out, self.section_start.replace(start));
+        out.push_str("</w:pPr></w:p>");
+    }
+
+    fn flush(&mut self, p: &mut Paragraph, out: &mut String, empty: bool) {
+        let content = empty || p.started || p.number.is_some() || p.runs.contains("<w:r");
+        if !self.in_note && content {
+            if self.table_depth == 0 {
+                self.start_section(out);
+            }
+            let page = self.pending_break.take().is_some();
+            p.page_break_before |= page && self.has_content;
+            self.has_content = true;
+        }
+        p.flush(out, empty);
+    }
+
     fn mark(&mut self, fragment: &str, p: &mut Paragraph) {
         let key = Destination {
             path: self.path.to_owned(),
@@ -586,6 +648,21 @@ impl Renderer<'_, '_> {
             return Ok(());
         }
         let name = tag(node);
+        let block =
+            is_block(name) || matches!(name, "html" | "body" | "ul" | "ol" | "table" | "dl");
+        let pagination = if self.in_note {
+            [None; 2]
+        } else {
+            self.styles.page_breaks(node, block)
+        };
+        if pagination[0].is_some() {
+            if block {
+                self.flush(p, out, false);
+                self.queue_break(pagination[0]);
+            } else {
+                p.page_break();
+            }
+        }
         let explicit_direction = direction(node);
         let parent_font = font;
         let mut font = parent_font.with_tag(name);
@@ -661,20 +738,20 @@ impl Renderer<'_, '_> {
                 }
             }
             "ul" | "ol" => {
-                p.flush(out, false);
+                self.flush(p, out, false);
                 self.anchor(node, p);
-                p.flush(out, false);
+                self.flush(p, out, false);
                 self.list(node, out, font, depth)?;
             }
             "table" => {
-                p.flush(out, false);
+                self.flush(p, out, false);
                 self.anchor(node, p);
-                p.flush(out, false);
+                self.flush(p, out, false);
                 self.table(node, out, font, depth)?;
             }
             _ if is_block(name) => {
                 let number = if p.started { None } else { p.number.take() };
-                p.flush(out, false);
+                self.flush(p, out, false);
                 let mut block = Paragraph {
                     style: paragraph_style(name),
                     number,
@@ -688,7 +765,7 @@ impl Renderer<'_, '_> {
                 for child in node.children() {
                     self.walk(child, &mut block, out, font, depth)?;
                 }
-                block.flush(out, name == "hr");
+                self.flush(&mut block, out, name == "hr");
             }
             _ => {
                 self.anchor(node, p);
@@ -703,6 +780,14 @@ impl Renderer<'_, '_> {
             p.runs
                 .insert_str(from, &format!(r#"<w:{element} w:val="{value}">"#));
             write!(p.runs, "</w:{element}>").unwrap();
+        }
+        if pagination[1].is_some() {
+            if block {
+                self.flush(p, out, false);
+                self.queue_break(pagination[1]);
+            } else {
+                p.page_break();
+            }
         }
         Ok(())
     }
@@ -738,6 +823,12 @@ impl Renderer<'_, '_> {
         let mut previous = marker;
         let mut number = None;
         for child in items {
+            let breaks = if self.in_note {
+                [None; 2]
+            } else {
+                self.styles.page_breaks(child, true)
+            };
+            self.queue_break(breaks[0]);
             if let Some(value) = ordered
                 .then(|| child.attribute("value")?.trim().parse::<i32>().ok())
                 .flatten()
@@ -780,7 +871,8 @@ impl Renderer<'_, '_> {
             for desc in child.children() {
                 self.walk(desc, &mut paragraph, out, font, depth + 1)?;
             }
-            paragraph.flush(out, false);
+            self.flush(&mut paragraph, out, false);
+            self.queue_break(breaks[1]);
         }
         Ok(())
     }
@@ -809,7 +901,7 @@ impl Renderer<'_, '_> {
             for child in caption.children() {
                 self.walk(child, &mut paragraph, out, font, depth)?;
             }
-            paragraph.flush(out, false);
+            self.flush(&mut paragraph, out, false);
         }
         let rows: Vec<_> = node
             .descendants()
@@ -822,12 +914,22 @@ impl Renderer<'_, '_> {
         if rows.is_empty() {
             return Ok(());
         }
+        if self.table_depth == 0 && !self.in_note {
+            self.start_section(out);
+        }
+        self.table_depth += 1;
         let mut xml = String::new();
         let mut columns = 0;
         // Track each continuing merge by its first grid column.
         let mut merges: Vec<Option<(usize, usize)>> = vec![None; 256];
         for (row_index, row) in rows.iter().copied().enumerate() {
             let group = row.parent().unwrap();
+            let breaks = if self.in_note {
+                [None; 2]
+            } else {
+                self.styles.page_breaks(row, true)
+            };
+            self.queue_break(breaks[0]);
             let row_rtl = direction(row)
                 .or_else(|| (group != node).then(|| direction(group)).flatten())
                 .unwrap_or(font.right_to_left);
@@ -855,7 +957,7 @@ impl Renderer<'_, '_> {
             while column < merges.len() {
                 if let Some((width, count)) = merges[column] {
                     cell_start(&mut xml, width, Some("continue"));
-                    row_marks.flush(&mut xml, true);
+                    self.flush(&mut row_marks, &mut xml, true);
                     xml.push_str("</w:tc>");
                     merges[column] = (count > 1).then(|| (width, count - 1));
                     column += width;
@@ -895,7 +997,7 @@ impl Renderer<'_, '_> {
                         self.walk(child, &mut paragraph, &mut xml, cell_font, depth)?;
                     }
                     let need_paragraph = xml.len() == from || xml.ends_with("</w:tbl>");
-                    paragraph.flush(&mut xml, need_paragraph);
+                    self.flush(&mut paragraph, &mut xml, need_paragraph);
                     xml.push_str("</w:tc>");
                     column += free;
                 } else if merges[column..].iter().any(Option::is_some) {
@@ -912,13 +1014,15 @@ impl Renderer<'_, '_> {
             );
             if first {
                 xml.push_str("<w:tc>");
-                row_marks.flush(&mut xml, true);
+                self.flush(&mut row_marks, &mut xml, true);
                 xml.push_str("</w:tc>");
                 column = 1;
             }
             columns = columns.max(column);
             xml.push_str("</w:tr>");
+            self.queue_break(breaks[1]);
         }
+        self.table_depth -= 1;
         out.push_str(r#"<w:tbl><w:tblPr><w:tblStyle w:val="TableGrid"/>"#);
         if font.right_to_left {
             out.push_str("<w:bidiVisual/>");
@@ -1155,6 +1259,11 @@ pub(super) fn document(pages: &[Page], export: &mut Export<'_>) -> Result<Docume
         path: "",
         styles: PageStyles::default(),
         in_note: false,
+        table_depth: 0,
+        pending_break: None,
+        section_start: None,
+        has_content: false,
+        right_to_left_pages: false,
         references: HashMap::new(),
         next_note_id: 1,
     };
@@ -1177,6 +1286,11 @@ pub(super) fn document(pages: &[Page], export: &mut Export<'_>) -> Result<Docume
                     ..Font::default()
                 };
                 paragraph.right_to_left = font.right_to_left;
+                renderer.right_to_left_pages = renderer
+                    .export
+                    .book
+                    .page_progression
+                    .map_or(font.right_to_left, |direction| direction == "rtl");
                 let svg_page = root.has_tag_name((SVG, "svg"));
                 if svg_page {
                     paragraph.page_break_before = index > 0;
@@ -1197,13 +1311,14 @@ pub(super) fn document(pages: &[Page], export: &mut Export<'_>) -> Result<Docume
                 previous_image = true;
             }
         }
-        paragraph.flush(&mut out, false);
+        renderer.flush(&mut paragraph, &mut out, false);
         ensure!(
             out.len() <= 256 << 20,
             "DOCX document markup exceeds the size limit"
         );
     }
-    out.push_str(r#"<w:sectPr><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720" w:gutter="0"/></w:sectPr></w:body></w:document>"#);
+    section_properties(&mut out, renderer.section_start);
+    out.push_str("</w:body></w:document>");
     let mut notes = Vec::new();
     let mut note_bytes = 0usize;
     let mut paths: HashSet<_> = renderer
