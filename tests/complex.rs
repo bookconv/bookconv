@@ -352,3 +352,52 @@ fn mathml_and_ruby_round_trip_with_literal_annotation_text() {
     assert_eq!(ruby.children().filter(|n| n.has_tag_name("rp")).count(), 2);
     assert!(opf.contains("href=\"ch0002.xhtml\" media-type=\"application/xhtml+xml\" properties=\"mathml\""));
 }
+
+#[test]
+fn definition_lists_keep_their_groups_and_link_targets() {
+    let dir = tempfile::tempdir().unwrap();
+    let epub = dir.path().join("glossary.epub");
+    let start = page(r##"<h1>Start</h1><p><a href="glossary.xhtml#term">Term</a>
+and <a href="glossary.xhtml#detail">details</a>.</p>"##);
+    let glossary = page(r##"<h1>Glossary</h1><dl epub:type="glossary">
+<div><dt id="term"><dfn>Alpha</dfn></dt><dt>Α</dt>
+<dd id="detail"><p>First * literal [example].<br/>Next line.</p>
+<p><img src="img/dot.png" alt="Dot"/></p>
+<dl><dt>Nested term</dt><dd>Nested definition</dd></dl></dd>
+<dd><p>Another definition with an <a href="#term">internal link</a>.</p></dd></div>
+<div><dt>Beta</dt><dd>Second term.</dd></div></dl>"##);
+    write_epub(&epub, &[
+        ("start.xhtml", "application/xhtml+xml", start.as_bytes()),
+        ("glossary.xhtml", "application/xhtml+xml", glossary.as_bytes()),
+        ("img/dot.png", "image/png", PNG),
+    ]);
+    let md = dir.path().join("glossary.md");
+    convert_file(&epub, &md, &Options::default()).unwrap();
+    let text = std::fs::read_to_string(&md).unwrap();
+    assert!(text.contains("<dt id=\"term\"><dfn>Alpha</dfn></dt>"), "{text}");
+    let rebuilt = dir.path().join("rebuilt.epub");
+    convert_file(&md, &rebuilt, &Options::default()).unwrap();
+    let (pages, _) = read_epub(&rebuilt);
+    assert_sound(&pages);
+    assert!(pages[0].1.contains("href=\"ch0002.xhtml#term\""));
+    assert!(pages[0].1.contains("href=\"ch0002.xhtml#detail\""));
+    let options = roxmltree::ParsingOptions { allow_dtd: true, ..Default::default() };
+    let doc = roxmltree::Document::parse_with_options(&pages[1].1, options).unwrap();
+    let lists: Vec<_> = doc.descendants().filter(|node| node.has_tag_name("dl")).collect();
+    assert_eq!(lists.len(), 2);
+    assert_eq!(lists[0].attribute(("http://www.idpf.org/2007/ops", "type")), Some("glossary"));
+    let groups: Vec<_> = lists[0].children().filter(|node| node.is_element()).collect();
+    assert_eq!(groups.len(), 2);
+    assert!(groups.iter().all(|node| node.has_tag_name("div")));
+    let entries: Vec<_> = groups[0].children().filter(|node| node.is_element()).collect();
+    assert_eq!(entries.iter().map(|node| node.tag_name().name()).collect::<Vec<_>>(), ["dt", "dt", "dd", "dd"]);
+    assert_eq!(entries[2].attribute("id"), Some("detail"));
+    assert_eq!(entries[2].first_element_child().unwrap().text(), Some("First * literal [example]."));
+    assert!(entries[2].descendants().any(|node| node.has_tag_name("img")
+        && node.attribute("src") == Some("images/img0001.png")));
+    assert!(entries[2].children().any(|node| node == lists[1]));
+    let mut archive = zip::ZipArchive::new(std::fs::File::open(rebuilt).unwrap()).unwrap();
+    let mut data = Vec::new();
+    archive.by_name("OEBPS/images/img0001.png").unwrap().read_to_end(&mut data).unwrap();
+    assert_eq!(data, PNG);
+}

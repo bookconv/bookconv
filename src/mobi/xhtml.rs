@@ -573,7 +573,10 @@ pub(crate) fn serialize_body(body: &Handle, capacity: usize, preserve_paths: boo
                             an
                         };
                         // Namespace declarations from the book would change what the page means.
-                        if !valid_name(an) || an.starts_with("xmlns") || !names.insert(an.to_string()) {
+                        if (!valid_name(an) && !(preserve_paths && an == "epub:type"))
+                            || an.starts_with("xmlns")
+                            || !names.insert(an.to_string())
+                        {
                             continue;
                         }
                         let mut value = a.value.to_string();
@@ -613,6 +616,9 @@ pub(crate) fn serialize_body(body: &Handle, capacity: usize, preserve_paths: boo
                         }
                     }
                     let new_tag = open_tag(&mut out, tag, &node, &list, preserve_paths);
+                    if list.iter().any(|(name, _)| name == "epub:type") {
+                        out.push_str(r#" xmlns:epub="http://www.idpf.org/2007/ops""#);
+                    }
                     if parent_mathml && name.ns == ns!(html) {
                         out.push_str(r#" xmlns="http://www.w3.org/1999/xhtml""#);
                     }

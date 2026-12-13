@@ -299,6 +299,9 @@ fn needs_end_tag(name: &str) -> bool {
                 | "td"
                 | "th"
                 | "li"
+                | "dl"
+                | "dt"
+                | "dd"
                 | "sup"
                 | "sub"
                 | "small"
@@ -518,16 +521,16 @@ impl Prep {
         let mut out = String::with_capacity(body.len() + body.len() / 16);
         let mut last = 0;
         let mut in_heading = false;
-        let mut annotation_depth = 0usize;
+        let mut raw_html_depth = 0usize;
         for m in self.tag.captures_iter(body) {
             let whole = m.get(0).unwrap();
             out.push_str(&body[last..whole.start()]);
             last = whole.end();
             let name = m[2].to_ascii_lowercase();
-            let annotation = matches!(name.as_str(), "math" | "ruby");
+            let raw_html = matches!(name.as_str(), "math" | "ruby" | "dl");
             if &m[1] == "/" {
-                if annotation {
-                    annotation_depth = annotation_depth.saturating_sub(1);
+                if raw_html {
+                    raw_html_depth = raw_html_depth.saturating_sub(1);
                 }
                 if is_heading(&name) {
                     in_heading = false;
@@ -540,8 +543,8 @@ impl Prep {
             }
             let rest = m.get(3).unwrap();
             let self_closing = rest.as_str().trim_end().ends_with('/');
-            if annotation && !self_closing {
-                annotation_depth += 1;
+            if raw_html && !self_closing {
+                raw_html_depth += 1;
             }
             if is_heading(&name) {
                 in_heading = !self_closing;
@@ -600,9 +603,9 @@ impl Prep {
                     }
                     (_, "id") | ("a", "name") => {
                         if let Some(i) = links.slug(path, &unescape_attr(value)) {
-                            if key == "id" && (table_shell(&name) || annotation || annotation_depth > 0) {
+                            if key == "id" && (table_shell(&name) || raw_html || raw_html_depth > 0) {
                                 // A placeholder could become invalid text or markup inside
-                                // a table shell or annotation. Keep its ID on the element.
+                                // a raw HTML block. Keep its ID on the element.
                                 edits.push((span.0, span.1, links.names[i].clone()));
                             } else if !anchors.contains(&i) {
                                 anchors.push(i);
@@ -1293,7 +1296,7 @@ fn annotation_handler(_: &dyn Handlers, element: &Element) -> Option<HandlerResu
     Some(escaped.into_owned().into())
 }
 
-fn html_table(node: &Node<'_>) -> HandlerResult {
+fn html_block(node: &Node<'_>) -> HandlerResult {
     // Keep the entire block on one Markdown line. A blank line inside HTML
     // would restart Markdown parsing. References retain literal breaks in pre.
     let html = node.html().replace('\r', "&#13;").replace('\n', "&#10;");
@@ -1309,12 +1312,12 @@ fn table_handler(handlers: &dyn Handlers, element: &Element) -> Option<HandlerRe
     let mut structure = TableStructure::default();
     inspect_table(node, &mut structure);
     if structure.html || (structure.headers && structure.blocks) {
-        return Some(html_table(node));
+        return Some(html_block(node));
     }
     let mut rows = Vec::new();
     if has_heading(node) || !collect_rows(handlers, node, element.context, &mut rows) {
         return Some(if structure.headers {
-            html_table(node)
+            html_block(node)
         } else {
             unwrapped_table(handlers, element)
         });
@@ -1326,13 +1329,13 @@ fn table_handler(handlers: &dyn Handlers, element: &Element) -> Option<HandlerRe
     let layout = big > 0 && (rows.len() <= 4 || big * 10 > cells);
     if rows.len() < 2 || columns < 2 || layout {
         return Some(if structure.headers {
-            html_table(node)
+            html_block(node)
         } else {
             unwrapped_table(handlers, element)
         });
     }
     if !rows[0].header || rows.iter().any(|row| row.cells.len() != columns) {
-        return Some(html_table(node));
+        return Some(html_block(node));
     }
     let header = rows.remove(0).cells;
     let mut out = String::from("\n\n");
@@ -1352,22 +1355,6 @@ fn table_handler(handlers: &dyn Handlers, element: &Element) -> Option<HandlerRe
     }
     out.push('\n');
     Some(out.into())
-}
-
-/// A definition list: each term starts a paragraph and its description
-/// follows on the same one (Gutenberg sets footnotes this way).
-fn dl_handler(handlers: &dyn Handlers, element: &Element) -> Option<HandlerResult> {
-    let content = handlers.walk_children_content(element.node, element.context);
-    let content = content.trim();
-    if content.is_empty() {
-        return Some("".into());
-    }
-    Some(if element.tag == "dt" {
-        format!("\n\n{}", escape_block_start(content))
-    } else {
-        format!(" {content}\n\n")
-    }
-    .into())
 }
 
 /// HTML parsers recognize MathML by its local names. Use the XML namespace
@@ -1479,7 +1466,9 @@ pub fn converter(styles: Arc<Styles>) -> HtmlToMarkdown {
             bare_pre_as_code_block: true,
             ..Default::default()
         })
-        .add_handler(vec!["dt", "dd"], dl_handler)
+        .add_handler(vec!["dl"], |_: &dyn Handlers, element: &Element| {
+            Some(html_block(element.node))
+        })
         .add_handler(vec!["i", "em", "b", "strong"], emphasis_handler)
         .add_handler(
             vec!["span"],
@@ -1759,9 +1748,9 @@ mod tests {
     }
 
     #[test]
-    fn definition_list_entries_are_separate_paragraphs() {
+    fn definition_list_entries_keep_their_tags() {
         let md = convert("<dl><dt>1.</dt><dd>II. 11.</dd><dt>2.</dt><dd>Herod. I. 65.</dd></dl>");
-        assert_eq!(md, "1\\. II. 11.\n\n2\\. Herod. I. 65.");
+        assert_eq!(md, "<dl><dt>1.</dt><dd>II. 11.</dd><dt>2.</dt><dd>Herod. I. 65.</dd></dl>");
     }
 
     #[test]
