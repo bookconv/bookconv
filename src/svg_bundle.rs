@@ -3,6 +3,7 @@
 use crate::epub::destination;
 use crate::util::{raster_type, xml_escape};
 use base64::{engine::general_purpose::STANDARD, Engine};
+use std::borrow::Cow;
 use std::fmt::Write;
 use std::ops::Range;
 
@@ -69,12 +70,27 @@ fn inline_css(
     })
 }
 
+struct Style {
+    css: String,
+    path: String,
+    media: Option<String>,
+}
+
 /// Only loads referenced, manifest-listed files via `read`. Raster images and
 /// ordinary fonts can be embedded in an SVG used as a Markdown image, including
 /// in viewers that limit external resource loads inside images.
 pub(crate) fn embed(
     bytes: Vec<u8>,
     path: &str,
+    read: impl FnMut(&str, usize) -> Option<Vec<u8>>,
+) -> Vec<u8> {
+    embed_with_styles(bytes, path, &[], read)
+}
+
+fn embed_with_styles(
+    bytes: Vec<u8>,
+    path: &str,
+    chapter_styles: &[Style],
     mut read: impl FnMut(&str, usize) -> Option<Vec<u8>>,
 ) -> Vec<u8> {
     let Some(text) = std::str::from_utf8(&bytes).ok() else {
@@ -90,6 +106,10 @@ pub(crate) fn embed(
     let mut edits: Vec<(Range<usize>, String)> = Vec::new();
     let mut remaining = EMBEDDED_LIMIT;
     let mut styles = String::new();
+    for sheet in chapter_styles {
+        let css = inline_css(&sheet.css, &sheet.path, &mut remaining, &mut read);
+        append_style(&mut styles, &css, sheet.media.as_deref());
+    }
     for node in tree.root().children() {
         let Some(pi) = node.pi().filter(|pi| pi.target == "xml-stylesheet") else {
             continue;
@@ -117,15 +137,8 @@ pub(crate) fn embed(
         else {
             continue;
         };
-        let media = attrs.attribute("media").map_or_else(String::new, |value| {
-            format!(" media=\"{}\"", xml_escape(value))
-        });
         let css = inline_css(&css, &target, &mut remaining, &mut read);
-        let _ = write!(
-            styles,
-            "<style type=\"text/css\"{media}>{}</style>",
-            xml_escape(&css)
-        );
+        append_style(&mut styles, &css, attrs.attribute("media"));
         edits.push((node.range(), String::new()));
     }
     if !styles.is_empty() {
@@ -171,4 +184,208 @@ pub(crate) fn embed(
     }
     out.push_str(&text[next..]);
     out.into_bytes()
+}
+
+fn append_style(styles: &mut String, css: &str, media: Option<&str>) {
+    let media = media.map_or_else(String::new, |value| {
+        format!(" media=\"{}\"", xml_escape(value))
+    });
+    let _ = write!(
+        styles,
+        "<style xmlns=\"{SVG}\" type=\"text/css\"{media}>{}</style>",
+        xml_escape(css)
+    );
+}
+
+fn vector_content(node: roxmltree::Node<'_, '_>) -> bool {
+    node.descendants().any(|child| {
+        child.tag_name().namespace() == Some(SVG)
+            && matches!(
+                child.tag_name().name(),
+                "text"
+                    | "path"
+                    | "line"
+                    | "rect"
+                    | "circle"
+                    | "ellipse"
+                    | "polygon"
+                    | "polyline"
+                    | "use"
+                    | "foreignObject"
+            )
+    })
+}
+
+// A fragment can inherit namespace declarations from its XHTML wrapper. Rebuild
+// the outer start tag with the effective declarations and the original attributes.
+fn standalone(node: roxmltree::Node<'_, '_>, html: &str) -> Option<String> {
+    let source = &html[node.range()];
+    let end = source
+        .as_bytes()
+        .iter()
+        .scan(None, |quote, &byte| {
+            if *quote == Some(byte) {
+                *quote = None;
+                Some(false)
+            } else if quote.is_none() && matches!(byte, b'"' | b'\'') {
+                *quote = Some(byte);
+                Some(false)
+            } else {
+                Some(byte == b'>' && quote.is_none())
+            }
+        })
+        .position(|ends_tag| ends_tag)?;
+    let tag = source[1..end]
+        .split(|c: char| c.is_ascii_whitespace() || c == '/')
+        .next()?;
+    let mut svg = String::with_capacity(source.len());
+    let _ = write!(svg, "<{tag}");
+    for namespace in node.namespaces() {
+        let uri = xml_escape(namespace.uri());
+        if let Some(prefix) = namespace.name() {
+            let _ = write!(svg, " xmlns:{prefix}=\"{uri}\"");
+        } else {
+            let _ = write!(svg, " xmlns=\"{uri}\"");
+        }
+    }
+    for attr in node.attributes() {
+        svg.push(' ');
+        svg.push_str(&html[attr.range()]);
+    }
+    svg.push_str(&source[end..]);
+    Some(svg)
+}
+
+/// Move static artwork out of XHTML before the Markdown parser flattens its
+/// text. Simple raster cover wrappers keep their existing image export.
+pub(crate) fn extract_inline<'a>(
+    html: &'a str,
+    path: &str,
+    mut read: impl FnMut(&str, usize) -> Option<Vec<u8>>,
+    mut save: impl FnMut(Vec<u8>) -> String,
+) -> Cow<'a, str> {
+    if !html.contains("<svg") && !html.contains(":svg") {
+        return Cow::Borrowed(html);
+    }
+    let options = roxmltree::ParsingOptions {
+        allow_dtd: true,
+        ..Default::default()
+    };
+    let Ok(tree) = roxmltree::Document::parse_with_options(html, options) else {
+        return Cow::Borrowed(html);
+    };
+    let mut figures = tree
+        .descendants()
+        .filter(|node| {
+            node.has_tag_name((SVG, "svg"))
+                && node
+                    .ancestors()
+                    .skip(1)
+                    .any(|parent| parent.has_tag_name("body"))
+                && !node
+                    .ancestors()
+                    .skip(1)
+                    .any(|parent| parent.has_tag_name((SVG, "svg")))
+                && vector_content(*node)
+                && !node.descendants().any(|child| {
+                    child.has_tag_name("script")
+                        || child.attributes().any(|attr| attr.name().starts_with("on"))
+                })
+        })
+        .peekable();
+    if figures.peek().is_none() {
+        return Cow::Borrowed(html);
+    }
+
+    let mut styles = Vec::new();
+    let mut available = STYLESHEET_LIMIT;
+    for node in tree.descendants().filter(|node| {
+        node.is_element()
+            && !node
+                .ancestors()
+                .any(|parent| parent.has_tag_name((SVG, "svg")))
+            && !node.has_attribute("disabled")
+    }) {
+        let sheet = if node.has_tag_name("link")
+            && node
+                .attribute("rel")
+                .is_some_and(|value| value.trim().eq_ignore_ascii_case("stylesheet"))
+        {
+            node.attribute("href")
+                .and_then(|href| asset_path(path, href))
+                .and_then(|target| {
+                    let content = String::from_utf8(read(&target, available)?).ok()?;
+                    Some((target, content))
+                })
+        } else if node.has_tag_name("style") {
+            node.text()
+                .filter(|text| text.len() <= available)
+                .map(|css| (path.to_owned(), css.to_owned()))
+        } else {
+            None
+        };
+        if let Some((path, css)) = sheet {
+            available -= css.len();
+            styles.push(Style {
+                css,
+                path,
+                media: node.attribute("media").map(str::to_owned),
+            });
+        }
+    }
+
+    let mut output = String::with_capacity(html.len());
+    let mut offset = 0;
+    for figure in figures {
+        let Some(svg) = standalone(figure, html) else {
+            continue;
+        };
+        if roxmltree::Document::parse(&svg).is_err() {
+            continue;
+        }
+        let src = save(embed_with_styles(
+            svg.into_bytes(),
+            path,
+            &styles,
+            &mut read,
+        ));
+        let alt = if figure.attribute("aria-hidden") == Some("true") {
+            String::new()
+        } else if let Some(label) = figure.attribute("aria-label").or_else(|| {
+            figure
+                .children()
+                .find(|node| node.has_tag_name((SVG, "title")))
+                .and_then(|node| node.text())
+        }) {
+            label.to_owned()
+        } else {
+            figure
+                .descendants()
+                .filter(|node| node.has_tag_name((SVG, "text")))
+                .flat_map(|text| text.descendants().filter(roxmltree::Node::is_text))
+                .filter_map(|node| node.text())
+                .flat_map(str::split_whitespace)
+                .collect::<Vec<_>>()
+                .join(" ")
+        };
+        let range = figure.range();
+        output.push_str(&html[offset..range.start]);
+        for node in figure.descendants().filter(roxmltree::Node::is_element) {
+            if let Some(id) = node.attribute("id") {
+                let _ = write!(output, "<span id=\"{}\"></span>", xml_escape(id));
+            }
+        }
+        let _ = write!(
+            output,
+            "<img src=\"{}\" alt=\"{}\"/>",
+            xml_escape(&src),
+            xml_escape(&alt)
+        );
+        offset = range.end;
+    }
+    if offset == 0 {
+        return Cow::Borrowed(html);
+    }
+    output.push_str(&html[offset..]);
+    Cow::Owned(output)
 }

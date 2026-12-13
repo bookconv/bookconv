@@ -88,7 +88,7 @@ Verse line two
 
 Figure caption text
 
-![](known-answer_images/dot.png)SvgText
+![SvgText](known-answer_images/inline-figure-0001.svg)
 
 Math: <math xmlns="http://www.w3.org/1998/Math/MathML" alttext="x squared plus one"><msup><mi>x</mi><mn>2</mn></msup><mo>+</mo><mn>1</mn></math> end.
 
