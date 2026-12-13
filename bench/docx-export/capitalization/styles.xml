@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:style w:type="paragraph" w:default="1" w:styleId="Normal">
+    <w:name w:val="Normal"/>
+  </w:style>
+  <w:style w:type="paragraph" w:styleId="Small">
+    <w:name w:val="Small capitals"/><w:basedOn w:val="Normal"/><w:rPr><w:smallCaps/></w:rPr>
+  </w:style>
+  <w:style w:type="paragraph" w:styleId="SmallAgain">
+    <w:name w:val="Toggle small capitals"/><w:basedOn w:val="Small"/><w:rPr><w:smallCaps/></w:rPr>
+  </w:style>
+  <w:style w:type="paragraph" w:styleId="Upper">
+    <w:name w:val="Uppercase"/><w:basedOn w:val="Normal"/><w:rPr><w:caps/></w:rPr>
+  </w:style>
+  <w:style w:type="character" w:styleId="SmallChar">
+    <w:name w:val="Small capitals character"/><w:rPr><w:smallCaps/></w:rPr>
+  </w:style>
+  <w:style w:type="character" w:styleId="SmallFalse">
+    <w:name w:val="Small capitals false"/><w:rPr><w:smallCaps w:val="false"/></w:rPr>
+  </w:style>
+</w:styles>

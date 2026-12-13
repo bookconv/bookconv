@@ -2,7 +2,7 @@ use super::notes::{self, Kind, Reference};
 use super::styles::{PageStyles, Stylesheets};
 use super::{anchor, body, Content, Export, Page, SVG};
 use crate::epub::{destination, parse_xml, Destination};
-use crate::mdexport::{list_style::Marker, pagination::Break};
+use crate::mdexport::{capitalization::Capitalization, list_style::Marker, pagination::Break};
 use crate::util::{text_direction, xml_escape};
 use anyhow::{ensure, Context, Result};
 use roxmltree::Node;
@@ -84,6 +84,7 @@ struct Font {
     hidden: bool,
     vertical: Option<&'static str>,
     right_to_left: bool,
+    capitalization: Capitalization,
 }
 
 impl Font {
@@ -111,6 +112,11 @@ impl Font {
         }
         if self.italic {
             out.push_str("<w:i/>");
+        }
+        if self.capitalization.uppercase {
+            out.push_str("<w:caps/>");
+        } else if self.capitalization.small_caps {
+            out.push_str("<w:smallCaps/>");
         }
         if self.strike {
             out.push_str("<w:strike/>");
@@ -347,6 +353,16 @@ impl Renderer<'_, '_> {
         p.flush(out, empty);
     }
 
+    fn inherited_capitalization(&self, node: Node<'_, '_>) -> Capitalization {
+        let ancestors: Vec<_> = node.ancestors().filter(Node::is_element).collect();
+        ancestors
+            .into_iter()
+            .rev()
+            .fold(Capitalization::default(), |inherited, ancestor| {
+                self.styles.capitalization(ancestor, inherited)
+            })
+    }
+
     fn mark(&mut self, fragment: &str, p: &mut Paragraph) {
         let key = Destination {
             path: self.path.to_owned(),
@@ -428,6 +444,7 @@ impl Renderer<'_, '_> {
         let mut text = String::new();
         let font = Font {
             right_to_left: inherited_direction(node),
+            capitalization: self.inherited_capitalization(node),
             ..Font::default()
         };
         let mut paragraph = Paragraph {
@@ -667,6 +684,7 @@ impl Renderer<'_, '_> {
         let parent_font = font;
         let mut font = parent_font.with_tag(name);
         font.right_to_left = explicit_direction.unwrap_or(font.right_to_left);
+        font.capitalization = self.styles.capitalization(node, font.capitalization);
         let inline_direction = explicit_direction.filter(|_| {
             !is_block(name) && !matches!(name, "html" | "body" | "ul" | "ol" | "table")
         });
@@ -696,7 +714,7 @@ impl Renderer<'_, '_> {
             "ruby" if is_ruby_tag(node, "ruby") => {
                 self.anchor(node, p);
                 let language = self.export.book.language.as_deref().unwrap_or("und");
-                render_ruby(node, p, font, language);
+                render_ruby(node, p, font, language, &self.styles);
             }
             "math" if super::math::is_equation(node) => {
                 self.anchor(node, p);
@@ -860,6 +878,7 @@ impl Renderer<'_, '_> {
             start = start.saturating_add(if reversed { -1 } else { 1 });
             let font = Font {
                 right_to_left: direction(child).unwrap_or(font.right_to_left),
+                capitalization: self.styles.capitalization(child, font.capitalization),
                 ..font
             };
             let mut paragraph = Paragraph {
@@ -890,6 +909,7 @@ impl Renderer<'_, '_> {
         {
             let font = Font {
                 right_to_left: direction(caption).unwrap_or(font.right_to_left),
+                capitalization: self.styles.capitalization(caption, font.capitalization),
                 ..font
             };
             let mut paragraph = Paragraph {
@@ -930,6 +950,12 @@ impl Renderer<'_, '_> {
                 self.styles.page_breaks(row, true)
             };
             self.queue_break(breaks[0]);
+            let group_caps = if group == node {
+                font.capitalization
+            } else {
+                self.styles.capitalization(group, font.capitalization)
+            };
+            let row_caps = self.styles.capitalization(row, group_caps);
             let row_rtl = direction(row)
                 .or_else(|| (group != node).then(|| direction(group)).flatten())
                 .unwrap_or(font.right_to_left);
@@ -976,6 +1002,7 @@ impl Renderer<'_, '_> {
                     merges[column] = (height > 1).then(|| (free, height - 1));
                     let cell_font = Font {
                         right_to_left: direction(cell).unwrap_or(row_rtl),
+                        capitalization: self.styles.capitalization(cell, row_caps),
                         ..font
                     };
                     let mut paragraph = Paragraph {
@@ -1042,7 +1069,13 @@ fn is_ruby_tag(node: Node<'_, '_>, name: &str) -> bool {
     node.has_tag_name(("http://www.w3.org/1999/xhtml", name))
 }
 
-fn render_ruby(node: Node<'_, '_>, paragraph: &mut Paragraph, font: Font, fallback_lang: &str) {
+fn render_ruby(
+    node: Node<'_, '_>,
+    paragraph: &mut Paragraph,
+    font: Font,
+    fallback_lang: &str,
+    styles: &PageStyles,
+) {
     let nodes = node.children().filter(|node| {
         (node.is_text() || node.is_element()) && !hidden(*node) && !is_ruby_tag(*node, "rp")
     });
@@ -1075,10 +1108,10 @@ fn render_ruby(node: Node<'_, '_>, paragraph: &mut Paragraph, font: Font, fallba
             })
         {
             for (base, guide) in explicit.into_iter().zip(guides) {
-                ruby_pair(&[base], &[guide], paragraph, font, fallback_lang);
+                ruby_pair(&[base], &[guide], paragraph, font, fallback_lang, styles);
             }
         } else {
-            ruby_pair(&bases, &guides, paragraph, font, fallback_lang);
+            ruby_pair(&bases, &guides, paragraph, font, fallback_lang, styles);
         }
     }
 }
@@ -1089,21 +1122,22 @@ fn ruby_pair(
     paragraph: &mut Paragraph,
     font: Font,
     fallback_lang: &str,
+    styles: &PageStyles,
 ) {
     if guides.is_empty() {
         for &base in bases {
-            ruby_runs(base, paragraph, font, 0);
+            ruby_runs(base, paragraph, font, styles, 0);
         }
         return;
     }
     let mut base = Paragraph::default();
     let mut guide = Paragraph::default();
     for &node in bases {
-        ruby_runs(node, &mut base, font, 0);
+        ruby_runs(node, &mut base, font, styles, 0);
     }
     for &node in guides {
         guide.pending_space |= guide.started;
-        ruby_runs(node, &mut guide, font, 0);
+        ruby_runs(node, &mut guide, font, styles, 0);
     }
     if base.runs.is_empty() || guide.runs.is_empty() {
         if base.started || guide.started {
@@ -1136,7 +1170,13 @@ fn ruby_pair(
     paragraph.started = true;
 }
 
-fn ruby_runs(node: Node<'_, '_>, paragraph: &mut Paragraph, font: Font, depth: usize) {
+fn ruby_runs(
+    node: Node<'_, '_>,
+    paragraph: &mut Paragraph,
+    font: Font,
+    styles: &PageStyles,
+    depth: usize,
+) {
     if depth >= 96 || hidden(node) || is_ruby_tag(node, "rp") {
         return;
     }
@@ -1145,9 +1185,10 @@ fn ruby_runs(node: Node<'_, '_>, paragraph: &mut Paragraph, font: Font, depth: u
     } else if tag(node) == "img" {
         paragraph.text(node.attribute("alt").unwrap_or_default(), font);
     } else {
-        let font = font.with_tag(tag(node));
+        let mut font = font.with_tag(tag(node));
+        font.capitalization = styles.capitalization(node, font.capitalization);
         for child in node.children() {
-            ruby_runs(child, paragraph, font, depth + 1);
+            ruby_runs(child, paragraph, font, styles, depth + 1);
         }
     }
 }
@@ -1283,6 +1324,10 @@ pub(super) fn document(pages: &[Page], export: &mut Export<'_>) -> Result<Docume
                     sheets.page(tree.root_element(), &page.path, renderer.export.book);
                 let font = Font {
                     right_to_left: inherited_direction(root),
+                    capitalization: root
+                        .parent_element()
+                        .map(|parent| renderer.inherited_capitalization(parent))
+                        .unwrap_or_default(),
                     ..Font::default()
                 };
                 paragraph.right_to_left = font.right_to_left;

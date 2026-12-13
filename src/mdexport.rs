@@ -1,6 +1,7 @@
 //! EPUB chapter to Markdown: stylesheet hints, XHTML preparation (images,
 //! internal links, anchors), and the element handlers layered over `htmd`.
 
+pub(crate) mod capitalization;
 pub(crate) mod list_style;
 pub(crate) mod pagination;
 pub(crate) mod visibility;

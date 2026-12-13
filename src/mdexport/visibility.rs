@@ -1,6 +1,6 @@
 //! Apply static visibility and verse layout before Markdown export.
 
-use super::{list_style, pagination, verse, writing};
+use super::{capitalization, list_style, pagination, verse, writing};
 
 use cssparser::{
     parse_important, AtRuleParser, CowRcStr, DeclarationParser, ParseError, Parser, ParserInput,
@@ -299,6 +299,7 @@ struct Rule {
     writing: writing::Declarations,
     list_marker: Option<(list_style::Marker, bool)>,
     pagination: pagination::Declarations,
+    capitalization: capitalization::Declarations,
 }
 
 pub(crate) struct Sheet(Vec<Rule>);
@@ -324,6 +325,7 @@ struct SheetParser {
     writing: bool,
     list_markers: bool,
     paginated: bool,
+    capitalization: bool,
 }
 
 impl<'i> AtRuleParser<'i> for SheetParser {
@@ -413,7 +415,14 @@ impl<'i> QualifiedRuleParser<'i> for SheetParser {
         } else {
             [None; 2]
         };
+        let capitalization = if self.capitalization {
+            input.reset(&start);
+            capitalization::declarations(input)
+        } else {
+            [None; 2]
+        };
         if display.is_none()
+            && capitalization.iter().all(Option::is_none)
             && pagination.iter().all(Option::is_none)
             && verse_layout.is_empty()
             && writing.is_empty()
@@ -430,6 +439,7 @@ impl<'i> QualifiedRuleParser<'i> for SheetParser {
                 writing,
                 list_marker,
                 pagination,
+                capitalization,
             })
             .collect())
     }
@@ -447,11 +457,17 @@ impl Sheet {
     }
 
     pub(crate) fn parse(css: &str) -> Self {
-        Self::parse_with_markers(css, false)
+        Self::parse_rules(css, false, false, false)
     }
 
-    pub(crate) fn parse_with_markers(css: &str, list_markers: bool) -> Self {
-        Self::parse_rules(css, list_markers, false)
+    pub(crate) fn parse_word_styles(css: &str, list_markers: bool, capitalization: bool) -> Self {
+        Self::parse_rules(css, list_markers, false, capitalization)
+    }
+
+    pub(crate) fn sets_capitalization(&self) -> bool {
+        self.0
+            .iter()
+            .any(|rule| rule.capitalization.iter().any(Option::is_some))
     }
 
     pub(crate) fn sets_pagination(&self) -> bool {
@@ -461,16 +477,17 @@ impl Sheet {
     }
 
     pub(crate) fn parse_pagination(css: &str) -> Self {
-        Self::parse_rules(css, false, true)
+        Self::parse_rules(css, false, true, false)
     }
 
-    fn parse_rules(css: &str, list_markers: bool, paginated: bool) -> Self {
+    fn parse_rules(css: &str, list_markers: bool, paginated: bool, capitalization: bool) -> Self {
         let mut input = ParserInput::new(css);
         let mut parser = SheetParser {
             depth: 0,
             writing: !paginated && writing::might_contain(css),
             list_markers,
             paginated,
+            capitalization,
         };
         Self(
             StyleSheetParser::new(&mut Parser::new(&mut input), &mut parser)
@@ -479,6 +496,50 @@ impl Sheet {
                 .collect(),
         )
     }
+}
+
+type Cascade<T> = Option<((bool, bool, [usize; 3]), T)>;
+
+fn cascade<T>(
+    target: &mut Cascade<T>,
+    value: T,
+    important: bool,
+    inline: bool,
+    specificity: [usize; 3],
+) {
+    let rank = (important, inline, specificity);
+    if target.as_ref().is_none_or(|(previous, _)| rank >= *previous) {
+        *target = Some((rank, value));
+    }
+}
+
+pub(crate) fn capitalization<'a>(
+    node: Node<'_, '_>,
+    sheets: impl Iterator<Item = &'a Sheet>,
+) -> [Option<capitalization::Setting>; 2] {
+    let mut settings = [None; 2];
+    for rule in sheets.flat_map(|sheet| &sheet.0) {
+        if rule.capitalization.iter().all(Option::is_none)
+            || !rule.selector.matches(node, rule.selector.compounds.len() - 1, &mut 256)
+        {
+            continue;
+        }
+        for (target, setting) in settings.iter_mut().zip(rule.capitalization) {
+            if let Some((value, important)) = setting {
+                cascade(target, value, important, false, rule.selector.specificity);
+            }
+        }
+    }
+    if let Some(css) = node.attribute("style") {
+        let mut input = ParserInput::new(css);
+        let local = capitalization::declarations(&mut Parser::new(&mut input));
+        for (target, setting) in settings.iter_mut().zip(local) {
+            if let Some((value, important)) = setting {
+                cascade(target, value, important, true, [0; 3]);
+            }
+        }
+    }
+    settings.map(|setting| setting.map(|(_, value)| value))
 }
 
 pub(crate) fn page_breaks<'a>(
@@ -498,17 +559,11 @@ pub(crate) fn page_breaks<'a>(
         let specificity = rule.selector.specificity;
         for (index, declaration) in rule.pagination.iter().copied().enumerate() {
             if let Some((value, important)) = declaration {
-                let rank = (important, false, specificity);
-                if edges[index].is_none_or(|(old_rank, _)| rank >= old_rank) {
-                    edges[index] = Some((rank, value));
-                }
+                cascade(&mut edges[index], value, important, false, specificity);
             }
         }
         if let Some(value) = rule.display {
-            let rank = (value.important, false, specificity);
-            if display.is_none_or(|(old_rank, _)| rank >= old_rank) {
-                display = Some((rank, value));
-            }
+            cascade(&mut display, value, value.important, false, specificity);
         }
     }
     if let Some(css) = node.attribute("style") {
@@ -517,18 +572,12 @@ pub(crate) fn page_breaks<'a>(
         let start = input.state();
         for (index, declaration) in pagination::declarations(&mut input).into_iter().enumerate() {
             if let Some((value, important)) = declaration {
-                let rank = (important, true, [0; 3]);
-                if edges[index].is_none_or(|(old_rank, _)| rank >= old_rank) {
-                    edges[index] = Some((rank, value));
-                }
+                cascade(&mut edges[index], value, important, true, [0; 3]);
             }
         }
         input.reset(&start);
         if let Some(value) = self::display(&mut input) {
-            let rank = (value.important, true, [0; 3]);
-            if display.is_none_or(|(old_rank, _)| rank >= old_rank) {
-                display = Some((rank, value));
-            }
+            cascade(&mut display, value, value.important, true, [0; 3]);
         }
     }
     if display.is_some_and(|(_, value)| value.hidden || !value.block) || !block && display.is_none()

@@ -1,0 +1,11 @@
+validator,file,errors,warnings
+Open XML SDK 3.3.0,word-authored.docx,0,
+Open XML SDK 3.3.0,authored.docx,0,
+Open XML SDK 3.3.0,childrens-literature.docx,0,
+Open XML SDK 3.3.0,moby-dick.docx,0,
+Open XML SDK 3.3.0,pg26639.docx,0,
+EPUBCheck 5.4.0,authored.epub,0,0
+EPUBCheck 5.4.0,childrens-literature.epub,0,0
+EPUBCheck 5.4.0,moby-dick.epub,0,0
+EPUBCheck 5.4.0,pg26639.epub,0,0
+EPUBCheck 5.4.0,word-authored.epub,0,0

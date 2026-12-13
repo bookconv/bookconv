@@ -23,6 +23,8 @@ const MAX_IMAGE: u64 = 64 * 1024 * 1024;
 const MAX_IMAGES: usize = 256 * 1024 * 1024;
 const PAGE: &str = "document.xhtml";
 const CSS: &str = "img{max-width:100%;height:auto}table{border-collapse:collapse}td,th{border:1px solid;padding:.3em}p,li{white-space:pre-wrap}";
+const CAPITALIZATION_CSS: &str =
+    ".bookconv-uppercase{text-transform:uppercase}.bookconv-small-caps{font-variant:small-caps}";
 const PAGINATION_CSS: &str = concat!(
     ".bookconv-page-before{page-break-before:always;break-before:page}",
     ".bookconv-page-odd{page-break-before:right;break-before:recto}",
@@ -289,6 +291,8 @@ struct RunStyle {
     underline: Option<bool>,
     vertical: Option<&'static str>,
     rtl: Option<bool>,
+    uppercase: Option<bool>,
+    small_caps: Option<bool>,
 }
 
 impl RunStyle {
@@ -299,6 +303,8 @@ impl RunStyle {
             strike: toggle(properties, "strike"),
             underline: toggle(properties, "u"),
             rtl: toggle(properties, "rtl"),
+            uppercase: toggle(properties, "caps"),
+            small_caps: toggle(properties, "smallCaps"),
             vertical: match value(properties, "vertAlign") {
                 Some("superscript") => Some("sup"),
                 Some("subscript") => Some("sub"),
@@ -315,7 +321,36 @@ impl RunStyle {
             strike: next.strike.or(self.strike),
             underline: next.underline.or(self.underline),
             rtl: next.rtl.or(self.rtl),
+            uppercase: next.uppercase.or(self.uppercase),
+            small_caps: next.small_caps.or(self.small_caps),
             vertical: next.vertical.or(self.vertical),
+        }
+    }
+
+    fn apply_style(self, next: Self) -> Self {
+        // An enabled toggle in a named style flips the inherited value.
+        // Direct run formatting uses overlay and sets the absolute value.
+        let toggle_style = |inherited, next| {
+            if next == Some(true) {
+                Some(inherited != Some(true))
+            } else {
+                inherited
+            }
+        };
+        Self {
+            uppercase: toggle_style(self.uppercase, next.uppercase),
+            small_caps: toggle_style(self.small_caps, next.small_caps),
+            ..self.overlay(next)
+        }
+    }
+
+    fn capitalization_class(self) -> Option<&'static str> {
+        if self.uppercase == Some(true) {
+            Some("bookconv-uppercase")
+        } else if self.small_caps == Some(true) {
+            Some("bookconv-small-caps")
+        } else {
+            None
         }
     }
 
@@ -461,7 +496,7 @@ impl<'a> WordStyles<'a> {
         }
         for style in chain.into_iter().rev() {
             paragraph = paragraph.overlay(style.paragraph);
-            run = run.overlay(style.run);
+            run = run.apply_style(style.run);
         }
         if let Some(properties) = properties {
             paragraph = paragraph.overlay(ParagraphStyle::from_xml(properties));
@@ -803,12 +838,16 @@ impl Writer<'_> {
                 let mut run = style;
                 if let Some(p) = child(node, "rPr") {
                     for s in self.styles.chain(value(p, "rStyle")).into_iter().rev() {
-                        run = run.overlay(s.run);
+                        run = run.apply_style(s.run);
                     }
                     run = run.overlay(RunStyle::from_xml(p));
                 }
                 if run.rtl == Some(true) {
                     out.push_str(r#"<span dir="rtl">"#);
+                }
+                let capitalization = run.capitalization_class();
+                if let Some(class) = capitalization {
+                    write!(out, r#"<span class="{class}">"#).unwrap();
                 }
                 for tag in run.tags() {
                     write!(out, "<{tag}>").unwrap();
@@ -816,6 +855,9 @@ impl Writer<'_> {
                 self.inline(node, out, run, depth + 1)?;
                 for tag in run.tags().rev() {
                     write!(out, "</{tag}>").unwrap();
+                }
+                if capitalization.is_some() {
+                    out.push_str("</span>");
                 }
                 if run.rtl == Some(true) {
                     out.push_str("</span>");
@@ -1371,6 +1413,11 @@ pub fn read(input: &Path, opts: &Options) -> Result<Publication> {
     let escaped_title = xml_escape(&title);
     let xhtml = format!("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE html>\n<html xmlns=\"http://www.w3.org/1999/xhtml\" xmlns:epub=\"http://www.idpf.org/2007/ops\" lang=\"{lang}\" xml:lang=\"{lang}\"><head><title>{escaped_title}</title><link rel=\"stylesheet\" href=\"docx.css\"/></head><body>{xhtml}</body></html>");
     let mut css = CSS.to_owned();
+    if xhtml.contains(r#"class="bookconv-small-caps""#)
+        || xhtml.contains(r#"class="bookconv-uppercase""#)
+    {
+        css.push_str(CAPITALIZATION_CSS);
+    }
     if xhtml.contains(r#"class="bookconv-page-"#) {
         css.push_str(PAGINATION_CSS);
     }

@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+            xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+  <w:body>
+    <w:p><w:r><w:rPr><w:smallCaps/></w:rPr><w:t>DirectSmall</w:t></w:r></w:p>
+    <w:p><w:r><w:rPr><w:caps/></w:rPr><w:t>DirectUpper</w:t></w:r></w:p>
+    <w:p><w:pPr><w:pStyle w:val="Small"/></w:pPr><w:r><w:t>ParagraphSmall</w:t></w:r></w:p>
+    <w:p><w:pPr><w:pStyle w:val="SmallAgain"/></w:pPr><w:r><w:t>ParagraphToggle</w:t></w:r></w:p>
+    <w:p><w:pPr><w:pStyle w:val="Upper"/></w:pPr><w:r><w:rPr><w:caps w:val="false"/></w:rPr><w:t>DirectReset</w:t></w:r></w:p>
+    <w:p><w:pPr><w:pStyle w:val="Small"/></w:pPr>
+      <w:r><w:rPr><w:rStyle w:val="SmallChar"/></w:rPr><w:t>CharacterToggle</w:t></w:r>
+    </w:p>
+    <w:p><w:pPr><w:pStyle w:val="Small"/></w:pPr>
+      <w:r><w:rPr><w:rStyle w:val="SmallFalse"/></w:rPr><w:t>FalseStyle</w:t></w:r>
+    </w:p>
+    <w:p><w:hyperlink r:id="web"><w:r><w:rPr><w:rStyle w:val="SmallChar"/></w:rPr><w:t>LinkedSmall</w:t></w:r></w:hyperlink></w:p>
+  </w:body>
+</w:document>

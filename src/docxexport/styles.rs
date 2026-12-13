@@ -2,7 +2,9 @@
 
 use super::{Book, CHAPTER_LIMIT};
 use crate::epub::destination;
-use crate::mdexport::{list_style::Marker, pagination::Break, visibility, Backgrounds};
+use crate::mdexport::{
+    capitalization::Capitalization, list_style::Marker, pagination::Break, visibility, Backgrounds,
+};
 use roxmltree::Node;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -13,17 +15,36 @@ pub(super) struct PageStyles {
     visibility: Vec<Arc<visibility::Sheet>>,
     pagination: Vec<Arc<visibility::Sheet>>,
     has_pagination: bool,
+    has_capitalization: bool,
 }
 
 impl PageStyles {
-    fn apply(&mut self, sheet: &Sheet, screen: bool, print: bool) {
+    fn apply(&mut self, sheet: &Sheet, screen: bool, backgrounds: bool, print: bool) {
         if screen {
-            self.backgrounds.extend(&sheet.background);
+            if backgrounds {
+                self.backgrounds.extend(&sheet.background);
+            }
+            self.has_capitalization |= sheet.screen.sets_capitalization();
             self.visibility.push(Arc::clone(&sheet.screen));
         }
         if print {
             self.has_pagination |= sheet.print.sets_pagination();
             self.pagination.push(Arc::clone(&sheet.print));
+        }
+    }
+
+    pub(super) fn capitalization(
+        &self,
+        node: Node<'_, '_>,
+        inherited: Capitalization,
+    ) -> Capitalization {
+        if self.has_capitalization || node.attribute("style").is_some() {
+            inherited.apply(visibility::capitalization(
+                node,
+                self.visibility.iter().map(Arc::as_ref),
+            ))
+        } else {
+            inherited
         }
     }
 
@@ -96,11 +117,13 @@ struct Sheet {
 fn stylesheet(css: &str, path: &str) -> Sheet {
     let mut background = Backgrounds::default();
     background.add_css(css, path);
+    let keywords = css.to_ascii_lowercase();
     Sheet {
         background,
-        screen: Arc::new(visibility::Sheet::parse_with_markers(
+        screen: Arc::new(visibility::Sheet::parse_word_styles(
             css,
-            css.to_ascii_lowercase().contains("list-style"),
+            keywords.contains("list-style"),
+            keywords.contains("font-variant") || keywords.contains("text-transform"),
         )),
         print: Arc::new(visibility::Sheet::parse_pagination(css)),
     }
@@ -126,7 +149,7 @@ impl Stylesheets {
 
     pub(super) fn page(&mut self, root: Node<'_, '_>, path: &str, book: &mut Book) -> PageStyles {
         let mut result = PageStyles::default();
-        let use_screen = root.descendants().any(|node| {
+        let backgrounds = root.descendants().any(|node| {
             matches!(node.tag_name().name(), "ol" | "ul")
                 || node.has_tag_name("span")
                     && node
@@ -146,7 +169,7 @@ impl Stylesheets {
             .filter(|node| !node.has_attribute("disabled"))
         {
             let media = node.attribute("media");
-            let screen = use_screen && media.is_none_or(visibility::screen_media);
+            let screen = media.is_none_or(visibility::screen_media);
             let print = media.is_none_or(visibility::print_media);
             if !screen && !print {
                 continue;
@@ -154,7 +177,7 @@ impl Stylesheets {
             match node.tag_name().name() {
                 "style" => {
                     if let Some(css) = node.text() {
-                        result.apply(&stylesheet(css, path), screen, print);
+                        result.apply(&stylesheet(css, path), screen, backgrounds, print);
                     }
                 }
                 "link"
@@ -175,7 +198,7 @@ impl Stylesheets {
                         Some(stylesheet(&css, path))
                     });
                     if let Some(sheet) = sheet {
-                        result.apply(sheet, screen, print);
+                        result.apply(sheet, screen, backgrounds, print);
                     }
                 }
                 _ => {}
