@@ -244,12 +244,31 @@ pub(super) fn repair_document(
             _ => None,
         };
         if let Some(holder) = keep_inside {
-            let fallback: String = holder
-                .into_iter()
-                .flat_map(|holder| holder.children())
-                .filter(|child| !child.has_tag_name((XHTML, "param")))
-                .map(|child| &source[child.range()])
-                .collect();
+            let mut fallback = String::new();
+            let parent_namespace = node
+                .parent_element()
+                .and_then(|parent| parent.lookup_namespace_uri(None));
+            let namespace = if parent_namespace == Some(XHTML) {
+                String::new()
+            } else {
+                format!(" xmlns=\"{XHTML}\"")
+            };
+            // Keep both destinations without wrapping block fallback in an inline element.
+            for wrapper in std::iter::once(node).chain(holder.filter(|branch| *branch != node)) {
+                if let Some(id) = wrapper.attribute_node("id").filter(|id| {
+                    !id.value().is_empty()
+                        && !id.value().bytes().any(|byte| byte.is_ascii_whitespace())
+                }) {
+                    fallback.push_str(&format!("<span{namespace} {}></span>", &source[id.range()]));
+                }
+            }
+            fallback.extend(
+                holder
+                    .into_iter()
+                    .flat_map(|holder| holder.children())
+                    .filter(|child| !child.has_tag_name((XHTML, "param")))
+                    .map(|child| &source[child.range()]),
+            );
             edits.push((node.range(), fallback));
             removed.push(node.range());
             continue;
@@ -505,7 +524,7 @@ mod tests {
             "",
         );
         assert!(xhtml.contains(r#"<math xmlns="http://www.w3.org/1998/Math/MathML" alttext="x"><mi type="x">x</mi></math>"#));
-        assert!(xhtml.contains("</p><p>Plain <b>fallback</b></p></body>"));
+        assert!(xhtml.contains(r#"</p><span id="s"></span><p>Plain <b>fallback</b></p></body>"#));
         assert!(!xhtml.contains("<switch") && !xhtml.contains("<case"));
 
         let xhtml = repaired(
@@ -513,6 +532,24 @@ mod tests {
             "",
         );
         assert!(xhtml.contains(r#"<div><p>Shown <i>instead</i></p><object data="flow0001.css" type="text/css">kept</object></div>"#));
+    }
+
+    #[test]
+    fn fallback_preserves_targets_for_removed_wrappers() {
+        let xhtml = repaired(
+            r##"<p><a href="#alternate">switch</a> <a href="#default">default</a> <a href="#diagram">object</a></p>
+<switch id="alternate"><default id="default"><p id="caption">Fallback caption</p></default></switch>
+<p>See <object data="diagram.svg" id="diagram"><param name="width" value="10"/>the diagram</object>.</p>"##,
+            "",
+        );
+        let tree = crate::epub::parse_xml(&xhtml).unwrap();
+        for id in ["alternate", "default", "diagram"] {
+            let mut targets = tree.descendants().filter(|node| node.attribute("id") == Some(id));
+            assert!(targets.next().is_some_and(|node| node.has_tag_name((super::XHTML, "span"))));
+            assert!(targets.next().is_none());
+        }
+        assert!(xhtml.contains(r#"<p id="caption">Fallback caption</p>"#));
+        assert!(xhtml.contains(r#"<p>See <span id="diagram"></span>the diagram.</p>"#));
     }
 
     #[test]
