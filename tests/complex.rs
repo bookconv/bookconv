@@ -265,3 +265,45 @@ fn svg_pages_carry_their_raster_stylesheet_and_font_into_the_roundtrip() {
     assert!(svg.contains(">A page</text>"));
     assert!(!svg.contains("xml-stylesheet"));
 }
+
+#[test]
+fn data_tables_keep_their_structure_and_images_through_markdown() {
+    let dir = tempfile::tempdir().unwrap();
+    let epub = dir.path().join("chart.epub");
+    let one = page(r##"<h1>Overview</h1><p><a href="data.xhtml#source-row">Go to the row</a></p>
+<p><img src="img/dot.png" alt="Dot outside the table"/></p>"##);
+    let two = page(r#"<h1>Measurements</h1>
+<table><caption>Measurements</caption><thead><tr><th colspan="2">Day one</th></tr></thead>
+<tbody><tr id="source-row"><th scope="row" rowspan="2">North</th><td><img src="img/dot.png" alt="Dot in the table"/>
+<pre>first line
+  second line</pre>
+<table><tr><td>Nested reading</td></tr></table>
+</td></tr><tr><td><ul><li>Repeat</li></ul></td></tr></tbody></table>"#);
+    write_epub(&epub, &[
+        ("one.xhtml", "application/xhtml+xml", one.as_bytes()),
+        ("data.xhtml", "application/xhtml+xml", two.as_bytes()),
+        ("img/dot.png", "image/png", PNG),
+    ]);
+
+    let md = dir.path().join("chart.md");
+    convert_file(&epub, &md, &Options::default()).unwrap();
+    let text = std::fs::read_to_string(&md).unwrap();
+    assert!(text.contains(r#"<tr id="source-row"><th scope="row" rowspan="2">"#), "{text}");
+    assert!(text.contains(r#"<th colspan="2">Day one</th>"#), "{text}");
+    let back = dir.path().join("back.epub");
+    convert_file(&md, &back, &Options::default()).unwrap();
+    let (pages, package) = read_epub(&back);
+    assert_sound(&pages);
+    let chapter = &pages[1].1;
+    assert!(pages[0].1.contains("href=\"ch0002.xhtml#source-row\""));
+    assert!(chapter.contains("<caption>Measurements</caption>"));
+    assert!(chapter.contains("<li>Repeat</li>"));
+    assert!(chapter.contains("<td>Nested reading</td>"));
+    assert!(chapter.contains("first line\n  second line") || chapter.contains("first line&#10;  second line"));
+    assert!(chapter.contains(r#"src="images/img0001.png" alt="Dot in the table""#), "{chapter}");
+    assert_eq!(package.matches(r#"media-type="image/png""#).count(), 1);
+    let mut archive = zip::ZipArchive::new(std::fs::File::open(back).unwrap()).unwrap();
+    let mut data = Vec::new();
+    archive.by_name("OEBPS/images/img0001.png").unwrap().read_to_end(&mut data).unwrap();
+    assert_eq!(data, PNG);
+}
