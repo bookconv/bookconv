@@ -45,6 +45,7 @@ fn html_preserves_linked_chapters_navigation_metadata_and_local_resources() {
     assert!(upper.contains("<span>Remote illustration</span>"));
     assert!(!upper.contains("example.invalid"));
     assert!(!upper.contains("discard_script") && !upper.contains("discard_handler"));
+    assert!(!upper.contains("<svg"));
     assert!(book.parts[2].xhtml.contains("<a>Inert link label</a>"));
     assert!(!book.parts[2].xhtml.contains("javascript:"));
     assert_eq!(book.styles.len(), 2);
@@ -224,4 +225,58 @@ fn html_imports_rebase_nested_styles_and_preserve_cascade_conditions() {
         assert!(book.parts[0].xhtml.contains("href=\"style-5.css\""));
         assert!(book.parts[0].xhtml.contains("href=\"style-7.css\""));
     }
+}
+
+#[test]
+fn inline_svg_keeps_svg_ids_styles_and_text_and_filters_active_content() {
+    let fixtures = Path::new("tests/fixtures/html-inline-svg");
+    let book = htmlbook::read(&fixtures.join("index.html"), &Options::default()).unwrap();
+    let xhtml = &book.parts[0].xhtml;
+    let doc = roxmltree::Document::parse_with_options(
+        xhtml,
+        roxmltree::ParsingOptions {
+            allow_dtd: true,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let ns = "http://www.w3.org/2000/svg";
+    let figures: Vec<_> = doc
+        .descendants()
+        .filter(|node| node.has_tag_name((ns, "svg")))
+        .collect();
+    assert_eq!(figures.len(), 2);
+    assert_eq!(figures[0].attribute("viewBox"), Some("0 0 240 120"));
+    assert!(figures[0]
+        .descendants()
+        .any(|n| n.has_tag_name((ns, "linearGradient"))));
+    assert!(figures[1]
+        .descendants()
+        .any(|n| n.has_tag_name((ns, "text")) && n.text() == Some("Mooring line")));
+    assert!(book.styles[0].content.contains("url(\"#water\")"));
+    assert!(xhtml.contains("href=\"part-1.xhtml#harbour\""));
+    assert!(xhtml.contains("xlink:href=\"#beacon\""));
+
+    let input = tempfile::Builder::new().suffix(".html").tempfile().unwrap();
+    std::fs::write(input.path(), r##"<h1>Title</h1><svg onload="active()"><script>active()</script>
+    <foreignObject><p>excluded</p></foreignObject><image href="https://example.invalid/image"/>
+    <defs><circle id="local" r="2"/></defs><use href="https://example.invalid/shape"/>
+    <use href="#local"/><text>Vector text</text>
+    <style type="text/plain">discard this</style><style>@import "external.css"; .x { fill: red; }</style></svg>"##).unwrap();
+    let output = htmlbook::read(input.path(), &Options::default()).unwrap();
+    let cleaned = &output.parts[0].xhtml;
+    for forbidden in [
+        "onload",
+        "<script",
+        "foreignObject",
+        "excluded",
+        "example.invalid",
+        "external.css",
+        "discard this",
+    ] {
+        assert!(!cleaned.contains(forbidden), "{cleaned}");
+    }
+    assert!(cleaned.contains("href=\"#local\""));
+    assert!(cleaned.contains("Vector text"));
+    assert!(cleaned.contains(".x { fill: red; }"));
 }

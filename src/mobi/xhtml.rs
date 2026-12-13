@@ -437,7 +437,7 @@ fn valid_name(s: &str) -> bool {
 
 /// Escape text for XML. Quotes are escaped in text too (not only in
 /// attributes), so that later attribute rewrites can never match prose.
-pub(super) fn push_escaped(out: &mut String, s: &str, _attr: bool) {
+pub(crate) fn push_escaped(out: &mut String, s: &str, _attr: bool) {
     for c in s.chars() {
         match c {
             '&' => out.push_str("&amp;"),
@@ -550,7 +550,16 @@ fn normalize_body(html: &str, preserve_paths: bool) -> String {
     serialize_body(&body, html.len() + html.len() / 8, preserve_paths)
 }
 
-pub(crate) fn serialize_body(body: &Handle, capacity: usize, preserve_paths: bool) -> String {
+fn serialize_body(body: &Handle, capacity: usize, preserve_paths: bool) -> String {
+    serialize_body_with(body, capacity, preserve_paths, |_, _| false)
+}
+
+pub(crate) fn serialize_body_with(
+    body: &Handle,
+    capacity: usize,
+    preserve_paths: bool,
+    write_foreign: impl Fn(&Handle, &mut String) -> bool,
+) -> String {
     let mut out = String::with_capacity(capacity);
     let mut stack: Vec<Step> = body
         .children
@@ -580,6 +589,9 @@ pub(crate) fn serialize_body(body: &Handle, capacity: usize, preserve_paths: boo
             NodeData::Text { contents } => push_escaped(&mut out, &contents.borrow(), false),
             NodeData::Element { name, attrs, .. } => {
                 let tag: &str = &name.local;
+                if name.ns != ns!(html) && write_foreign(&node, &mut out) {
+                    continue;
+                }
                 let mathml = preserve_paths && name.ns == ns!(mathml);
                 if mathml && valid_name(tag) {
                     out.push('<');

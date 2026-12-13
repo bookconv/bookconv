@@ -5,7 +5,7 @@ mod source;
 mod vector;
 
 use crate::md2epub::Options;
-use crate::mobi::xhtml::{serialize_body, ALLOWED, DROP};
+use crate::mobi::xhtml::{serialize_body_with, ALLOWED, DROP};
 use crate::publication::{Part, Publication, PublicationMetadata, Resource, Style, TocEntry};
 use crate::util::{raster_type, xml_escape};
 use anyhow::{ensure, Context, Result};
@@ -149,6 +149,7 @@ struct Page {
     body: Handle,
     anchors: HashMap<String, String>,
     headings: Vec<(u8, String, String)>,
+    artwork: HashMap<*const markup5ever_rcdom::Node, String>,
     _dom: RcDom,
 }
 
@@ -161,9 +162,17 @@ impl Page {
             find(&dom.document, "html").context("HTML parser produced no document element")?;
         let head = find(&html, "head").context("HTML parser produced no head")?;
         let body = find(&html, "body").context("HTML parser produced no body")?;
+        let mut svg = Vec::new();
         for node in std::iter::once(body.clone()).chain(walk(&body)) {
             node.children.borrow_mut().retain(|item| {
-                !matches!(item.data, NodeData::Element { .. }) || !tag(item).is_empty()
+                if !matches!(item.data, NodeData::Element { .. }) || !tag(item).is_empty() {
+                    return true;
+                }
+                if vector::is_inline_svg(item) {
+                    svg.push(item.clone());
+                    return true;
+                }
+                false
             });
         }
         let mut anchors = HashMap::new();
@@ -187,6 +196,13 @@ impl Page {
                 }
             }
         }
+        let artwork = svg
+            .into_iter()
+            .map(|node| {
+                let svg = vector::inline_artwork(&node, &mut used, &mut anchors);
+                (std::rc::Rc::as_ptr(&node), svg)
+            })
+            .collect();
         let mut seen = HashSet::new();
         let mut next_id = 0;
         for node in nodes {
@@ -241,6 +257,7 @@ impl Page {
             body,
             anchors,
             headings,
+            artwork,
             _dom: dom,
         })
     }
@@ -424,6 +441,8 @@ impl Bundle {
         let result = css::rewrite_css(css_text, depth.is_some(), &mut |url, import| {
             let found = if import {
                 self.link_style(base, url, depth.unwrap_or_default() + 1)
+            } else if let Some(fragment) = vector::local_reference(url) {
+                Ok(Some(fragment))
             } else {
                 self.asset(base, url, false)
             };
@@ -575,7 +594,13 @@ fn render_page(
         }
     }
     replace_missing_images(&page.body);
-    let body = serialize_body(&page.body, 16_384, true);
+    let body = serialize_body_with(&page.body, 16_384, true, |node, output| {
+        let Some(svg) = page.artwork.get(&std::rc::Rc::as_ptr(node)) else {
+            return false;
+        };
+        output.push_str(svg);
+        true
+    });
     let mut body_attributes = String::new();
     for key in ["class", "dir"] {
         if let Some(value) = attribute(&page.body, key) {
