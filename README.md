@@ -1,26 +1,26 @@
 <p align="center">
-  <img src="docs/banner.jpg" alt="Bookconv: fast, local ebook conversion for EPUB, Kindle, Markdown, DOCX, KEPUB, FB2, HTML, CBZ and TXT, shown with a folder of books" width="100%">
+  <img src="docs/banner.jpg" alt="Bookconv: fast, local ebook conversion for EPUB, Kindle, Markdown, DOCX, KEPUB, FB2, HTML, CBZ, and TXT" width="100%">
 </p>
 
 <p align="center">
   <a href="https://github.com/bookconv/bookconv/releases/tag/v0.1.0"><img alt="Release v0.1.0" src="https://img.shields.io/badge/release-v0.1.0-f97316?style=flat-square"></a>
   <a href="LICENSE"><img alt="MIT License" src="https://img.shields.io/badge/license-MIT-blue?style=flat-square"></a>
   <img alt="Written in Rust" src="https://img.shields.io/badge/built_with-Rust-b7410e?style=flat-square&logo=rust&logoColor=white">
-  <img alt="Runs on macOS, Linux and Windows" src="https://img.shields.io/badge/platforms-macOS%20%7C%20Linux%20%7C%20Windows-475569?style=flat-square">
+  <img alt="Platforms: macOS, Linux, Windows" src="https://img.shields.io/badge/platforms-macOS%20%7C%20Linux%20%7C%20Windows-475569?style=flat-square">
   <a href="https://github.com/bookconv/bookconv/actions/workflows/conversion-checks.yml"><img alt="Conversion checks" src="https://github.com/bookconv/bookconv/actions/workflows/conversion-checks.yml/badge.svg"></a>
   <a href="https://github.com/bookconv/bookconv/actions/workflows/web-checks.yml"><img alt="Browser interface checks" src="https://github.com/bookconv/bookconv/actions/workflows/web-checks.yml/badge.svg"></a>
 </p>
 
 <p align="center">
-  <b>Convert EPUB, Markdown, Word documents, comics, and DRM-free Kindle ebooks on your own computer.</b><br>
-  A single native CLI for one book or a whole folder at once, plus an optional local browser interface.
+  <b>Fast, local ebook conversion for EPUB, Markdown, Word, comics, and DRM-free Kindle files.</b><br>
+  A single native Rust CLI for single books or parallel folders, plus an optional loopback-only web UI.
 </p>
 
 <p align="center">
   <a href="#install">Install</a> ·
-  <a href="#quick-start">Quick start</a> ·
+  <a href="#usage">Usage</a> ·
   <a href="#supported-formats">Formats</a> ·
-  <a href="#browser-interface">Browser interface</a> ·
+  <a href="#browser-interface">Browser UI</a> ·
   <a href="#benchmarks">Benchmarks</a> ·
   <a href="#limitations">Limitations</a> ·
   <a href="DEVELOPMENT.md">Development</a>
@@ -28,182 +28,162 @@
 
 ---
 
-## Why Bookconv
+## Highlights
 
-| Highlight | Details |
-| --- | --- |
-| ⚡ **Fast** | On the 300-book Project Gutenberg corpus, Calibre 9.20.0 took **27× to 101× as long** as Bookconv, depending on the route. [Benchmarks](#benchmarks) |
-| 🪶 **Light** | Median peak memory stayed **under 10 MiB** on every 300-book route, compared with **98 to 175 MiB** for Calibre. |
-| 🔒 **Local** | Conversion runs on your machine. The browser interface listens only on loopback, and the server needs no npm packages at runtime. |
-| ✅ **Checked** | EPUBCheck 5.4.0 found **zero errors or warnings** in all 600 Kindle-to-EPUB outputs from the release audit. Every figure links to its method and raw results. |
-| 📚 **Faithful** | Navigation, print-page maps, MathML, ruby, verse indentation, right-to-left and vertical text, fonts, and narration survive routes where Calibre drops them. [Fidelity audits](BENCHMARKS.md#content-fidelity) |
-| 🗂️ **Batch-ready** | `bookconv batch` converts a whole folder of books in parallel. |
+- **Fast and lightweight:** On a 300-book Project Gutenberg corpus, Bookconv runs **27× to 101× faster** than Calibre 9.20.0 with median peak RSS **under 10 MiB** (vs. 98–175 MiB).
+- **Validated fidelity:** Zero EPUBCheck 5.4.0 errors or warnings across all 600 Kindle-to-EPUB outputs in the release audit; preserves print-page maps, MathML, ruby, RTL/vertical text, embedded fonts, and synchronized narration where Calibre drops them.
+- **Local by default:** Runs entirely on your machine. The optional browser interface binds to `127.0.0.1` only and uses zero runtime npm packages.
+- **Batch-ready:** `bookconv batch` converts entire directories in parallel.
 
 ## Install
 
-Download the archive for your computer under **Assets** on the [Bookconv v0.1.0 release](https://github.com/bookconv/bookconv/releases/tag/v0.1.0). Builds are available for Apple silicon and Intel Macs, Linux ARM64 and x64, and Windows x64. The CLI runs without Rust or Cargo. The release page also provides `SHA256SUMS.txt`.
+### Prebuilt binaries (v0.1.0)
 
-Extract the archive and open a terminal in the extracted folder. Run `./bookconv --help` on macOS or Linux, or `.\bookconv.exe --help` in Windows PowerShell.
+Download the archive for macOS (Apple silicon / Intel), Linux (ARM64 / x64), or Windows (x64) from the [v0.1.0 release](https://github.com/bookconv/bookconv/releases/tag/v0.1.0) (checksums in `SHA256SUMS.txt`). Extract it and run `./bookconv --help` (or `.\bookconv.exe --help` in PowerShell).
+
+### Build from source (all current formats)
 
 > [!NOTE]
-> The v0.1.0 archives convert **EPUB ↔ Markdown** and **Kindle → EPUB or Markdown**. Every other route in the [format table](#supported-formats) is newer than that release. To use those routes, [build the current source](DEVELOPMENT.md#build-from-source), which needs only a stable Rust toolchain:
->
-> ```sh
-> cargo build --release --locked
-> ./target/release/bookconv --help
-> ```
-
-## Quick start
-
-Run these from the extracted release folder. In Windows PowerShell, replace `./bookconv` with `.\bookconv.exe`.
+> The v0.1.0 release binaries support **EPUB ↔ Markdown** and **Kindle → EPUB/Markdown**. All other formats below require building from `main` with a stable Rust toolchain.
 
 ```sh
-./bookconv convert book.epub book.md                         # EPUB → Markdown
-./bookconv convert book.azw3 book.epub                       # Kindle → EPUB
-./bookconv convert draft.md draft.epub --title "My Book"     # Markdown → EPUB
-./bookconv info book.mobi                                    # show metadata
-./bookconv batch ./books --to epub --out ./converted         # convert a folder in parallel
+cargo build --release --locked
+./target/release/bookconv --help
 ```
 
-From a [source build](DEVELOPMENT.md#build-from-source) you can also run these:
+## Usage
+
+From an extracted release folder, invoke `./bookconv` (macOS/Linux) or `.\bookconv.exe` (Windows).
 
 ```sh
-bookconv convert book.epub book.mobi           # legacy MOBI (batch: --to mobi)
-bookconv convert book.epub book.azw3           # standalone KF8 (batch: --to azw3)
-bookconv convert book.epub book.docx           # editable Word document (batch: --to docx)
-bookconv convert book.epub book.kepub.epub     # Kobo KEPUB (batch: --to kepub)
-bookconv convert book.epub book.htmlz          # linked HTML archive; extract it and open index.html
-bookconv convert book.epub book.txt            # plain text (batch: --to txt)
-bookconv convert manuscript.docx manuscript.epub
-bookconv convert novel.fb2.zip novel.epub
-bookconv convert index.html book.epub
-bookconv convert comic.cbz comic.epub
-bookconv convert book.txt book.epub
+# Single-file conversion
+bookconv convert book.epub book.md                       # EPUB → Markdown
+bookconv convert book.azw3 book.epub                     # Kindle → EPUB
+bookconv convert draft.md draft.epub --title "My Book"   # Markdown → EPUB
+bookconv convert book.epub book.azw3                     # EPUB → standalone KF8
+bookconv convert book.epub book.mobi                     # EPUB → legacy MOBI
+bookconv convert book.epub book.docx                     # EPUB → DOCX
+bookconv convert book.epub book.kepub.epub               # EPUB → Kobo KEPUB
+bookconv convert book.epub book.htmlz                    # EPUB → HTMLZ
+bookconv convert book.epub book.txt                      # EPUB → plain text
+bookconv convert manuscript.docx manuscript.epub         # DOCX / FB2 / HTML / CBZ / TXT → EPUB
+
+# Inspect metadata
+bookconv info book.mobi
+
+# Convert a directory in parallel
+bookconv batch ./books --to epub --out ./converted
 ```
 
-Add `--omit-image-descriptions` to EPUB → TXT conversions, including `batch --to txt`, to keep body text and captions without image alternative text. Markdown exports with illustrations or embedded fonts write a companion asset folder next to the `.md` file.
+**Options:**
+- `--title`, `--author`, `--lang`: override metadata when converting Markdown, TXT, DOCX, FB2, HTML, or CBZ to EPUB.
+- `--omit-image-descriptions`: exclude image alt text on EPUB/KEPUB → TXT (`convert` and `batch --to txt`).
+- `--force`: overwrite existing outputs in `batch`.
+- Markdown exports containing images or embedded fonts write a companion `<stem>_images/` folder beside the `.md` file.
 
 ## Supported formats
 
-| Input | Output | In v0.1.0 release |
-| --- | --- | :---: |
-| EPUB | Markdown | ✅ |
-| EPUB | Plain text, HTMLZ, legacy MOBI, AZW3, DOCX, Kobo KEPUB | Source build |
-| Kobo KEPUB (`.kepub.epub`, `.kepub`) | Markdown, plain text, HTMLZ, legacy MOBI, AZW3, DOCX | Source build |
-| Markdown (`.md`, `.markdown`) | EPUB | ✅ |
-| Compatible DRM-free Kindle MOBI, AZW, AZW3, PRC | EPUB or Markdown | ✅ |
+| Input | Output | Availability |
+| --- | --- | --- |
+| EPUB (`.epub`) | Markdown | v0.1.0 |
+| EPUB (`.epub`) | TXT, HTMLZ, MOBI, AZW3, DOCX, KEPUB | Source build |
+| Kobo KEPUB (`.kepub.epub`, `.kepub`) | Markdown, TXT, HTMLZ, MOBI, AZW3, DOCX | Source build |
+| Markdown (`.md`, `.markdown`) | EPUB | v0.1.0 |
+| Kindle (`.mobi`, `.azw`, `.azw3`, `.prc`, DRM-free) | EPUB, Markdown | v0.1.0 |
 | Plain text (`.txt`) | EPUB | Source build |
 | Word (`.docx`) | EPUB | Source build |
 | FictionBook 2 (`.fb2`, `.fb2.zip`) | EPUB | Source build |
 | HTML (`.html`, `.htm`, `.xhtml`, `.htmlz`) | EPUB | Source build |
 | Comic Book ZIP (`.cbz`) | Fixed-layout EPUB | Source build |
 
-`info` reads EPUB, KEPUB, TXT, DOCX, FictionBook, HTML, CBZ, and Kindle metadata. KFX, AZW4, PDF, and DRM-protected books are not supported.
+`bookconv info` inspects EPUB, KEPUB, TXT, DOCX, FictionBook, HTML/HTMLZ, CBZ, and Kindle files.
 
 ## Browser interface
 
-The local browser interface lets you choose individual books or folders, convert a queue, and save the results separately or as one archive. It runs on your computer and ships with the release. Install Node.js 24 or later and run this command from the extracted release folder:
+Bookconv includes a local browser UI for queuing individual files or folders and downloading outputs individually or as a ZIP archive. Requires Node.js 24+ (no `npm install` needed):
 
 ```sh
 node web/server.mjs
 ```
 
-Open the address printed in your terminal, usually `http://127.0.0.1:4173/`. Keep the terminal open while converting. [Browser interface guide](web/README.md)
+Open the printed loopback URL (default `http://127.0.0.1:4173/`) and keep the terminal open while converting. See [web/README.md](web/README.md) for server configuration and security details.
 
 <p align="center">
-  <img src="docs/web-ui.png" alt="Bookconv browser interface with a completed EPUB conversion and Kindle and Markdown files queued" width="85%">
+  <img src="docs/web-ui.png" alt="Bookconv browser interface showing a completed EPUB conversion and queued Kindle and Markdown files" width="85%">
 </p>
 
 ## Benchmarks
 
-Every run used release builds on an Apple M4 with macOS 27.0, ran one conversion at a time in a fresh process, alternated tool order, and counted startup and output writing in wall time. Success means a zero exit code and nonempty output.
-
-**How many times longer Calibre 9.20.0 took than Bookconv (300-book corpus routes):**
+Measured with release builds on an Apple M4 (macOS 27.0), running one conversion per fresh process in alternating tool order, including process startup and disk I/O. Full datasets and methodology are documented in [BENCHMARKS.md](BENCHMARKS.md) and [bench/README.md](bench/README.md).
 
 ```mermaid
-%%{init: {"xyChart": {"width": 760, "height": 460, "showDataLabel": true}, "themeVariables": {"xyChart": {"plotColorPalette": "#f97316"}}}}%%
+%%{init: {"xyChart": {"width": 760, "height": 440, "showDataLabel": true}, "themeVariables": {"xyChart": {"plotColorPalette": "#f97316"}}}}%%
 xychart-beta horizontal
     x-axis ["Markdown → EPUB", "EPUB → MOBI", "AZW3 → EPUB", "EPUB → AZW3", "MOBI → EPUB", "EPUB → DOCX", "EPUB → TXT", "EPUB → Markdown", "EPUB → HTMLZ", "EPUB → KEPUB"]
-    y-axis "Calibre time ÷ Bookconv time" 0 --> 110
+    y-axis "Calibre 9.20.0 time ÷ Bookconv time" 0 --> 110
     bar [101.1, 56.9, 56.1, 52.4, 51.0, 45.0, 42.7, 40.2, 30.7, 26.8]
 ```
 
-| Conversion (300 inputs) | Succeeded, Bookconv · Calibre | Total time, Bookconv · Calibre | Speed ratio | Median peak RSS, Bookconv · Calibre |
+| Route (300 books) | Bookconv | Calibre 9.20.0 | Speedup | Median Peak RSS (Bookconv / Calibre) |
 | --- | ---: | ---: | ---: | ---: |
-| EPUB → Markdown | 300 · 300 | 8.01 s · 322.01 s | **40.2×** | 6.9 MiB · 103.4 MiB |
-| MOBI → EPUB | 300 · 299 | 14.24 s · 725.43 s | **51.0×** | 9.8 MiB · 149.5 MiB |
-| AZW3 → EPUB | 300 · 300 | 12.32 s · 691.02 s | **56.1×** | 8.9 MiB · 132.4 MiB |
-| Markdown → EPUB | 300 · 300 | 12.06 s · 1,219.44 s | **101.1×** | 6.3 MiB · 175.3 MiB |
-| EPUB → legacy MOBI | 300 · 300 | 3.830 s · 217.829 s | **56.9×** | 7.3 MiB · 169.6 MiB |
-| EPUB → AZW3 | 300 · 300 | 3.035 s · 159.029 s | **52.4×** | 5.9 MiB · 151.7 MiB |
-| EPUB → DOCX | 300 · 300 | 6.772 s · 304.853 s | **45.0×** | 6.8 MiB · 131.5 MiB |
-| EPUB → TXT (body text) | 300 · 300 | 3.078 s · 131.362 s | **42.7×** | 6.4 MiB · 104.6 MiB |
-| EPUB → HTMLZ | 300 · 300 | 5.458 s · 167.438 s | **30.7×** | 4.5 MiB · 160.5 MiB |
-| EPUB → Kobo KEPUB | 300 · 300 | 6.102 s · 163.341 s | **26.8×** | 5.5 MiB · 97.6 MiB |
+| Markdown → EPUB | 12.06 s | 1,219.44 s | **101.1×** | 6.3 / 175.3 MiB |
+| EPUB → legacy MOBI | 3.83 s | 217.83 s | **56.9×** | 7.3 / 169.6 MiB |
+| AZW3 → EPUB | 12.32 s | 691.02 s | **56.1×** | 8.9 / 132.4 MiB |
+| EPUB → AZW3 | 3.04 s | 159.03 s | **52.4×** | 5.9 / 151.7 MiB |
+| MOBI → EPUB\* | 14.24 s | 725.43 s | **51.0×** | 9.8 / 149.5 MiB |
+| EPUB → DOCX | 6.77 s | 304.85 s | **45.0×** | 6.8 / 131.5 MiB |
+| EPUB → TXT | 3.08 s | 131.36 s | **42.7×** | 6.4 / 104.6 MiB |
+| EPUB → Markdown | 8.01 s | 322.01 s | **40.2×** | 6.9 / 103.4 MiB |
+| EPUB → HTMLZ | 5.46 s | 167.44 s | **30.7×** | 4.5 / 160.5 MiB |
+| EPUB → Kobo KEPUB† | 6.10 s | 163.34 s | **26.8×** | 5.5 / 97.6 MiB |
 
-The MOBI ratio uses the 299 inputs both tools converted, because Calibre's default EPUB conversion hit a reproducible splitting error on Gutenberg title 22167 ([log](bench/kindle-performance/failures/1-pg22167-images-calibre.log)). Background load varied during the Kindle and Markdown runs, and the Markdown ratio reflects that loaded run. The KEPUB row compares Calibre's direct Kobo transfer; its full conversion took 46.9× as long. These timings compare these routes on this corpus, not every possible book.
-
-Smaller authored and published sets also cover DOCX, FictionBook, HTMLZ, CBZ, plain text, complex Kindle editions, fonts, narration, and right-to-left and vertical layouts.
+<sub>\*MOBI → EPUB compares the 299 titles both tools converted; Calibre failed on Gutenberg #22167 ([log](bench/kindle-performance/failures/1-pg22167-images-calibre.log)). †KEPUB compares Calibre's direct Kobo transfer (its full conversion took 46.9× as long).</sub>
 
 <details>
-<summary><b>Fidelity highlights</b></summary>
+<summary><b>Fidelity highlights & verification</b></summary>
 <br>
 
-| What was checked | Bookconv | Calibre 9.20.0 |
+| Metric | Bookconv | Calibre 9.20.0 |
 | --- | ---: | ---: |
-| Print-page labels written into AZW3 PAGE records (73 books) | 15,691 / 15,691 | 0 |
-| MathML equations through EPUB → Markdown → EPUB | 10,281 / 10,281 | 0 |
-| Ruby annotations through EPUB → Markdown → EPUB | 9,605 / 9,605 | 0 |
-| Roman, alphabetic, and unmarked list items in DOCX export | 7,901 / 7,901 | 6,600 / 7,901 |
-| Synchronized narration cues through AZW3 round trips | 1,137 / 1,137 | 0 / 1,137 |
-| Vertical-writing text blocks in five Japanese EPUBs via Markdown | 1,971 / 1,971 | 0 |
-| Native Word footnote and endnote references (nine EPUBs) | 300 / 300 | 32 / 300 |
-| Right-to-left text blocks preserved via Markdown | 255 / 255 | 0 / 255 |
-| Illustrated table grids (complex corpus) via Markdown | 128 / 128 | 0 |
-| Definition lists through EPUB → Markdown → EPUB | 97 / 97 | 0 / 97 |
-| Embedded fonts in *The Waste Land* through EPUB → AZW3 | 12 / 12 | 6 / 12 |
-| Complex EPUB → AZW3 → EPUB round trips with zero EPUBCheck errors | 47 / 47 | 8 / 43 |
+| Print-page labels in AZW3 PAGE records (73 books) | 15,691 / 15,691 | 0 |
+| MathML equations (EPUB → Markdown → EPUB) | 10,281 / 10,281 | 0 |
+| Ruby annotations (EPUB → Markdown → EPUB) | 9,605 / 9,605 | 0 |
+| Roman, alphabetic, and unmarked list items (DOCX export) | 7,901 / 7,901 | 6,600 / 7,901 |
+| Vertical-writing text blocks (5 Japanese EPUBs via Markdown) | 1,971 / 1,971 | 0 |
+| Synchronized narration cues (AZW3 round trips) | 1,137 / 1,137 | 0 / 1,137 |
+| Native Word footnote & endnote references (9 EPUBs) | 300 / 300 | 32 / 300 |
+| Right-to-left text blocks via Markdown | 255 / 255 | 0 / 255 |
+| Illustrated table grids via Markdown | 128 / 128 | 0 |
+| Definition lists (EPUB → Markdown → EPUB) | 97 / 97 | 0 / 97 |
+| Complex EPUB → AZW3 → EPUB round trips with 0 EPUBCheck errors | 47 / 47 | 8 / 43 |
 
-The full record, with links to each method and dataset, is in [BENCHMARKS.md](BENCHMARKS.md#content-fidelity).
-
-</details>
-
-<details>
-<summary><b>Verification and reproducibility</b></summary>
-<br>
-
-The corpus pins 300 Project Gutenberg titles across eight languages, with 300 EPUBs, 300 legacy MOBIs, and 300 standalone AZW3s identified by byte count and SHA-256 ([corpus and restore instructions](corpus/README.md)). Real libmobi fixtures cover HUFF/CDIC compression, MOBI/KF8 combo files, nested navigation, embedded fonts, and bitmap artwork ([fixture verification](tests/KINDLE.md)). The release audit kept 100% of normalized text tokens and five-token phrases in all 900 outputs ([fidelity results](bench/FIDELITY.md#release-candidate-audit)).
-
-The timed paths use Bookconv's own readers and exporters; Calibre runs only as the comparison tool. [Method and reproduction](bench/README.md) · [EPUB per-book results](bench/baseline/results.csv) · [Kindle per-book results](bench/kindle-performance/results.csv) · [Markdown per-book results](bench/markdown-performance/results.csv)
+Corpus and fixture verification: [corpus/README.md](corpus/README.md) · [tests/KINDLE.md](tests/KINDLE.md) · [bench/FIDELITY.md](bench/FIDELITY.md) · [BENCHMARKS.md](BENCHMARKS.md)
 
 </details>
-
-**[→ Full benchmark and fidelity record](BENCHMARKS.md)**
 
 ## Limitations
 
-- KFX, AZW4, and PDF are unsupported. Bookconv cannot convert DRM-protected books or write FictionBook, standalone HTML, or CBZ files.
-- Use the CLI, not the browser, to include local images referenced by a Markdown manuscript.
-- Complex page layout, conditional CSS, scripting, narration, and interactive elements can be lost during a Markdown round trip.
+- **Unsupported formats:** KFX, AZW4, PDF, and DRM-protected books are not supported. Writing FB2, standalone HTML, or CBZ is not supported.
+- **Local Markdown images:** Use the CLI (not the browser UI) when converting Markdown files that reference local image files.
+- **Markdown round trips:** Complex page layout, conditional CSS, scripting, narration, and interactive widgets are not preserved through Markdown.
 
 <details>
-<summary><b>Notes for each conversion route</b></summary>
+<summary><b>Per-route conversion details</b></summary>
 <br>
 
-- **Unsupported formats.** KFX, AZW4, and PDF are unsupported. Bookconv cannot convert DRM-protected books or write FictionBook, standalone HTML, or CBZ files.
-- **EPUB ↔ Markdown round trips.** Markdown exports store supported embedded text fonts in a companion asset folder. Complex page layout, conditional CSS, scripting, narration, and interactive elements can be lost during a Markdown round trip. Chapter navigation becomes document links and anchors, with missing destinations sometimes falling back to the start of a chapter.
-- **EPUB → legacy MOBI.** EPUB-to-MOBI export produces a reflowable legacy MOBI 6 file with PalmDOC compression. It carries across reading order, native nested navigation, print-page maps, internal links, common HTML formatting, and linked JPEG, PNG, and GIF images. WebP artwork is converted to PNG or animated PNG. Embedded fonts, vector drawing, fixed layout, and the full EPUB stylesheet cascade are outside this route.
-- **EPUB → AZW3.** EPUB-to-AZW3 export writes standalone KF8 with PalmDOC compression. It preserves reading-order XHTML, nested navigation, linked stylesheets, SVG, supported raster images (including WebP converted to PNG or animated PNG), and TrueType and OpenType fonts, including WOFF 1, WOFF2, and IDPF-obfuscated fonts. It also carries MP3 and MP4 audio, MP4 and WebM video, and UTF-8 WebVTT and TTML captions through EPUB round trips. Bookconv also restores UTF-8 SMIL media overlays with local MP3 or MP4 narration when it reimports the AZW3. Native Kindle narration, scripts, and fixed-layout device behavior are outside this route.
-- **Kindle → EPUB.** Kindle-to-EPUB conversion rebuilds the EPUB and restores page navigation from binary PAGE records, an embedded page list, or labelled chapter markers. Legacy MOBI styling and pagination can change, and only recognized resource types are carried over. Embedded BMP artwork is converted losslessly to PNG. Unreadable bitmaps and those beyond the decoding limits are skipped.
-- **EPUB → Kobo KEPUB.** EPUB-to-KEPUB adds Kobo reading positions to reflowable XHTML in the reading order and retains the EPUB package, navigation, images, stylesheets, and fonts. Fixed-layout pages stay intact. Export requires DRM-free, unsigned EPUB input.
-- **EPUB → DOCX.** EPUB-to-DOCX uses native Word paragraphs, headings, lists, tables, and links. It embeds linked JPEG, PNG, and GIF images and exports static SVG as native Word artwork with PNG fallbacks. It retains available image descriptions. It preserves Roman and alphabetic list markers, HTML reading direction, and explicit CSS page breaks. It exports MathML and ruby as native Word equations and phonetic guides, and turns explicitly typed EPUB notes into native Word footnotes and endnotes. Full EPUB stylesheet layout and Word font embedding are outside this route.
-- **DOCX → EPUB.** DOCX import preserves the main story, heading navigation, common inline styles, links, numbered and bulleted lists, accessible image descriptions, tables with merged cells, and linked notes. It preserves explicit page breaks and section starts, restores reading direction and native SVG pictures, and converts Word phonetic guides to ruby. It preserves Word equations as native MathML, including fractions, roots, matrices, and limits. It keeps embedded TrueType and OpenType outlines marked for installable or editable embedding, including explicit font selections inherited from Word styles. Theme font resolution, page layout, page headers and footers, and decorative picture bullets are outside this route’s current coverage.
-- **FictionBook 2 → EPUB.** FictionBook 2 import preserves nested chapter navigation, linked notes, verse, tables, contributor metadata, and embedded raster images. Each ZIP must contain a single FB2 book. This route uses its own stylesheet and skips unsupported binary assets.
-- **HTML and HTMLZ → EPUB.** HTML import follows local HTML links within the input directory or HTMLZ archive. It preserves linked stylesheets, local CSS imports, supported raster images, linked and inline static SVG drawings, and fonts. HTMLZ is a ZIP containing a root `index.html` or a single HTML file, plus its resources. Use HTMLZ in the browser for books with multiple files. Scripts and remote resources are outside this conversion route.
-- **EPUB → HTMLZ.** HTMLZ export keeps the original EPUB chapters, stylesheets, and local resources in their existing directory layout. The root index provides reading order and the source table of contents when available. Remote resources keep their source URLs. The export copies embedded font files as packaged.
-- **CBZ → EPUB.** CBZ import preserves JPEG, PNG, GIF, and WebP pages in natural filename order, keeping wide spreads on one canvas. A root `ComicInfo.xml` can supply credits, the cover, bookmarks, and right-to-left reading direction. The output includes page labels and preserves any bookmark text. Artwork descriptions require separate authoring. Other comic archive formats are outside this route.
-- **Plain text ↔ EPUB.** TXT import accepts UTF-8, BOM-marked UTF-16, and Windows-1252. It keeps hard line breaks and indentation inside paragraphs, uses form feeds as section boundaries, and recognizes standalone numbered chapter headings. EPUB-to-TXT writes UTF-8 in spine order with image descriptions where available. It omits linked destinations, artwork, and ebook styling.
-- **Markdown → EPUB.** Markdown-to-EPUB generates chapters from headings and applies its own stylesheet. Scripted and interactive manuscripts are outside the supported conversion profile. Use the CLI to include supported local images referenced by a Markdown manuscript.
+| Route | Preserved | Out of scope |
+| --- | --- | --- |
+| **EPUB ↔ Markdown** | Headings, links/anchors, tables, MathML, ruby, verse, RTL/vertical text, print-page markers, embedded text fonts (in `<stem>_images/`) | Complex layout, conditional CSS, scripts, narration, interactivity |
+| **EPUB → MOBI** | Reflowable MOBI 6 (PalmDOC), nested TOC, print-page maps, internal links, JPEG/PNG/GIF (WebP → PNG/APNG) | Embedded fonts, SVG, fixed layout, full CSS cascade |
+| **EPUB → AZW3** | Standalone KF8 (PalmDOC), XHTML, nested TOC, CSS, SVG, raster images, TTF/OTF/WOFF/WOFF2/obfuscated fonts, MP3/MP4/WebM media, WebVTT/TTML captions, SMIL overlays (on reimport) | Native Kindle narration, scripts, fixed-layout device quirks |
+| **Kindle → EPUB** | Rebuilt EPUB with PAGE records / page lists / chapter markers; BMP → lossless PNG | Exact legacy pagination; unreadable/oversized bitmaps skipped |
+| **EPUB → KEPUB** | Kobo spans on reflowable XHTML; retains package, TOC, assets, fonts, and fixed-layout pages | Signed or DRM-protected EPUBs |
+| **EPUB ↔ DOCX** | Native paragraphs, headings, lists (incl. Roman/alpha), tables/merges, images, static SVG + PNG fallback, alt text, RTL, page breaks, MathML ↔ Word equations, ruby ↔ phonetic guides, footnotes/endnotes, embedded TTF/OTF outlines (DOCX → EPUB) | Full EPUB stylesheet layout; Word headers/footers, theme fonts, decorative picture bullets |
+| **FB2 → EPUB** | Nested TOC, notes, verse, tables, contributor metadata, embedded raster images (single FB2 per `.fb2.zip`) | Unsupported binary assets; uses built-in stylesheet |
+| **HTML / HTMLZ → EPUB** | Local linked HTML chapters, CSS & `@import`, raster images, linked/inline static SVG, fonts (use HTMLZ in browser UI for multi-file books) | Scripts, remote resources |
+| **EPUB → HTMLZ** | Original chapters, stylesheets, fonts, and directory layout with root `index.html` and TOC | Remote resource bundling |
+| **CBZ → EPUB** | JPEG/PNG/GIF/WebP pages in natural order, wide spreads, `ComicInfo.xml` metadata/cover/bookmarks/RTL | Non-CBZ comic formats |
+| **TXT ↔ EPUB** | UTF-8, UTF-16 (BOM), Windows-1252; line breaks, indentation, form-feed splits, numbered headings; spine-order UTF-8 export with optional alt text | Styling, links, artwork |
 
 </details>
 
@@ -211,14 +191,14 @@ The timed paths use Bookconv's own readers and exporters; Calibre runs only as t
 
 | Path | Contents |
 | --- | --- |
-| [`src/`](src/) | The Rust CLI, readers, and exporters. [`src/mobi/`](src/mobi/) holds the Kindle parser, decompression, and navigation code. |
-| [`web/`](web/) | The local browser interface and its server. |
-| [`tests/`](tests/) | Round-trip, Kindle, and per-format coverage. Run `cargo test --locked`. |
-| [`bench/`](bench/) | Benchmark runners, conformance tooling, and recorded results. |
-| [`corpus/`](corpus/) | Corpus manifests and fetch scripts. |
+| [`src/`](src/) | Rust CLI, library, format readers, and exporters ([`src/mobi/`](src/mobi/) holds the Kindle parser) |
+| [`web/`](web/) | Local browser UI and zero-dependency Node.js server |
+| [`tests/`](tests/) | Integration, round-trip, and Kindle fixture tests (`cargo test --locked`) |
+| [`bench/`](bench/) | Benchmark harnesses, conformance checks, and recorded datasets |
+| [`corpus/`](corpus/) | Pinned corpus manifest and fetch scripts |
 
-See the [development guide](DEVELOPMENT.md) for building from source, running the Rust and browser test suites, and reproducing the benchmarks.
+See [DEVELOPMENT.md](DEVELOPMENT.md) for build instructions, test suites, and benchmark reproduction.
 
 ## License
 
-Bookconv is available under the [MIT License](LICENSE).
+MIT — see [LICENSE](LICENSE).
