@@ -120,7 +120,7 @@ pub(crate) struct FixedLayout {
 pub fn write(book: &Publication, out: &Path) -> Result<()> {
     anyhow::ensure!(!book.parts.is_empty(), "the book has no readable content");
     let mut temp = crate::util::temporary_output(out)?;
-    write_package(book, temp.as_file_mut(), None, |i, zip| {
+    write_package(book, temp.as_file_mut(), None, CompressionMethod::Deflated, |i, zip| {
         zip.write_all(&book.resources[i].data)?;
         Ok(())
     })?;
@@ -132,16 +132,17 @@ pub(crate) fn write_package(
     book: &Publication,
     file: impl std::io::Seek + Write,
     layout: Option<&FixedLayout>,
+    text_compression: CompressionMethod,
     mut write_resource: impl FnMut(usize, &mut dyn Write) -> Result<()>,
 ) -> Result<()> {
     anyhow::ensure!(!book.parts.is_empty(), "the book has no readable content");
     let mut zip = ZipWriter::new(file);
     let stored = SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
-    let deflated = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+    let text_options = SimpleFileOptions::default().compression_method(text_compression);
 
     zip.start_file("mimetype", stored)?;
     zip.write_all(b"application/epub+zip")?;
-    zip.start_file("META-INF/container.xml", deflated)?;
+    zip.start_file("META-INF/container.xml", text_options)?;
     zip.write_all(
         br#"<?xml version="1.0" encoding="UTF-8"?>
 <container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
@@ -328,7 +329,7 @@ pub(crate) fn write_package(
         opf.push_str(&format!("<itemref idref=\"p{}\"/>\n", i + 1));
     }
     opf.push_str("</spine>\n</package>\n");
-    zip.start_file("OEBPS/content.opf", deflated)?;
+    zip.start_file("OEBPS/content.opf", text_options)?;
     zip.write_all(opf.as_bytes())?;
 
     let fallback = [TocEntry {
@@ -429,18 +430,18 @@ pub(crate) fn write_package(
     }
     nav.push_str("</body>\n</html>\n");
     ncx.push_str("</navMap>\n</ncx>\n");
-    zip.start_file("OEBPS/nav.xhtml", deflated)?;
+    zip.start_file("OEBPS/nav.xhtml", text_options)?;
     zip.write_all(nav.as_bytes())?;
-    zip.start_file("OEBPS/toc.ncx", deflated)?;
+    zip.start_file("OEBPS/toc.ncx", text_options)?;
     zip.write_all(ncx.as_bytes())?;
 
     for (i, p) in book.parts.iter().enumerate() {
-        zip.start_file(format!("OEBPS/{}", p.name), deflated)?;
+        zip.start_file(format!("OEBPS/{}", p.name), text_options)?;
         let xhtml = marked_pages.get(i).map_or(p.xhtml.as_str(), |part| &part.xhtml);
         zip.write_all(xhtml.as_bytes())?;
     }
     for s in &book.styles {
-        zip.start_file(format!("OEBPS/{}", s.name), deflated)?;
+        zip.start_file(format!("OEBPS/{}", s.name), text_options)?;
         zip.write_all(s.content.as_bytes())?;
     }
     for (i, r) in book.resources.iter().enumerate() {
@@ -448,7 +449,7 @@ pub(crate) fn write_package(
         write_resource(i, &mut zip)?;
     }
     for (i, overlay) in overlays.documents.iter().enumerate() {
-        zip.start_file(format!("OEBPS/overlay{}.smil", i + 1), deflated)?;
+        zip.start_file(format!("OEBPS/overlay{}.smil", i + 1), text_options)?;
         zip.write_all(overlay.smil.as_bytes())?;
     }
     zip.finish()?;

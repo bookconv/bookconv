@@ -383,7 +383,6 @@ fn escape_attr(value: &str) -> String {
 
 /// Prepares chapter XHTML for conversion.
 pub struct Prep {
-    tag: &'static Regex,
     attr: &'static Regex,
     style: &'static Regex,
     token: &'static Regex,
@@ -398,8 +397,6 @@ impl Default for Prep {
 
 impl Prep {
     pub fn new() -> Self {
-        static TAG: LazyLock<Regex> =
-            LazyLock::new(|| Regex::new(r"<(/?)([A-Za-z][A-Za-z0-9:_-]*)([^<>]*)>").unwrap());
         static ATTR: LazyLock<Regex> = LazyLock::new(|| {
             Regex::new(r#"([A-Za-z_:][-A-Za-z0-9_:.]*)\s*=\s*(?:"([^"]*)"|'([^']*)')"#).unwrap()
         });
@@ -410,12 +407,33 @@ impl Prep {
         static STYLESHEET: LazyLock<Regex> =
             LazyLock::new(|| Regex::new(r"(?is)<link\b[^>]*>").unwrap());
         Prep {
-            tag: &TAG,
             attr: &ATTR,
             style: &STYLE,
             token: &TOKEN,
             stylesheet: &STYLESHEET,
         }
+    }
+
+    // Both passes need the same simple tag boundaries. As before, a nested
+    // '<' starts a new candidate, even inside a quoted attribute.
+    fn tags(body: &str) -> impl Iterator<Item = (usize, &str, bool, &str, &str)> {
+        let mut end = 0;
+        body.split_inclusive('>').filter_map(move |chunk| {
+            end += chunk.len();
+            let start = chunk.rfind('<')?;
+            let whole = &chunk[start..];
+            let inner = whole[1..].strip_suffix('>')?;
+            let closing = inner.starts_with('/');
+            let inner = inner.strip_prefix('/').unwrap_or(inner);
+            if !inner.as_bytes().first()?.is_ascii_alphabetic() {
+                return None;
+            }
+            let name_len = inner.bytes().take_while(|b| {
+                b.is_ascii_alphanumeric() || matches!(b, b':' | b'_' | b'-')
+            }).count();
+            let (name, attrs) = inner.split_at(name_len);
+            Some((end - whole.len(), whole, closing, name, attrs))
+        })
     }
 
     /// Stylesheets embedded in a chapter's `<head>`.
@@ -485,13 +503,13 @@ impl Prep {
         let mut order: Vec<String> = Vec::new();
         for (path, body) in bodies {
             order.push(path.to_string());
-            for m in self.tag.captures_iter(body) {
-                if &m[1] == "/" {
+            for (_, _, closing, name, attrs) in Self::tags(body) {
+                if closing || !attrs.contains('=') {
                     continue;
                 }
-                let is_a = m[2].eq_ignore_ascii_case("a");
-                let pagebreak = self.pagebreak(&m[3]);
-                for a in self.attr.captures_iter(&m[3]) {
+                let is_a = name.eq_ignore_ascii_case("a");
+                let pagebreak = self.pagebreak(attrs);
+                for a in self.attr.captures_iter(attrs) {
                     let key = a[1].to_ascii_lowercase();
                     let value = a.get(2).or(a.get(3)).map_or("", |v| v.as_str());
                     if key == "id" || (is_a && key == "name") {
@@ -584,13 +602,12 @@ impl Prep {
         let mut raw_html_depth = 0usize;
         let mut verse_tags = 0usize;
         let mut verse_tag = String::new();
-        for m in self.tag.captures_iter(body) {
-            let whole = m.get(0).unwrap();
-            out.push_str(&body[last..whole.start()]);
-            last = whole.end();
-            let name = m[2].to_ascii_lowercase();
+        for (start, whole, closing, name, rest) in Self::tags(body) {
+            out.push_str(&body[last..start]);
+            last = start + whole.len();
+            let name = name.to_ascii_lowercase();
             let raw_html = matches!(name.as_str(), "math" | "ruby" | "dl");
-            if &m[1] == "/" {
+            if closing {
                 if verse_tags > 0 && verse_tag == name {
                     verse_tags -= 1;
                 }
@@ -602,16 +619,15 @@ impl Prep {
                 }
                 // `<br></br>` is one break in XHTML but two to an HTML parser.
                 if !matches!(name.as_str(), "br" | "hr" | "img") {
-                    out.push_str(whole.as_str());
+                    out.push_str(whole);
                 }
                 continue;
             }
-            let rest = m.get(3).unwrap();
-            let self_closing = rest.as_str().trim_end().ends_with('/');
+            let self_closing = rest.trim_end().ends_with('/');
             if !self_closing {
                 if verse_tags > 0 && verse_tag == name {
                     verse_tags += 1;
-                } else if verse_tags == 0 && rest.as_str().starts_with(verse::MARKER_ATTR) {
+                } else if verse_tags == 0 && rest.starts_with(verse::MARKER_ATTR) {
                     verse_tag.clone_from(&name);
                     verse_tags = 1;
                 }
@@ -628,18 +644,19 @@ impl Prep {
                 continue;
             }
 
-            let pagebreak = self.pagebreak(rest.as_str());
+            let pagebreak = self.pagebreak(rest);
             let mut edits: Vec<(usize, usize, String)> = Vec::new();
             let mut anchors: Vec<usize> = Vec::new();
             let mut svg_image: Option<String> = None;
             let mut has_href = false;
             let mut class = None;
             let mut style = None;
-            for a in self.attr.captures_iter(rest.as_str()) {
+            for a in self.attr.captures_iter(rest) {
                 let key = a[1].to_ascii_lowercase();
                 let v = a.get(2).or(a.get(3)).unwrap();
                 let value = v.as_str();
-                let span = (rest.start() + v.start(), rest.start() + v.end());
+                let offset = whole.len() - rest.len() - 1;
+                let span = (offset + v.start(), offset + v.end());
                 match (name.as_str(), key.as_str()) {
                     ("img", "src") => {
                         let src = unescape_attr(value.trim());
@@ -699,10 +716,10 @@ impl Prep {
                 continue;
             }
 
-            let mut tag = whole.as_str().to_string();
+            let mut tag = whole.to_string();
             edits.sort_by_key(|e| std::cmp::Reverse(e.0));
             for (start, end, new) in edits {
-                tag.replace_range(start - whole.start()..end - whole.start(), &new);
+                tag.replace_range(start..end, &new);
             }
             // An anchor on a link itself goes in front, not into the link text.
             let before = anchor_goes_before(&name) || (name == "a" && has_href);
@@ -1783,6 +1800,19 @@ mod tests {
 
     fn convert(body: &str) -> String {
         convert_book(&[("c1.xhtml", body)], "", &[]).remove(0)
+    }
+
+    #[test]
+    fn tag_boundaries_match_the_original_pattern() {
+        let body = r#"π < 2 > <h2 id="é">a</h2><x:y_z-1/><bad <A href='x>y'>
+            <!doctype html><!-- <i> --><1><pλ> <<b><img src="a<b"> </unfinished"#;
+        let pattern = Regex::new(r"<(/?)([A-Za-z][A-Za-z0-9:_-]*)([^<>]*)>").unwrap();
+        let expected = pattern.captures_iter(body).map(|captures| {
+            let whole = captures.get(0).unwrap();
+            let [slash, name, attrs] = captures.extract().1;
+            (whole.start(), whole.as_str(), slash == "/", name, attrs)
+        });
+        assert!(Prep::tags(body).eq(expected));
     }
 
     #[test]

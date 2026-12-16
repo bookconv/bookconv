@@ -197,7 +197,17 @@ pub fn convert_file(input: &Path, output: &Path, opts: &md2epub::Options) -> Res
                 .tempdir()
                 .context("cannot create temporary directory for Kindle to Markdown conversion")?;
             let tmp_epub = tmp_dir.path().join("book.epub");
-            epubwrite::write(&book, &tmp_epub)?;
+            // The Markdown reader immediately reopens these chapters.
+            epubwrite::write_package(
+                &book,
+                std::fs::File::create(&tmp_epub)?,
+                None,
+                zip::CompressionMethod::Stored,
+                |i, zip| {
+                    zip.write_all(&book.resources[i].data)?;
+                    Ok(())
+                },
+            )?;
             convert_file(&tmp_epub, output, opts)
         }
         (Format::Text, Format::Markdown) => bail!("TXT input currently supports EPUB output"),
