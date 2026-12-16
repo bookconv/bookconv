@@ -1,0 +1,25 @@
+# Changelog
+
+## 0.2.0
+
+### New formats
+
+- **Output:** AZW3, legacy MOBI, DOCX, Kobo KEPUB, HTMLZ, and TXT from EPUB.
+- **Input:** DOCX, FictionBook 2, HTML and HTMLZ, CBZ, and TXT to EPUB.
+
+### Better conversions
+
+- Markdown round trips keep print pages, MathML, ruby, definition lists, verse, tables, right-to-left and vertical text, and embedded fonts.
+- Kindle books keep print-page navigation, fonts, audio, video, and captions. Links, contents, and damaged markup are handled more reliably.
+- Pictures exported to Markdown are kept when their names differ only by case, and their links work when the book's file name has spaces, brackets, `%`, or `#`.
+
+### Safer batches
+
+- `batch --out` now repeats the source folder structure. Version 0.1.0 put every result in one folder.
+- Books with the same name no longer overwrite each other. Two formats of one book are both converted.
+- A damaged book is reported and the rest of the batch continues.
+- A failed conversion leaves an existing output file unchanged.
+
+### Removed
+
+- The bundled browser interface. Bookconv is now a single command-line program and needs no Node.js.
