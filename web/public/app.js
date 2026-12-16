@@ -1,10 +1,10 @@
 import { showDocs } from "./docs.js";
 import { preview } from "./preview.js";
 import { archiveNames, zipStore } from "./zip.js";
+import { showCheck, showReport } from "./quality.js";
 import * as library from "./library.js";
+import { Engine, detect, formats } from "./engine.js";
 
-const demo = new URLSearchParams(location.search).has("demo");
-const { Engine, detect, formats } = await import(demo ? "./dev-engine.js" : "./engine.js");
 const engine = new Engine();
 window.addEventListener("pagehide", event => {
   if (!event.persisted) engine.dispose();
@@ -18,7 +18,7 @@ const labels = {
 const aliases = { markdown: "md", kepub: "kepub.epub", "fb2.zip": "fb2", htm: "html", xhtml: "html" };
 const canonical = ext => aliases[ext] ?? ext;
 const editable = new Set(["md", "txt", "docx", "fb2", "html", "htmlz", "cbz"]);
-const HIDDEN_FIELDS = new Set(["title", "author", "identifier"]);
+const HIDDEN_FIELDS = new Set(["title", "author", "identifier", "size"]);
 const MAX_CONVERTING = 3;
 const MAX_READING = 4;
 const SLOW_AFTER_MS = 15_000;
@@ -553,7 +553,7 @@ async function convert(row) {
     if (ctrl.signal.aborted) return;
     row.result = {
       url: URL.createObjectURL(blob), blob, filename: name, size: blob.size,
-      summary: tidySummary(summary || ""), ms: milliseconds, isZip: zipped, downloaded: false,
+      summary: tidySummary(summary || ""), ms: milliseconds, isZip: zipped, downloaded: false, options,
     };
     row.status = "done";
     announce(`Converted ${row.file.name} to ${name} in ${formatMs(milliseconds)}.`);
@@ -695,6 +695,14 @@ function renderIdentity(row) {
       button("Edit text", {
         cls: "preview-btn edit-draft", ariaLabel: "Edit text of " + row.file.name,
         onClick: () => openEditor(row),
+      }),
+    ["epub", "kepub.epub"].includes(canonical(row.kind)) && row.info && row.status !== "blocked" &&
+      button("Check book", {
+        cls: "preview-btn", ariaLabel: "Check " + row.file.name + " for problems",
+        onClick: (event) => {
+          event.currentTarget.focus({ preventScroll: true });
+          showCheck(row.file, engine);
+        },
       }),
     // A row with no title line (Markdown) says it is waiting on the file line, which keeps its height.
     lead && waiting && el("span", { class: "wait", text: waiting }),
@@ -884,6 +892,13 @@ function renderOutcome(row) {
             // Some browsers don't focus a clicked button before opening a dialog.
             event.currentTarget.focus({ preventScroll: true });
             preview(r, row.target, engine);
+          },
+        }),
+        button("What was kept", {
+          cls: "preview-btn", ariaLabel: "See what was kept in " + r.filename,
+          onClick: (event) => {
+            event.currentTarget.focus({ preventScroll: true });
+            showReport(row.file, r.filename, r.options, engine);
           },
         }),
         r.summary && el("span", { class: "out-summary", text: r.summary }),

@@ -215,7 +215,7 @@ export function run(module, args, input, data) {
   } catch (code) {
     if (code !== 0) {
       if (code !== 1) throw code;
-      return { error: stderr.includes('is DRM-protected') ? 'drm' : 'damaged' };
+      return { error: stderr.includes('is DRM-protected') ? 'drm' : 'damaged', stdout };
     }
   }
   const files = new Map();

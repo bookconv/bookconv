@@ -20,11 +20,17 @@ function metadata(stdout, from) {
   };
 }
 
-async function processBook({ module, file, name, from, options }) {
+async function processBook({ module, file, name, from, options, check }) {
   const start = performance.now();
   const stem = name.slice(0, -from.length - 1).replace(/[\\/\x00-\x1f]/g, '_') || 'book';
   const input = '/in/' + stem + '.' + from;
   const data = new Uint8Array(await file.arrayBuffer());
+  if (check) {
+    // The command fails when it finds errors, but still prints its findings.
+    const { stdout, error } = run(module, ['check', input, '--json'], input, data);
+    const found = stdout ? JSON.parse(stdout) : [];
+    return found.length ? { result: found[0].problems } : { error: error ?? 'damaged' };
+  }
   const markdown = from === 'md' || from === 'markdown';
   if (!options && !markdown) {
     const info = run(module, ['info', input], input, data);
@@ -40,8 +46,10 @@ async function processBook({ module, file, name, from, options }) {
   for (const key of ['title', 'author', 'lang']) {
     if (options?.[key]) args.push('--' + key + '=' + options[key].replaceAll('\0', ''));
   }
+  if (options?.report) args.push('--report=json');
   const conversion = run(module, args, input, data);
   if (conversion.error) return conversion;
+  if (options?.report) return { result: JSON.parse(conversion.stdout).items };
   const { stdout, files } = conversion;
   if (!files.has(output)) return { error: 'crashed' };
   if (!options) {

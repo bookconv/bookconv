@@ -60,17 +60,27 @@ export class Engine {
     return this.#submit(file, null, signal);
   }
 
+  /** What a conversion keeps: the original and the result counted side by side. */
+  report(file, { to, title, author, lang, signal }) {
+    return this.#submit(file, { to, title, author, lang, report: true }, signal);
+  }
+
+  /** Problems in an EPUB, such as missing pictures and broken links. */
+  check(file, { signal } = {}) {
+    return this.#submit(file, null, signal, true);
+  }
+
   dispose() {
     for (const job of this.#jobs) job.abort();
     for (const worker of this.#idle) worker.terminate();
     this.#idle.length = 0;
   }
 
-  async #submit(file, options, signal) {
+  async #submit(file, options, signal, check = false) {
     if (signal?.aborted) throw new ConversionError('aborted');
     if (file.size > 200 * 1024 ** 2) throw new ConversionError('too-large');
     const from = detect(file.name);
-    if (!from || (options && !formats[from].includes(options.to))) {
+    if (!from || (check && !from.endsWith('epub')) || (options && !formats[from].includes(options.to))) {
       throw new ConversionError('unsupported');
     }
     return new Promise((resolve, reject) => {
@@ -99,7 +109,7 @@ export class Engine {
             worker = this.#idle.pop() ?? new Worker(new URL('./engine-worker.js', import.meta.url), { type: 'module' });
             worker.onmessage = ({ data }) => finish(data.error, data.result);
             worker.onerror = worker.onmessageerror = () => finish('crashed');
-            worker.postMessage({ module, file, name: file.name, from, options });
+            worker.postMessage({ module, file, name: file.name, from, options, check });
           } catch {
             finish('crashed');
           }

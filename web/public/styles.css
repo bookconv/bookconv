@@ -870,6 +870,28 @@ body:has(dialog[open]) { overflow: hidden; }
 }
 .edit-draft { flex: none; }
 .preview-btn:hover { text-decoration: underline; }
+#quality { width: min(620px, calc(100% - 24px)); padding: 0; }
+.quality-shell { display: grid; grid-template-rows: auto auto minmax(0, 1fr); max-height: min(760px, 86dvh); }
+#quality .editor-bar { padding: 10px 12px 0 24px; }
+#quality-title { font-size: var(--t-lg); font-weight: 580; letter-spacing: -.02em; }
+#quality-status { padding: 0 24px 14px; color: var(--ink-2); overflow-wrap: anywhere; }
+#quality-body { overflow: auto; padding: 0 24px 24px; }
+#quality-body:empty { display: none; }
+#quality-body .note { margin-top: var(--s4); }
+.quality-table { width: 100%; border-collapse: collapse; font-size: var(--t-sm); }
+.quality-table th { text-align: left; font-weight: 500; }
+.quality-table thead th { position: sticky; top: 0; background: var(--raised); color: var(--ink-2); }
+.quality-table :is(th, td) { padding: 9px 0 9px var(--s3); border-bottom: 1px solid var(--line); vertical-align: top; }
+.quality-table :is(th, td):first-child { padding-left: 0; overflow-wrap: anywhere; }
+.quality-table td, .quality-table thead th:not(:first-child) { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.quality-table small { display: block; margin-top: 2px; color: var(--ink-2); font-weight: 400; }
+.quality-table .is-lost td:last-child { color: var(--danger); font-weight: 600; }
+.problems { display: grid; gap: var(--s3); font-size: var(--t-sm); list-style: none; padding: 0; }
+.problems li { display: grid; grid-template-columns: 68px minmax(0, 1fr); border-bottom: 1px solid var(--line); padding-bottom: var(--s3); }
+.problems b { color: var(--ink-2); font-weight: 600; }
+.problems .error { color: var(--danger); }
+.problems :is(span, small) { grid-column: 2; overflow-wrap: anywhere; }
+.problems small { color: var(--ink-2); font-family: var(--font-mono); }
 #reader { width: min(740px, calc(100% - 24px)); padding: 0; }
 .reader-shell { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; height: min(760px, 86dvh); }
 #reader .editor-bar { padding: 10px 12px 10px 24px; border-bottom: 1px solid var(--line); }
