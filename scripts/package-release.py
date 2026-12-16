@@ -61,6 +61,9 @@ def main():
         shutil.copy2(args.binary_dir / binary, bundle)
         shutil.copy2(ROOT / "LICENSE", bundle)
         shutil.copy2(ROOT / "README.md", bundle)
+        (bundle / "docs").mkdir()
+        for filename in ("DejaVu-LICENSE.txt", "KFX.md"):
+            shutil.copy2(ROOT / "docs" / filename, bundle / "docs")
 
         candidate = scratch / (name + suffix)
         if windows:

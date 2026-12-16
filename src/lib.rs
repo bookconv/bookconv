@@ -1,4 +1,5 @@
 pub mod cbz;
+pub mod documents;
 pub mod docx;
 mod docxexport;
 pub mod epub;
@@ -12,6 +13,7 @@ pub mod mdexport;
 mod media_overlays;
 pub mod mobi;
 mod mobiexport;
+pub mod pdf;
 pub mod plain;
 pub mod publication;
 mod svg_bundle;
@@ -31,6 +33,11 @@ pub enum Format {
     Html,
     Htmlz,
     Cbz,
+    Cbt,
+    Pdf,
+    Rtf,
+    Odt,
+    Tcr,
     /// Kindle: MOBI, AZW, AZW3, PRC (read; .mobi and .azw3 also writable from EPUB/KEPUB)
     Kindle,
 }
@@ -50,12 +57,17 @@ impl Format {
             "fb2" => Some(Format::Fb2),
             "htm" | "html" | "xhtml" => Some(Format::Html),
             "htmlz" => Some(Format::Htmlz),
+            "cbt" => Some(Format::Cbt),
+            "pdf" => Some(Format::Pdf),
+            "rtf" => Some(Format::Rtf),
+            "tcr" => Some(Format::Tcr),
+            "odt" => Some(Format::Odt),
             "cbz" => Some(Format::Cbz),
             "txt" => Some(Format::Text),
             "docx" => Some(Format::Docx),
             "epub" => Some(Format::Epub),
             "md" | "markdown" => Some(Format::Markdown),
-            "mobi" | "azw" | "azw3" | "prc" => Some(Format::Kindle),
+            "mobi" | "azw" | "azw3" | "prc" | "pdb" => Some(Format::Kindle),
             _ => None,
         }
     }
@@ -65,6 +77,11 @@ impl Format {
             Format::Fb2 => "fb2",
             Format::Html => "html",
             Format::Htmlz => "htmlz",
+            Format::Cbt => "cbt",
+            Format::Pdf => "pdf",
+            Format::Rtf => "rtf",
+            Format::Tcr => "tcr",
+            Format::Odt => "odt",
             Format::Cbz => "cbz",
             Format::Epub => "epub",
             Format::Kepub => "kepub.epub",
@@ -79,13 +96,13 @@ impl Format {
 pub fn convert_file(input: &Path, output: &Path, opts: &md2epub::Options) -> Result<String> {
     let from = Format::from_path(input).with_context(|| {
         format!(
-            "unsupported input type: {} (supported: .epub, .kepub.epub, .md, .txt, .docx, .fb2, .fb2.zip, .html, .htmlz, .cbz, .mobi, .azw, .azw3, .prc)",
+            "unsupported input type: {} (supported: .epub, .kepub.epub, .md, .txt, .docx, .fb2, .fb2.zip, .html, .htmlz, .cbz, .mobi, .azw, .azw3, .prc, .pdb, .pdf, .rtf, .odt, .cbt, .tcr)",
             input.display()
         )
     })?;
     let to = Format::from_path(output).with_context(|| {
         format!(
-            "unsupported output type: {} (supported: .epub, .md, .txt, .htmlz, .mobi, .azw3, .docx, .kepub.epub)",
+            "unsupported output type: {} (supported: .epub, .md, .txt, .htmlz, .mobi, .azw3, .docx, .pdf, .rtf, .odt, .kepub.epub)",
             output.display()
         )
     })?;
@@ -97,12 +114,16 @@ pub fn convert_file(input: &Path, output: &Path, opts: &md2epub::Options) -> Res
 
     match (from, to) {
         (Format::Epub | Format::Kepub, Format::Kindle)
-            if output.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("mobi")) =>
+            if output
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("mobi")) =>
         {
             mobiexport::export(input, output)
         }
         (Format::Epub | Format::Kepub, Format::Kindle)
-            if output.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("azw3")) =>
+            if output
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("azw3")) =>
         {
             mobiexport::export_azw3(input, output)
         }
@@ -151,13 +172,27 @@ pub fn convert_file(input: &Path, output: &Path, opts: &md2epub::Options) -> Res
             }
             Ok(s)
         }
-        (Format::Cbz, Format::Epub) => {
+        (Format::Epub | Format::Kepub, Format::Pdf | Format::Rtf | Format::Odt) => {
+            documents::export(input, output, to)
+        }
+        (Format::Pdf, Format::Text) => pdf::to_text(input, output),
+        (Format::Pdf | Format::Rtf | Format::Odt | Format::Tcr, Format::Epub) => {
+            let book = documents::read(input, opts, from)?;
+            epubwrite::write(&book, output)?;
+            Ok(format!("{} text sections", book.parts.len()))
+        }
+        (Format::Cbz | Format::Cbt, Format::Epub) => {
             let mut comic = cbz::Comic::open(input, opts)?;
             comic.write(output)?;
             Ok(format!("{} comic pages", comic.book.parts.len()))
         }
         (
-            Format::Kindle | Format::Docx | Format::Fb2 | Format::Html | Format::Htmlz | Format::Text,
+            Format::Kindle
+            | Format::Docx
+            | Format::Fb2
+            | Format::Html
+            | Format::Htmlz
+            | Format::Text,
             Format::Epub,
         ) => {
             let book = match from {
@@ -177,27 +212,42 @@ pub fn convert_file(input: &Path, output: &Path, opts: &md2epub::Options) -> Res
                     .count()
             ))
         }
-        (Format::Kindle, Format::Markdown) => {
+        (
+            Format::Kindle | Format::Pdf | Format::Rtf | Format::Odt | Format::Tcr,
+            Format::Markdown,
+        ) => {
             // Go through a temporary EPUB so both paths share one Markdown exporter.
-            let book = mobi::read(input)?;
+            let book = if from == Format::Kindle {
+                mobi::read(input)?
+            } else {
+                documents::read(input, opts, from)?
+            };
             let tmp_dir = tempfile::Builder::new()
                 .prefix("bookconv-")
                 .tempdir()
-                .context("cannot create temporary directory for Kindle to Markdown conversion")?;
+                .context("cannot create temporary directory for Markdown conversion")?;
             let tmp_epub = tmp_dir.path().join("book.epub");
             epubwrite::write(&book, &tmp_epub)?;
             convert_file(&tmp_epub, output, opts)
         }
         (Format::Text, Format::Markdown) => bail!("TXT input currently supports EPUB output"),
         (format, Format::Text) if format != Format::Text => {
-            bail!("TXT output currently supports EPUB input")
+            bail!("TXT output currently supports EPUB, KEPUB and PDF input")
         }
+        (_, Format::Pdf | Format::Rtf | Format::Odt) => {
+            bail!("{} output requires EPUB or KEPUB input", to.extension())
+        }
+        (_, Format::Tcr) => bail!("writing TCR is not supported"),
+        (_, Format::Cbt) => bail!("writing CBT is not supported"),
+        (Format::Cbt, Format::Markdown) => bail!("CBT input currently supports EPUB output"),
         (_, Format::Cbz) => bail!("writing CBZ is not supported yet"),
         (Format::Cbz, Format::Markdown) => bail!("CBZ input currently supports EPUB output"),
         (_, Format::Html) => bail!("writing HTML is not supported yet"),
         (_, Format::Kepub) => bail!("Kobo KEPUB export requires an EPUB input"),
         (_, Format::Htmlz) => bail!("HTMLZ output currently requires EPUB input"),
-        (Format::Html | Format::Htmlz, Format::Markdown) => bail!("HTML input currently supports EPUB output"),
+        (Format::Html | Format::Htmlz, Format::Markdown) => {
+            bail!("HTML input currently supports EPUB output")
+        }
         (_, Format::Fb2) => bail!("writing FictionBook is not supported yet"),
         (Format::Fb2, Format::Markdown) => bail!("FB2 input currently supports EPUB output"),
         (_, Format::Docx) => bail!("DOCX output currently requires EPUB or KEPUB input"),

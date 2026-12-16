@@ -73,26 +73,47 @@ bookconv batch ./books --to epub --out ./converted
 ```
 
 **Options:**
-- `--title`, `--author`, `--lang`: override metadata when converting Markdown, TXT, DOCX, FB2, HTML, or CBZ to EPUB.
+- `--title`, `--author`, `--lang`: override metadata when converting Markdown, TXT, DOCX, FB2, HTML, PDF, RTF, ODT, TCR, CBZ or CBT to EPUB.
 - `--omit-image-descriptions`: exclude image alt text on EPUB/KEPUB → TXT (`convert` and `batch --to txt`).
 - `--force`: overwrite existing outputs in `batch`.
 - Markdown exports containing images or embedded fonts write a companion `<stem>_images/` folder beside the `.md` file.
 
 ## Supported formats
 
+The table describes the current source build. Build from source for PDF, RTF, ODT, CBT, PalmDOC (`.pdb`) and TCR. These additions are outside the v0.2.0 binaries.
+
 | Input | Output |
 | --- | --- |
-| EPUB (`.epub`) | Markdown, TXT, HTMLZ, MOBI, AZW3, DOCX, Kobo KEPUB |
-| Kobo KEPUB (`.kepub.epub`, `.kepub`) | Markdown, TXT, HTMLZ, MOBI, AZW3, DOCX |
+| EPUB (`.epub`) | Markdown, TXT, HTMLZ, MOBI, AZW3, DOCX, PDF, RTF, ODT, Kobo KEPUB |
+| Kobo KEPUB (`.kepub.epub`, `.kepub`) | Markdown, TXT, HTMLZ, MOBI, AZW3, DOCX, PDF, RTF, ODT |
 | Markdown (`.md`, `.markdown`) | EPUB |
 | Kindle (`.mobi`, `.azw`, `.azw3`, `.prc`, DRM-free) | EPUB, Markdown |
 | Plain text (`.txt`) | EPUB |
 | Word (`.docx`) | EPUB |
 | FictionBook 2 (`.fb2`, `.fb2.zip`) | EPUB |
 | HTML (`.html`, `.htm`, `.xhtml`, `.htmlz`) | EPUB |
-| Comic Book ZIP (`.cbz`) | Fixed-layout EPUB |
+| PDF (`.pdf`) | EPUB, Markdown, TXT, fixed-layout EPUB with `--fixed-layout` |
+| Rich Text Format (`.rtf`), OpenDocument Text (`.odt`) | EPUB, Markdown |
+| PalmDOC (`.pdb`), TCR (`.tcr`) | EPUB, Markdown |
+| Comic Book ZIP (`.cbz`), Comic Book TAR (`.cbt`) | Fixed-layout EPUB |
 
-`bookconv info` inspects EPUB, KEPUB, TXT, DOCX, FictionBook, HTML/HTMLZ, CBZ, and Kindle files.
+`bookconv info` inspects EPUB, KEPUB, TXT, DOCX, FictionBook, HTML/HTMLZ, CBZ, CBT, PDF, RTF, ODT, PalmDOC, TCR and Kindle files.
+
+### Choosing a PDF conversion
+
+```sh
+bookconv convert paper.pdf paper.epub                  # Extract selectable text
+bookconv convert scans.pdf pages.epub --fixed-layout   # Render one image per page
+bookconv convert paper.pdf paper.txt
+bookconv convert book.epub reading-copy.pdf
+bookconv batch ./books --to odt --out ./editable
+```
+
+- Text extraction follows the PDF content stream. Check paragraph breaks, columns, headers and reading order. Images and pages without text are omitted. There is no OCR. An entirely image-based PDF needs fixed layout or external OCR.
+- Fixed layout preserves the visual arrangement as PNG pages up to 2,400 pixels on the long side. Text cannot be searched or resized independently. Fonts and complex graphics can render differently. This option is available for single-file PDF to EPUB conversion. Batch EPUB conversion uses text extraction.
+- PDF input accepts unencrypted files up to 512 MiB and 4,096 pages. PDF export paginates the reading-order text on A4 pages with embedded [DejaVu Sans](docs/DejaVu-LICENSE.txt). Unsupported glyphs cause an error. Check mixed-direction text and complex scripts.
+- PDF, RTF and ODT exports use text and image descriptions. Original styling, illustrations, links and table layout are lost. RTF and ODT imports read text and basic metadata. TCR expands its byte dictionary and uses the TXT decoder. PalmDOC support covers compatible Palm database books only.
+
 
 ## Benchmarks
 
@@ -145,7 +166,7 @@ Corpus and fixture verification: [corpus/README.md](corpus/README.md) · [tests/
 
 ## Limitations
 
-- **Unsupported formats:** KFX, AZW4, PDF, and DRM-protected books are not supported. Writing FB2, standalone HTML, or CBZ is not supported.
+- **Unsupported formats:** [KFX](docs/KFX.md), AZW4 and DRM-protected books are not supported. Writing FB2, standalone HTML, TCR, CBT or CBZ is not supported.
 - **Markdown round trips:** Complex page layout, conditional CSS, scripting, narration, and interactive widgets are not preserved through Markdown.
 
 <details>
@@ -163,7 +184,7 @@ Corpus and fixture verification: [corpus/README.md](corpus/README.md) · [tests/
 | **FB2 → EPUB** | Nested TOC, notes, verse, tables, contributor metadata, embedded raster images (single FB2 per `.fb2.zip`) | Unsupported binary assets; uses built-in stylesheet |
 | **HTML / HTMLZ → EPUB** | Local linked HTML chapters, CSS & `@import`, raster images, linked/inline static SVG, fonts | Scripts, remote resources |
 | **EPUB → HTMLZ** | Original chapters, stylesheets, fonts, and directory layout with root `index.html` and TOC | Remote resource bundling |
-| **CBZ → EPUB** | JPEG/PNG/GIF/WebP pages in natural order, wide spreads, `ComicInfo.xml` metadata/cover/bookmarks/RTL | Non-CBZ comic formats |
+| **CBZ / CBT → EPUB** | JPEG/PNG/GIF/WebP pages in natural order, wide spreads, `ComicInfo.xml` metadata/cover/bookmarks/RTL | RAR and 7-Zip archives |
 | **TXT ↔ EPUB** | UTF-8, UTF-16 (BOM), Windows-1252; line breaks, indentation, form-feed splits, numbered headings; spine-order UTF-8 export with optional alt text | Styling, links, artwork |
 
 </details>

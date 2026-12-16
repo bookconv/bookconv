@@ -181,7 +181,7 @@ fn garbage_input_gives_clear_error() {
     let err = Book::open(&bad).err().unwrap().to_string();
     assert!(err.contains("not a valid EPUB"), "{err}");
 
-    let err = convert_file(&dir.join("x.pdf"), &dir.join("x.epub"), &Options::default())
+    let err = convert_file(&dir.join("x.unknown"), &dir.join("x.epub"), &Options::default())
         .err()
         .unwrap()
         .to_string();

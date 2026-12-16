@@ -55,7 +55,10 @@ pub(crate) fn decode(bytes: &[u8]) -> Result<Cow<'_, str>> {
 
 pub fn read(path: &Path, opts: &Options) -> Result<Publication> {
     let bytes = std::fs::read(path).with_context(|| format!("cannot read {}", path.display()))?;
-    let text = decode(&bytes)?;
+    from_text(path, opts, decode(&bytes)?)
+}
+
+pub(crate) fn from_text(path: &Path, opts: &Options, text: Cow<'_, str>) -> Result<Publication> {
     ensure!(
         !text.chars().any(|ch| matches!(ch, '\0'..='\u{8}' | '\u{b}' | '\u{e}'..='\u{1f}' | '\u{fffe}' | '\u{ffff}')),
         "plain text contains characters that EPUB cannot represent"

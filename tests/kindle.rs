@@ -304,6 +304,12 @@ fn palmdoc_text_converts_and_its_drm_variant_is_refused() {
     assert!(page.contains("<p>First line &amp; more</p>"), "{page}");
     assert!(page.contains("<p>Second &lt;line&gt;</p>"), "{page}");
 
+    let pdb = dir.join("old.pdb");
+    std::fs::copy(&src, &pdb).unwrap();
+    let markdown = dir.join("old.md");
+    convert_file(&pdb, &markdown, &Options::default()).unwrap();
+    assert!(std::fs::read_to_string(markdown).unwrap().contains("First line"));
+
     let locked = dir.join("locked.prc");
     std::fs::write(&locked, build_palmdoc(b"\x99\xa0 scrambled", 1)).unwrap();
     assert!(mobi::info(&locked).unwrap().drm);

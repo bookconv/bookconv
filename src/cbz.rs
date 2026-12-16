@@ -34,6 +34,19 @@ struct Page {
 impl Comic {
     pub fn open(input: &Path, opts: &crate::md2epub::Options) -> Result<Self> {
         let file = File::open(input).with_context(|| format!("cannot read {}", input.display()))?;
+        let file = if crate::Format::from_path(input) == Some(crate::Format::Cbt) {
+            repack_tar(file)?
+        } else {
+            file
+        };
+        Self::from_file(file, input, opts)
+    }
+
+    pub(crate) fn from_file(
+        file: File,
+        input: &Path,
+        opts: &crate::md2epub::Options,
+    ) -> Result<Self> {
         let mut archive = ZipArchive::new(file).context("cannot open CBZ archive")?;
         ensure!(archive.len() <= MAX_ENTRIES, "too many CBZ entries");
         let mut pages = Vec::new();
@@ -328,4 +341,49 @@ fn natural_cmp(a: &str, b: &str) -> Ordering {
         }
     }
     left.len().cmp(&right.len()).then(a.cmp(b))
+}
+
+// Keep TAR paths inside the archive. Never unpack links or files on disk.
+fn repack_tar(file: File) -> Result<File> {
+    let mut archive = tar::Archive::new(file);
+    let mut zip = zip::ZipWriter::new(tempfile::tempfile()?);
+    let mut total = 0;
+    for (index, entry) in archive.entries()?.enumerate() {
+        ensure!(index < MAX_ENTRIES, "too many CBT entries");
+        let mut entry = entry.context("invalid CBT archive")?;
+        if !entry.header().entry_type().is_file() {
+            continue;
+        }
+        let path = entry.path()?;
+        let path = path.strip_prefix(".").unwrap_or(&path);
+        if !path
+            .components()
+            .all(|part| matches!(part, std::path::Component::Normal(_)))
+        {
+            continue;
+        }
+        let name = path.to_string_lossy();
+        if !name.eq_ignore_ascii_case("ComicInfo.xml")
+            && !matches!(
+                path.extension()
+                    .and_then(|e| e.to_str())
+                    .unwrap_or_default()
+                    .to_ascii_lowercase()
+                    .as_str(),
+                "jpg" | "jpeg" | "png" | "gif" | "webp"
+            )
+        {
+            continue;
+        }
+        ensure!(entry.size() <= MAX_PAGE_BYTES, "CBT page too large");
+        total += entry.size();
+        ensure!(total <= MAX_BOOK_BYTES, "CBT exceeds 2 GiB");
+        zip.start_file(
+            name,
+            zip::write::SimpleFileOptions::default()
+                .compression_method(zip::CompressionMethod::Stored),
+        )?;
+        io::copy(&mut entry, &mut zip)?;
+    }
+    Ok(zip.finish()?)
 }

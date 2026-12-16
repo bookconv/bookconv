@@ -20,13 +20,16 @@ enum Cmd {
     Convert {
         input: PathBuf,
         output: PathBuf,
-        /// Book title (Markdown, TXT, DOCX, FB2, HTML, or CBZ to EPUB)
+        /// Render PDF pages as images in a fixed-layout EPUB
+        #[arg(long, conflicts_with = "omit_image_descriptions")]
+        fixed_layout: bool,
+        /// Book title (Markdown, TXT, DOCX, FB2, HTML, PDF, RTF, ODT, TCR, CBZ, or CBT to EPUB)
         #[arg(long)]
         title: Option<String>,
-        /// Author name (Markdown, TXT, DOCX, FB2, HTML, or CBZ to EPUB)
+        /// Author name (Markdown, TXT, DOCX, FB2, HTML, PDF, RTF, ODT, TCR, CBZ, or CBT to EPUB)
         #[arg(long)]
         author: Option<String>,
-        /// Language code such as en or hi (Markdown, TXT, DOCX, FB2, HTML, or CBZ to EPUB)
+        /// Language code such as en or hi (Markdown, TXT, DOCX, FB2, HTML, PDF, RTF, ODT, TCR, CBZ, or CBT to EPUB)
         #[arg(long)]
         lang: Option<String>,
         /// Exclude image alternative text when converting EPUB or KEPUB to TXT
@@ -62,6 +65,9 @@ enum Target {
     Mobi,
     Azw3,
     Docx,
+    Pdf,
+    Rtf,
+    Odt,
     Kepub,
 }
 
@@ -78,6 +84,7 @@ fn run(cli: Cli) -> Result<()> {
         Cmd::Convert {
             input,
             output,
+            fixed_layout,
             title,
             author,
             lang,
@@ -89,7 +96,14 @@ fn run(cli: Cli) -> Result<()> {
                 author,
                 language: lang,
             };
-            let summary = if omit_image_descriptions {
+            let summary = if fixed_layout {
+                if Format::from_path(&input) != Some(Format::Pdf)
+                    || Format::from_path(&output) != Some(Format::Epub)
+                {
+                    bail!("--fixed-layout requires PDF input and EPUB output");
+                }
+                bookconv::pdf::fixed(&input, &output, &opts)?
+            } else if omit_image_descriptions {
                 if !matches!(
                     (Format::from_path(&input), Format::from_path(&output)),
                     (Some(Format::Epub | Format::Kepub), Some(Format::Text))
@@ -121,10 +135,20 @@ fn run(cli: Cli) -> Result<()> {
 }
 
 fn info(file: &Path) -> Result<()> {
-    if Format::from_path(file) == Some(Format::Cbz) {
+    if Format::from_path(file) == Some(Format::Pdf) {
+        let (opts, pages) = bookconv::pdf::info(file, &Options::default())?;
+        println!(
+            "File:       {}\nFormat:     PDF\nTitle:      {}\nAuthor:     {}\nPages:      {pages}",
+            file.display(),
+            opts.title.unwrap_or_default(),
+            opts.author.unwrap_or_default()
+        );
+        return Ok(());
+    }
+    if let Some(format @ (Format::Cbz | Format::Cbt)) = Format::from_path(file) {
         let comic = cbz::Comic::open(file, &Options::default())?;
         println!("File:       {}", file.display());
-        println!("Format:     CBZ");
+        println!("Format:     {}", format.extension().to_uppercase());
         println!("Title:      {}", comic.book.title);
         println!("Author:     {}", comic.book.authors.join(", "));
         println!("Language:   {}", comic.book.language);
@@ -138,11 +162,21 @@ fn info(file: &Path) -> Result<()> {
         return Ok(());
     }
     if let Some(
-        format @ (Format::Docx | Format::Fb2 | Format::Html | Format::Htmlz | Format::Text),
+        format @ (Format::Tcr
+        | Format::Rtf
+        | Format::Odt
+        | Format::Docx
+        | Format::Fb2
+        | Format::Html
+        | Format::Htmlz
+        | Format::Text),
     ) = Format::from_path(file)
     {
         let opts = Options::default();
         let (name, book) = match format {
+            Format::Tcr => ("TCR", bookconv::documents::read(file, &opts, format)?),
+            Format::Rtf => ("RTF", bookconv::documents::read(file, &opts, format)?),
+            Format::Odt => ("ODT", bookconv::documents::read(file, &opts, format)?),
             Format::Fb2 => ("FB2", fb2::read(file, &opts)?),
             Format::Html | Format::Htmlz => ("HTML", htmlbook::read(file, &opts)?),
             Format::Text => ("TXT", plain::read(file, &opts)?),
@@ -200,7 +234,7 @@ fn info(file: &Path) -> Result<()> {
     }
     let format = Format::from_path(file).with_context(|| {
         format!(
-            "unsupported input type: {} (supported: .epub, .kepub.epub, .txt, .docx, .fb2, .fb2.zip, .html, .htmlz, .cbz, .mobi, .azw, .azw3, .prc)",
+            "unsupported input type: {} (supported: .epub, .kepub.epub, .txt, .docx, .fb2, .fb2.zip, .html, .htmlz, .cbz, .mobi, .azw, .azw3, .prc, .pdb, .pdf, .rtf, .odt, .cbt, .tcr)",
             file.display()
         )
     })?;
@@ -244,7 +278,9 @@ fn collect(dir: &Path, want: &[Format], found: &mut Vec<PathBuf>) -> Result<()> 
         let path = entry.path();
         if file_type.is_dir() {
             collect(&path, want, found)?;
-        } else if !file_type.is_symlink() && Format::from_path(&path).is_some_and(|f| want.contains(&f)) {
+        } else if !file_type.is_symlink()
+            && Format::from_path(&path).is_some_and(|f| want.contains(&f))
+        {
             found.push(path);
         }
     }
@@ -272,11 +308,33 @@ fn batch(
                 Format::Html,
                 Format::Htmlz,
                 Format::Cbz,
+                Format::Cbt,
+                Format::Pdf,
+                Format::Tcr,
+                Format::Rtf,
+                Format::Odt,
             ],
             "epub",
         ),
-        Target::Md => (&[Format::Epub, Format::Kepub, Format::Kindle], "md"),
+        Target::Md => (
+            &[
+                Format::Epub,
+                Format::Kepub,
+                Format::Kindle,
+                Format::Pdf,
+                Format::Odt,
+                Format::Tcr,
+                Format::Rtf,
+            ],
+            "md",
+        ),
+        Target::Txt if !omit_image_descriptions => {
+            (&[Format::Epub, Format::Kepub, Format::Pdf], "txt")
+        }
         Target::Txt => (&[Format::Epub, Format::Kepub], "txt"),
+        Target::Pdf => (&[Format::Epub, Format::Kepub], "pdf"),
+        Target::Odt => (&[Format::Epub, Format::Kepub], "odt"),
+        Target::Rtf => (&[Format::Epub, Format::Kepub], "rtf"),
         Target::Kepub => (&[Format::Epub], "kepub.epub"),
         Target::Htmlz => (&[Format::Epub, Format::Kepub], "htmlz"),
         Target::Mobi => (&[Format::Epub, Format::Kepub], "mobi"),
@@ -360,7 +418,10 @@ fn batch(
         start.elapsed()
     );
     if count(BatchOutcome::Failed) > 0 {
-        bail!("{} file(s) could not be converted", count(BatchOutcome::Failed));
+        bail!(
+            "{} file(s) could not be converted",
+            count(BatchOutcome::Failed)
+        );
     }
     Ok(())
 }
