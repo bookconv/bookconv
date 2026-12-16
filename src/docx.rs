@@ -1448,7 +1448,11 @@ pub fn read(input: &Path, opts: &Options) -> Result<Publication> {
         .author
         .as_deref()
         .or_else(|| core("creator"))
+        // Word separates the authors of a document with semicolons.
         .into_iter()
+        .flat_map(|names| names.split(';'))
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
         .map(str::to_owned)
         .collect();
     let lang = xml_escape(&language);

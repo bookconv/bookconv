@@ -1496,6 +1496,37 @@ fn has_writing_layout(node: &Node<'_>) -> bool {
     })
 }
 
+/// Emphasis that a class or inline style gives to a whole paragraph.
+fn paragraph_handler(styles: &Styles, handlers: &dyn Handlers, element: &Element) -> Option<HandlerResult> {
+    let result = block_layout_handler(handlers, element)?;
+    let Some(hint) = hint_for(styles, element).filter(|hint| hint.italic || hint.bold) else {
+        return Some(result);
+    };
+    let inner = result.content.trim();
+    if inner.is_empty()
+        || inner.contains("\n\n")
+        || inner.contains("BCNOTE")
+        || !matches!(escape_block_start(inner), std::borrow::Cow::Borrowed(_))
+        || inner.starts_with('<') && !inner.starts_with("<span") && !inner.starts_with("<a ")
+        || has_block(element.node)
+        || has_cell_image(element.node)
+        || has_ancestor(element.node, &["pre", "table", "i", "em", "cite", "b", "strong"])
+    {
+        return Some(result);
+    }
+    let marker = match (hint.italic, hint.bold) {
+        (true, true) => "***",
+        (true, false) => "*",
+        _ => "**",
+    };
+    let inner = if inner.contains('*') || markers_would_fail(element.node, inner) {
+        html_emphasis(inner, marker.len())
+    } else {
+        format!("{marker}{inner}{marker}")
+    };
+    Some(format!("\n\n{inner}\n\n").into())
+}
+
 fn block_layout_handler(handlers: &dyn Handlers, element: &Element) -> Option<HandlerResult> {
     if element.node.attr(verse::MARKER).is_some() || has_text_direction(element.node) || has_writing_layout(element.node) || is_pagebreak(element.node) {
         return Some(html_block(element.node));
@@ -1698,6 +1729,7 @@ pub fn strip_non_content(body: &str) -> std::borrow::Cow<'_, str> {
 
 pub fn converter(styles: Arc<Styles>) -> HtmlToMarkdown {
     let for_span = styles.clone();
+    let for_paragraphs = styles.clone();
     let for_blocks = styles;
     HtmlToMarkdown::builder()
         .options(Options {
@@ -1707,7 +1739,10 @@ pub fn converter(styles: Arc<Styles>) -> HtmlToMarkdown {
         .add_handler(vec!["dl"], |_: &dyn Handlers, element: &Element| {
             Some(html_block(element.node))
         })
-        .add_handler(vec!["div", "section", "blockquote", "p", "aside", "li", "ol", "ul"], block_layout_handler)
+        .add_handler(vec!["section", "blockquote", "aside", "li", "ol", "ul"], block_layout_handler)
+        .add_handler(vec!["div", "p"], move |handlers: &dyn Handlers, element: &Element| {
+            paragraph_handler(&for_paragraphs, handlers, element)
+        })
         .add_handler(vec!["i", "em", "b", "strong"], emphasis_handler)
         .add_handler(vec!["pre", "code", "kbd", "samp", "tt"], styled_code)
         .add_handler(

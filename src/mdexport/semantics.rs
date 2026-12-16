@@ -76,8 +76,8 @@ fn mark_languages<'a>(node: Node<'a, '_>, html: &str, outer: &str, inherited: &'
     if primary_language(current) != primary_language(outer) {
         // Direction needs the element itself, which then keeps its language.
         let kept = own.is_some()
-            && matches!(name, "p" | "div" | "section" | "blockquote" | "span" | "bdi" | "bdo")
-            && (matches!(name, "bdi" | "bdo") || node.attribute("dir").and_then(text_direction).is_some());
+            && matches!(name, "p" | "div" | "section" | "blockquote" | "span" | "bdi" | "bdo" | "ruby")
+            && (matches!(name, "bdi" | "bdo" | "ruby") || super::verse::root(node) || node.attribute("dir").and_then(text_direction).is_some());
         let container = is_block(name)
             && node.descendants().skip(1).any(|child| child.is_element() && is_block(child.tag_name().name()));
         let words = || {
@@ -305,6 +305,8 @@ impl Marked {
                 _ => format!("{anchors}[^{name}]"),
             }
         });
+        let targets: HashSet<&str> =
+            TARGETS.captures_iter(&text).filter_map(|link| link.get(1)).map(|name| name.as_str()).collect();
         let mut output = String::with_capacity(text.len());
         let mut rest = text.as_ref();
         while let Some(token) = START.captures(rest) {
@@ -313,11 +315,24 @@ impl Marked {
             let end = format!("\nBCNOTE{number}E\n");
             let after = &rest[whole.end()..];
             output.push_str(&rest[..whole.start()]);
-            let Some((length, (name, label))) = after.find(&end).zip(names.get(&number)) else {
+            let Some(length) = after.find(&end) else {
                 rest = after;
                 continue;
             };
-            let content = without_label(after[..length].trim(), label);
+            let mut content = after[..length].trim();
+            rest = &after[length + end.len()..];
+            let Some((name, label)) = names.get(&number) else {
+                // Only a block kept as HTML refers to this note. Markdown readers
+                // may leave out a footnote that has no Markdown reference.
+                output.push_str(&format!("<aside epub:type=\"footnote\">\n\n{content}\n\n</aside>\n"));
+                continue;
+            };
+            // A footnote needs no anchor of its own unless something else links to it.
+            let own = self.notes.get(number).and_then(|note| links.target_name(&note.path, &note.fragment));
+            if let Some(own) = own.filter(|name| !targets.contains(name)) {
+                content = content.strip_prefix(super::anchor(own).as_str()).unwrap_or(content).trim_start();
+            }
+            let content = without_label(content, label);
             output.push_str(&format!("[^{name}]: "));
             for (index, line) in content.lines().enumerate() {
                 if index > 0 {
@@ -329,23 +344,8 @@ impl Marked {
                 output.push_str(line);
             }
             output.push('\n');
-            rest = &after[length + end.len()..];
         }
         output.push_str(rest);
-        let output = TOKEN.replace_all(&output, "");
-        // Footnotes need no anchor of their own unless something else links to them.
-        let targets: HashSet<&str> = TARGETS.captures_iter(&output).filter_map(|link| link.get(1)).map(|name| name.as_str()).collect();
-        let unused: HashSet<&str> = names
-            .keys()
-            .filter_map(|number| self.notes.get(*number))
-            .filter_map(|note| links.target_name(&note.path, &note.fragment))
-            .filter(|name| !targets.contains(name))
-            .collect();
-        static ANCHOR: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"<a id="([^"]*)"></a>"#).unwrap());
-        ANCHOR
-            .replace_all(&output, |anchor: &Captures| {
-                if unused.contains(&anchor[1]) { String::new() } else { anchor[0].to_owned() }
-            })
-            .into_owned()
+        TOKEN.replace_all(&output, "").into_owned()
     }
 }

@@ -545,7 +545,7 @@ fn valid_attribute(element: &str, attribute: &str) -> bool {
         }
         "face" | "size" | "color" => element == "font",
         "border" | "cellpadding" | "cellspacing" => element == "table",
-        "id" | "class" | "style" | "title" | "lang" | "dir" | "role" | "aria-label"
+        "id" | "class" | "style" | "title" | "lang" | "xml:lang" | "dir" | "role" | "aria-label"
         | "aria-hidden" | "aria-labelledby" | "aria-describedby" | "epub:type" => true,
         _ => false,
     }
@@ -635,7 +635,9 @@ fn render_page(
     });
     let mut body_attributes = String::new();
     for key in ["class", "dir"] {
-        if let Some(value) = attribute(&page.body, key) {
+        // The page's own direction applies unless the body sets another.
+        let page_value = || attribute(&page.html, key).filter(|_| key == "dir");
+        if let Some(value) = attribute(&page.body, key).or_else(page_value) {
             let _ = write!(body_attributes, " {key}=\"{}\"", xml_escape(&value));
         }
     }
@@ -645,8 +647,9 @@ fn render_page(
     }
     let title = xml_escape(&page.title().unwrap_or_else(|| book_title.to_owned()));
     let lang = xml_escape(
-        &attribute(&page.html, "lang")
-            .filter(|lang| !lang.is_empty())
+        &["lang", "xml:lang"]
+            .into_iter()
+            .find_map(|key| attribute(&page.html, key).filter(|lang| !lang.is_empty()))
             .unwrap_or_else(|| language.to_owned()),
     );
     let epub = if body.contains(" epub:type=") { " xmlns:epub=\"http://www.idpf.org/2007/ops\"" } else { "" };
