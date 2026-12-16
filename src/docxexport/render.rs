@@ -1016,6 +1016,8 @@ impl Renderer<'_, '_> {
                 self.styles.capitalization(group, font.capitalization)
             };
             let row_caps = self.styles.capitalization(row, group_caps);
+            let group_font = if group == node { font } else { self.block_font(group, font) };
+            let row_font = self.block_font(row, group_font);
             let row_rtl = direction(row)
                 .or_else(|| (group != node).then(|| direction(group)).flatten())
                 .unwrap_or(font.right_to_left);
@@ -1063,7 +1065,7 @@ impl Renderer<'_, '_> {
                     let row_font = Font {
                         right_to_left: row_rtl,
                         capitalization: row_caps,
-                        ..font
+                        ..row_font
                     };
                     let cell_font = self.block_font(cell, row_font);
                     let mut paragraph = Paragraph {
@@ -1382,13 +1384,17 @@ pub(super) fn document(pages: &[Page], export: &mut Export<'_>) -> Result<Docume
                 let root = body(&tree).context("missing chapter body")?;
                 renderer.styles =
                     sheets.page(tree.root_element(), &page.path, renderer.export.book);
+                // The page element can set a language, weight or slant for the whole chapter.
+                let page_font = root
+                    .parent_element()
+                    .map_or_else(Font::default, |page| renderer.block_font(page, Font::default()));
                 let font = Font {
                     right_to_left: inherited_direction(root),
                     capitalization: root
                         .parent_element()
                         .map(|parent| renderer.inherited_capitalization(parent))
                         .unwrap_or_default(),
-                    ..Font::default()
+                    ..page_font
                 };
                 paragraph.right_to_left = font.right_to_left;
                 renderer.right_to_left_pages = renderer

@@ -605,6 +605,22 @@ pub(crate) fn font_style<'a>(
     (family.map(|(_, value)| value), appearance.map(|value| value.map(|(_, value)| value)))
 }
 
+/// Whether the styles make an element bold and italic. `None` leaves that to its parent or tag.
+pub(crate) fn emphasis<'a>(node: Node<'_, '_>, sheets: impl Iterator<Item = &'a Sheet>) -> [Option<bool>; 2] {
+    let (_, [weight, style, _]) = font_style(node, sheets);
+    let bold = weight.and_then(|weight| match weight.as_str() {
+        "bold" => Some(true),
+        "normal" | "initial" => Some(false),
+        number => number.parse::<f32>().ok().map(|number| number >= 600.0),
+    });
+    let italic = style.and_then(|style| match style.as_str() {
+        "normal" | "initial" => Some(false),
+        "inherit" | "unset" | "revert" => None,
+        _ => Some(true),
+    });
+    [bold, italic]
+}
+
 pub(crate) fn page_breaks<'a>(
     node: Node<'_, '_>,
     sheets: impl Iterator<Item = &'a Sheet>,

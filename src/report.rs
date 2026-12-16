@@ -5,12 +5,13 @@
 //! is reported as lost, with examples.
 
 use crate::epub::{parse_xml, Book};
-use crate::mdexport::{Prep, Styles};
+use crate::mdexport::{visibility, Prep, Styles};
 use crate::util::{primary_language, readable_xhtml, resolve, text_direction};
 use crate::{convert_file, Format};
 use anyhow::{Context, Result};
 use regex::Regex;
 use roxmltree::Node;
+use std::rc::Rc;
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 use std::sync::LazyLock;
@@ -22,7 +23,7 @@ const XML: &str = "http://www.w3.org/XML/1998/namespace";
 const SAMPLE: usize = 60;
 
 /// Everything a report counts, in the order it is shown.
-const KINDS: [&str; 24] = [
+const KINDS: [&str; 25] = [
     "Words",
     "Headings",
     "Contents entries",
@@ -34,6 +35,7 @@ const KINDS: [&str; 24] = [
     "Nested tables",
     "Table cells",
     "List items",
+    "Definition list entries",
     "Note references",
     "Footnotes and endnotes",
     "Equations",
@@ -157,7 +159,9 @@ struct Formatting<'a> {
 struct Reader<'a> {
     inventory: &'a mut Inventory,
     book_language: String,
+    /// Simple class rules, which say what is hidden.
     styles: Styles,
+    emphasis: Vec<Rc<visibility::Sheet>>,
     /// Files of the chapter's book, to ignore pictures that were already missing.
     files: &'a HashMap<String, bool>,
     path: &'a str,
@@ -254,7 +258,10 @@ impl Reader<'_> {
                     self.inventory.add("Table cells", text);
                 }
             }
-            "li" | "dt" | "dd" => {
+            // A note in a list is counted as a note.
+            "li" if is_a(node, &["footnote", "endnote", "rearnote", "note"], &["doc-footnote", "doc-endnote"]) => {}
+            "dt" | "dd" => self.inventory.add("Definition list entries", content(node)),
+            "li" => {
                 let own = node.children().filter(|child| !matches!(child.tag_name().name(), "ul" | "ol" | "dl"));
                 let text: String = own.map(|child| child.text().filter(|_| child.is_text()).map_or_else(|| raw_content(child), str::to_owned)).collect();
                 self.inventory.add("List items", condensed(&text));
@@ -322,8 +329,9 @@ impl Reader<'_> {
             if matches!(tag, "rt" | "math") {
                 continue;
             }
-            context.italic |= hint.italic || matches!(tag, "i" | "em" | "cite" | "dfn" | "var");
-            context.bold |= hint.bold || matches!(tag, "b" | "strong" | "th") || is_heading(tag);
+            let [bold, italic] = visibility::emphasis(node, self.emphasis.iter().map(Rc::as_ref));
+            context.italic = italic.unwrap_or(context.italic || matches!(tag, "i" | "em" | "cite" | "dfn" | "var"));
+            context.bold = bold.unwrap_or(context.bold || matches!(tag, "b" | "strong" | "th") || is_heading(tag));
             match node.attribute("dir").and_then(text_direction) {
                 Some("rtl") => context.rtl = true,
                 Some("ltr") => context.rtl = false,
@@ -378,7 +386,7 @@ pub fn inventory(path: &Path) -> Result<Inventory> {
     let files = book.archive.file_names().map(|name| (name.to_owned(), true)).collect();
     let book_language = primary_language(book.language.as_deref().unwrap_or(""));
     let prep = Prep::new();
-    let mut sheets: HashMap<String, Option<String>> = HashMap::new();
+    let mut sheets: HashMap<String, Option<(String, Rc<visibility::Sheet>)>> = HashMap::new();
     for index in book.spine.clone() {
         let item = &book.manifest[index];
         let (path, kind) = (item.path.clone(), item.media_type.clone());
@@ -393,16 +401,21 @@ pub fn inventory(path: &Path) -> Result<Inventory> {
         let text = crate::plain::decode(&bytes).with_context(|| format!("cannot decode {path}"))?;
         anyhow::ensure!(!crate::mobi::xhtml::is_hostile(&text), "chapter {path} is damaged (its markup is nested too deeply)");
         let mut styles = Styles::default();
+        let mut emphasis = Vec::new();
         for href in prep.linked_css(&text) {
             let sheet = sheets.entry(resolve(&path, &href)).or_insert_with_key(|sheet| {
-                Some(String::from_utf8_lossy(&book.read_bytes(sheet).ok()?).into_owned())
+                let css = String::from_utf8_lossy(&book.read_bytes(sheet).ok()?).into_owned();
+                let emphasis = Rc::new(visibility::Sheet::parse_emphasis(&css));
+                Some((css, emphasis))
             });
-            if let Some(css) = sheet {
+            if let Some((css, sheet)) = sheet {
                 styles.add_css(css);
+                emphasis.push(Rc::clone(sheet));
             }
         }
         for css in prep.embedded_css(&text) {
             styles.add_css(css);
+            emphasis.push(Rc::new(visibility::Sheet::parse_emphasis(css)));
         }
         let markup = readable_xhtml(&text);
         let document = parse_xml(markup.markup()).with_context(|| format!("cannot read chapter {path}"))?;
@@ -410,6 +423,7 @@ pub fn inventory(path: &Path) -> Result<Inventory> {
             inventory: &mut inventory,
             book_language: book_language.clone(),
             styles,
+            emphasis,
             files: &files,
             path: &path,
         };
