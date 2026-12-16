@@ -39,7 +39,38 @@ pub(crate) fn page_progression(value: &str) -> Option<&'static str> {
 
 /// The primary part of a language tag: `en` for `en-GB`.
 pub(crate) fn primary_language(tag: &str) -> String {
-    tag.split(['-', '_']).next().unwrap_or("").trim().to_ascii_lowercase()
+    let language = tag.split(['-', '_']).next().unwrap_or("").trim().to_ascii_lowercase();
+    // Some books use three letters where the standard asks for two.
+    match language.as_str() {
+        "ara" => "ar",
+        "chi" | "zho" => "zh",
+        "cze" | "ces" => "cs",
+        "dan" => "da",
+        "dut" | "nld" => "nl",
+        "eng" => "en",
+        "fin" => "fi",
+        "fre" | "fra" => "fr",
+        "ger" | "deu" => "de",
+        "gre" | "ell" => "el",
+        "heb" => "he",
+        "hin" => "hi",
+        "hun" => "hu",
+        "ita" => "it",
+        "jpn" => "ja",
+        "kor" => "ko",
+        "lat" => "la",
+        "nor" => "no",
+        "per" | "fas" => "fa",
+        "pol" => "pl",
+        "por" => "pt",
+        "rus" => "ru",
+        "spa" => "es",
+        "swe" => "sv",
+        "tur" => "tr",
+        "urd" => "ur",
+        _ => return language,
+    }
+    .to_owned()
 }
 
 pub(crate) fn text_direction(value: &str) -> Option<&'static str> {

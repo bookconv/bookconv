@@ -174,3 +174,40 @@ fn rich_book_survives_every_round_trip() {
         .collect();
     assert!(failures.is_empty(), "\n{}", failures.join("\n"));
 }
+
+#[test]
+fn markdown_headings_make_a_nested_table_of_contents() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("book.md");
+    let output = dir.path().join("book.epub");
+    std::fs::write(&source, "# A\n\n## B & c\n\n### C\n\n## D[^1]\n\n# E\n\n### F\n\n[^1]: Note\n").unwrap();
+    convert_file(&source, &output, &Options::default()).unwrap();
+    let problems = check::check(&output).unwrap();
+    assert!(problems.is_empty(), "{problems:?}");
+    let mut zip = zip::ZipArchive::new(std::fs::File::open(&output).unwrap()).unwrap();
+    let nav = std::io::read_to_string(zip.by_name("OEBPS/nav.xhtml").unwrap()).unwrap();
+    let compact = nav.replace('\n', "");
+    assert!(compact.contains(concat!(
+        r##"<li><a href="ch0001.xhtml">A</a><ol><li><a href="ch0001.xhtml#section-1">B &amp; c</a><ol>"##,
+        r##"<li><a href="ch0001.xhtml#section-2">C</a></li></ol></li>"##,
+        r##"<li><a href="ch0001.xhtml#section-3">D</a></li></ol></li>"##,
+        r##"<li><a href="ch0002.xhtml">E</a><ol><li><a href="ch0002.xhtml#section-1">F</a></li></ol></li>"##,
+    )), "{nav}");
+}
+
+#[test]
+fn notes_that_markdown_cannot_point_to_are_still_there() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("book.epub");
+    book(&source, r##"<p dir="rtl">سلام<a epub:type="noteref" href="#n1">1</a></p>
+<p>Word<sup><a id="r2" epub:type="noteref" href="#n2">2</a></sup></p>
+<aside epub:type="footnote" id="n1"><p>Only HTML points here.</p></aside>
+<ol><li epub:type="footnote" id="n2"><p><a href="#r2">2</a>. First.</p><p>Second.</p></li></ol>"##, &[]);
+    let output = dir.path().join("book.md");
+    convert_file(&source, &output, &Options::default()).unwrap();
+    let text = std::fs::read_to_string(&output).unwrap();
+    assert!(text.contains("[^1]: First.\n\n    Second."), "{text}");
+    assert!(text.contains("<aside epub:type=\"footnote\">"), "{text}");
+    assert!(text.contains("Only HTML points here."), "{text}");
+    assert_eq!(losses(&source, "md"), Vec::<String>::new());
+}

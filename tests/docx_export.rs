@@ -472,10 +472,9 @@ fn ruby_guides_remain_paired_through_word_and_epub() {
         .filter(|node| node.has_tag_name("ruby"))
         .collect();
     assert_eq!(ruby.len(), 4);
-    assert_eq!(
-        ruby[0].first_element_child().unwrap().tag_name().name(),
-        "strong"
-    );
+    let base = ruby[0].first_element_child().unwrap();
+    assert!(base.descendants().any(|node| node.has_tag_name("strong")));
+    assert!(base.has_attribute("lang"));
     let guide = ruby[2]
         .children()
         .find(|node| node.has_tag_name("rt"))
