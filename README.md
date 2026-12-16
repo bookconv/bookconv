@@ -19,6 +19,7 @@
   <a href="#install">Install</a> ·
   <a href="#usage">Usage</a> ·
   <a href="#supported-formats">Formats</a> ·
+  <a href="#check-a-book-and-a-conversion">Checks</a> ·
   <a href="#benchmarks">Benchmarks</a> ·
   <a href="#limitations">Limitations</a> ·
   <a href="DEVELOPMENT.md">Development</a>
@@ -31,6 +32,7 @@
 - **Fast and lightweight:** On a 300-book Project Gutenberg corpus, Bookconv runs **23× to 59× faster** than Calibre 9.20.0 with median peak RSS **under 12 MiB** (vs. 98–175 MiB).
 - **Validated fidelity:** Zero EPUBCheck 5.4.0 errors or warnings across all 600 Kindle-to-EPUB outputs in the release audit; preserves print-page maps, MathML, ruby, RTL/vertical text, embedded fonts, and synchronized narration where Calibre drops them.
 - **Local by default:** Runs entirely on your machine as a single native binary with no runtime dependencies.
+- **Nothing lost quietly:** `--report` counts what a conversion kept and names what it lost. `bookconv check` finds missing pictures, broken links, and damaged files in an EPUB.
 - **Batch-ready:** `bookconv batch` converts entire directories in parallel.
 
 ## Install
@@ -79,6 +81,12 @@ bookconv info book.mobi
 
 # Convert a directory in parallel
 bookconv batch ./books --to epub --out ./converted
+
+# Find problems in EPUB files
+bookconv check book.epub ./books
+
+# Convert, then list what was kept and lost
+bookconv convert book.epub book.docx --report
 ```
 
 **Options:**
@@ -103,6 +111,38 @@ bookconv batch ./books --to epub --out ./converted
 | Comic Book ZIP (`.cbz`) | Fixed-layout EPUB |
 
 `bookconv info` inspects EPUB, KEPUB, TXT, DOCX, FictionBook, HTML/HTMLZ, CBZ, and Kindle files.
+
+## Check a book and a conversion
+
+### `bookconv check`
+
+Reads every file in an EPUB and lists:
+
+- pictures, stylesheets, fonts, and pages that are missing or not listed in the book
+- pictures that are damaged, cut short, or declared as the wrong type
+- links and contents entries that lead nowhere
+- invalid XHTML, repeated ids, and faults in the package file
+
+`--json` prints the results for scripts. The command fails if it finds an error, or with `--strict` a warning.
+
+It does not replace [EPUBCheck](https://www.w3.org/publishing/epubcheck/), which also checks the full EPUB rules. On 350 books (300 from Project Gutenberg, 49 with complex layouts, and one broken on purpose) the two agreed on 339. EPUBCheck alone found errors in the other 11, and `bookconv check` raised no false alarms.
+
+### `--report`
+
+Reads the converted book back and compares it with the original: words, headings, contents, links, pictures, tables, lists, footnotes, equations, ruby, languages, right-to-left text, bold, italics, and more. Use `--report=json` for scripts. A loss can come from writing the book or from reading it back.
+
+Kept after converting 300 Project Gutenberg books (21.3 million words) from EPUB and reading the result back:
+
+| | Markdown | DOCX | HTMLZ | AZW3 | MOBI | KEPUB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Words lost | 33 | 32 | 0 | 0 | 33 | 0 |
+| Pictures, headings, tables | 100% | 100% | 100% | 100% | 100% | 100% |
+| Links inside the book | 99.98% | 99.79% | 100% | 100% | 100% | 100% |
+| Bold words | 99.6% | 100% | 99.7% | 100% | 99.6% | 99.99% |
+| Italic words | 94.4% | 100% | 99.8% | 100% | 94.7% | 100% |
+| Contents entries | 85.4% | 89.7% | 100% | 100% | 100% | 100% |
+| Words marked as another language | 100% | 100% | 100% | 100% | 73.5% | 100% |
+| Definition list entries | 100% | as paragraphs | 100% | 100% | 100% | 100% |
 
 ## Benchmarks
 
@@ -164,12 +204,12 @@ Corpus and fixture verification: [corpus/README.md](corpus/README.md) · [tests/
 
 | Route | Preserved | Out of scope |
 | --- | --- | --- |
-| **EPUB ↔ Markdown** | Headings, links/anchors, tables, MathML, ruby, verse, RTL/vertical text, print-page markers, embedded text fonts (in `<stem>_images/`) | Complex layout, conditional CSS, scripts, narration, interactivity |
+| **EPUB ↔ Markdown** | Headings, nested contents, links/anchors, footnotes, languages, tables, MathML, ruby, verse, RTL/vertical text, print-page markers, embedded text fonts (in `<stem>_images/`) | Complex layout, conditional CSS, scripts, narration, interactivity |
 | **EPUB → MOBI** | Reflowable MOBI 6 (PalmDOC), nested TOC, print-page maps, internal links, JPEG/PNG/GIF (WebP → PNG/APNG) | Embedded fonts, SVG, fixed layout, full CSS cascade |
 | **EPUB → AZW3** | Standalone KF8 (PalmDOC), XHTML, nested TOC, CSS, SVG, raster images, TTF/OTF/WOFF/WOFF2/obfuscated fonts, MP3/MP4/WebM media, WebVTT/TTML captions, SMIL overlays (on reimport) | Native Kindle narration, scripts, fixed-layout device quirks |
 | **Kindle → EPUB** | Rebuilt EPUB with PAGE records / page lists / chapter markers; BMP → lossless PNG | Exact legacy pagination; unreadable/oversized bitmaps skipped |
 | **EPUB → KEPUB** | Kobo spans on reflowable XHTML; retains package, TOC, assets, fonts, and fixed-layout pages | Signed or DRM-protected EPUBs |
-| **EPUB ↔ DOCX** | Native paragraphs, headings, lists (incl. Roman/alpha), tables/merges, images, static SVG + PNG fallback, alt text, RTL, page breaks, MathML ↔ Word equations, ruby ↔ phonetic guides, footnotes/endnotes, embedded TTF/OTF outlines (DOCX → EPUB) | Full EPUB stylesheet layout; Word headers/footers, theme fonts, decorative picture bullets |
+| **EPUB ↔ DOCX** | Native paragraphs, headings, lists (incl. Roman/alpha), tables/merges, images, static SVG + PNG fallback, alt text, languages, RTL, bold and italics set by CSS, page breaks, MathML ↔ Word equations, ruby ↔ phonetic guides, footnotes/endnotes, embedded TTF/OTF outlines (DOCX → EPUB) | Full EPUB stylesheet layout; Word headers/footers, theme fonts, decorative picture bullets |
 | **FB2 → EPUB** | Nested TOC, notes, verse, tables, contributor metadata, embedded raster images (single FB2 per `.fb2.zip`) | Unsupported binary assets; uses built-in stylesheet |
 | **HTML / HTMLZ → EPUB** | Local linked HTML chapters, CSS & `@import`, raster images, linked/inline static SVG, fonts | Scripts, remote resources |
 | **EPUB → HTMLZ** | Original chapters, stylesheets, fonts, and directory layout with root `index.html` and TOC | Remote resource bundling |

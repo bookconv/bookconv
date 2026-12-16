@@ -221,6 +221,12 @@ impl Checker {
             }
         };
         let Ok(document) = crate::epub::parse_xml(&markup) else { return ids };
+        // A page can say that its links start from a website.
+        let online = document
+            .descendants()
+            .find(|node| node.tag_name().name() == "base")
+            .and_then(|node| node.attribute("href"))
+            .is_some_and(is_remote);
         for node in document.descendants().filter(Node::is_element) {
             let tag = node.tag_name().name();
             for (id, strict) in [(node.attribute("id"), true), (node.attribute("name").filter(|_| tag == "a"), false)] {
@@ -253,7 +259,7 @@ impl Checker {
                     _ => continue,
                 };
                 let href = attribute.value();
-                if is_remote(href) {
+                if is_remote(href) || (online && !has_scheme(href) && !href.starts_with('#')) {
                     if matches!(kind, "picture" | "stylesheet") || matches!(tag, "script" | "iframe") {
                         self.warning("remote-resource", path, format!("loads {href} from the internet"));
                     }
@@ -460,7 +466,8 @@ impl Checker {
                 }
             } else if reference.kind == "link"
                 && !reference.fragment.is_empty()
-                && !reference.fragment.starts_with("epubcfi(")
+                // `epubcfi(…)`, `svgView(…)` and `xywh=…` point without an id.
+                && !reference.fragment.contains(['(', '='])
                 && ids.get(&reference.path).is_some_and(|ids| !ids.contains(&reference.fragment))
             {
                 self.error("broken-link", from, format!("links to {}#{}, but nothing there has that id", reference.path, reference.fragment));

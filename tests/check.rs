@@ -213,3 +213,14 @@ fn notes_that_markdown_cannot_point_to_are_still_there() {
     let lost = losses(&source, "md");
     assert!(!lost.iter().any(|line| line.starts_with("Footnotes")), "{lost:?}");
 }
+
+#[test]
+fn links_to_websites_and_picture_regions_are_not_broken() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("book.epub");
+    book(&source, r##"<p><a href="#xywh=percent:0,0,50,50">Corner</a> <a href="#gone">Gone</a></p>"##, &[]);
+    let problems = check::check(&source).unwrap();
+    let codes: Vec<_> = problems.iter().map(|problem| (problem.code, problem.message.as_str())).collect();
+    assert_eq!(codes.len(), 1, "{codes:?}");
+    assert!(codes[0].0 == "broken-link" && codes[0].1.contains("#gone"), "{codes:?}");
+}
