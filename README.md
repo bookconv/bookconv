@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/bookconv/bookconv/releases/tag/v0.1.0"><img alt="Release v0.1.0" src="https://img.shields.io/badge/release-v0.1.0-f97316?style=flat-square"></a>
+  <a href="https://github.com/bookconv/bookconv/releases/tag/v0.2.0"><img alt="Release v0.2.0" src="https://img.shields.io/badge/release-v0.2.0-f97316?style=flat-square"></a>
   <a href="LICENSE"><img alt="MIT License" src="https://img.shields.io/badge/license-MIT-blue?style=flat-square"></a>
   <img alt="Written in Rust" src="https://img.shields.io/badge/built_with-Rust-b7410e?style=flat-square&logo=rust&logoColor=white">
   <img alt="Platforms: macOS, Linux, Windows" src="https://img.shields.io/badge/platforms-macOS%20%7C%20Linux%20%7C%20Windows-475569?style=flat-square">
@@ -37,14 +37,13 @@
 
 ## Install
 
-### Prebuilt binaries (v0.1.0)
+### Prebuilt binaries
 
-Download the archive for macOS (Apple silicon / Intel), Linux (ARM64 / x64), or Windows (x64) from the [v0.1.0 release](https://github.com/bookconv/bookconv/releases/tag/v0.1.0) (checksums in `SHA256SUMS.txt`). Extract it and run `./bookconv --help` (or `.\bookconv.exe --help` in PowerShell).
+Download the archive for macOS (Apple silicon / Intel), Linux (ARM64 / x64), or Windows (x64) from the [v0.2.0 release](https://github.com/bookconv/bookconv/releases/tag/v0.2.0) (checksums in `SHA256SUMS.txt`). Extract it and run `./bookconv --help` (or `.\bookconv.exe --help` in PowerShell).
 
-### Build from source (all current formats)
+### Build from source
 
-> [!NOTE]
-> The v0.1.0 release binaries support **EPUB ↔ Markdown** and **Kindle → EPUB/Markdown**. All other formats below require building from `main` with a stable Rust toolchain.
+Requires a stable Rust toolchain:
 
 ```sh
 cargo build --release --locked
@@ -83,18 +82,17 @@ bookconv batch ./books --to epub --out ./converted
 
 ## Supported formats
 
-| Input | Output | Availability |
-| --- | --- | --- |
-| EPUB (`.epub`) | Markdown | v0.1.0 |
-| EPUB (`.epub`) | TXT, HTMLZ, MOBI, AZW3, DOCX, KEPUB | Source build |
-| Kobo KEPUB (`.kepub.epub`, `.kepub`) | Markdown, TXT, HTMLZ, MOBI, AZW3, DOCX | Source build |
-| Markdown (`.md`, `.markdown`) | EPUB | v0.1.0 |
-| Kindle (`.mobi`, `.azw`, `.azw3`, `.prc`, DRM-free) | EPUB, Markdown | v0.1.0 |
-| Plain text (`.txt`) | EPUB | Source build |
-| Word (`.docx`) | EPUB | Source build |
-| FictionBook 2 (`.fb2`, `.fb2.zip`) | EPUB | Source build |
-| HTML (`.html`, `.htm`, `.xhtml`, `.htmlz`) | EPUB | Source build |
-| Comic Book ZIP (`.cbz`) | Fixed-layout EPUB | Source build |
+| Input | Output |
+| --- | --- |
+| EPUB (`.epub`) | Markdown, TXT, HTMLZ, MOBI, AZW3, DOCX, Kobo KEPUB |
+| Kobo KEPUB (`.kepub.epub`, `.kepub`) | Markdown, TXT, HTMLZ, MOBI, AZW3, DOCX |
+| Markdown (`.md`, `.markdown`) | EPUB |
+| Kindle (`.mobi`, `.azw`, `.azw3`, `.prc`, DRM-free) | EPUB, Markdown |
+| Plain text (`.txt`) | EPUB |
+| Word (`.docx`) | EPUB |
+| FictionBook 2 (`.fb2`, `.fb2.zip`) | EPUB |
+| HTML (`.html`, `.htm`, `.xhtml`, `.htmlz`) | EPUB |
+| Comic Book ZIP (`.cbz`) | Fixed-layout EPUB |
 
 `bookconv info` inspects EPUB, KEPUB, TXT, DOCX, FictionBook, HTML/HTMLZ, CBZ, and Kindle files.
 

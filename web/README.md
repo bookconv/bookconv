@@ -27,7 +27,7 @@ See the [development guide](../DEVELOPMENT.md#browser-development) for source bu
 
 ## API
 
-- `GET /api/health` returns `{"ok": true, "version": "0.1.0"}`.
+- `GET /api/health` returns `{"ok": true, "version": "0.2.0"}`.
 - `POST /api/info?name=<file name>` with the raw file as the body returns the book's metadata and the formats it can be converted to.
 - `POST /api/convert?name=<file name>&to=epub|md|txt|htmlz[&title=&author=&lang=]` with the raw file as the body returns the converted file. Markdown output that has images comes back as a ZIP holding `<name>.md` and `<name>_images/`. For TXT output, add `&omitImageDescriptions=1` to omit image alternative text.
 
