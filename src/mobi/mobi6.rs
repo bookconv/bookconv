@@ -11,6 +11,11 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::LazyLock;
 
 /// Page-break pages are grouped into larger files only above this count.
+/// The rest of a tag after its name, up to the first `>` outside a quoted value,
+/// so `alt=">"` does not end it early. As in HTML, a quote only opens a value
+/// directly after `=`; a stray one is an ordinary character.
+const TAG_REST: &str = r#"(?:=\s*"[^"]*"|=\s*'[^']*'|[^<>])*>"#;
+
 const GROUP_ABOVE: usize = 2000;
 
 const CSS: &str = "body{line-height:1.4;margin:1em}img{max-width:100%;height:auto}";
@@ -178,10 +183,9 @@ pub(super) fn build(c: &Container, h: &Header) -> Result<Publication> {
 
     // Every position something links to gets an anchor. `filepos` is only an
     // attribute inside a tag; the same letters in the book's prose are left alone.
-    // A tag runs to the first `>` outside quotes, so `alt=">"` does not end it early.
     static TAG_BYTES_RE: LazyLock<bytes::Regex> =
         LazyLock::new(|| {
-            bytes::Regex::new(r#"<[A-Za-z/](?:[^<>"']|"[^"]*"|'[^']*')*>"#).unwrap()
+            bytes::Regex::new(&format!("<[A-Za-z/]{TAG_REST}")).unwrap()
         });
     static FILEPOS_RE: LazyLock<bytes::Regex> =
         LazyLock::new(|| bytes::Regex::new(r#"(?i)\bfilepos\s*=\s*["']?(\d+)["']?"#).unwrap());
@@ -255,7 +259,7 @@ pub(super) fn build(c: &Container, h: &Header) -> Result<Publication> {
     static RECINDEX_RE: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r#"(?i)\brecindex\s*=\s*["']?(\d+)["']?"#).unwrap());
     static IMG_TAG_RE: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r#"(?i)<img\b(?:[^<>"']|"[^"]*"|'[^']*')*>"#).unwrap());
+        LazyLock::new(|| Regex::new(&format!(r"(?i)<img\b{TAG_REST}")).unwrap());
     static FORGED_RE: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(&format!(
             r#"(?i)\s{IMAGE_ATTR}\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)"#
@@ -429,4 +433,23 @@ pub(super) fn build(c: &Container, h: &Header) -> Result<Publication> {
         resources: res.items,
         toc,
     })
+}
+
+#[cfg(test)]
+mod tag_tests {
+    use super::*;
+
+    #[test]
+    fn stray_quotes_do_not_hide_a_tag_and_quoted_brackets_do_not_end_it() {
+        let image = Regex::new(&format!(r"(?i)<img\b{TAG_REST}")).unwrap();
+        for tag in [
+            r#"<img recindex="00001" align="left"">"#,
+            r#"<img alt=Don't recindex="00001">"#,
+            r#"<img alt="a>b" recindex="00001">"#,
+            r#"<img alt = 'a>"b' recindex=00001>"#,
+        ] {
+            let page = format!("<p>It's {tag} and \"more\"</p>");
+            assert_eq!(image.find(&page).map(|found| found.as_str()), Some(tag));
+        }
+    }
 }

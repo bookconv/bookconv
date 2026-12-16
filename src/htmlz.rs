@@ -477,8 +477,7 @@ pub fn export(input: &Path, output: &Path) -> Result<String> {
         book.copy_member(member, &mut zip)?;
     }
     zip.finish()?;
-    temp.persist(output)
-        .with_context(|| format!("cannot write {}", output.display()))?;
+    temp.publish()?;
     Ok(format!(
         "{} reading-order documents, {} packaged files",
         spine.len(),

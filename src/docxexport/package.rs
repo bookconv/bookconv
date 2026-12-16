@@ -1,5 +1,5 @@
 use super::{notes::Kind, render::Document, xml_escape, Export};
-use anyhow::{Context, Result};
+use anyhow::Result;
 use std::fmt::Write as _;
 use std::io::Write;
 use std::path::Path;
@@ -234,7 +234,6 @@ pub(super) fn write(output: &Path, document: &Document, export: &Export<'_>) -> 
         }
     }
     archive.finish()?;
-    temp.persist(output)
-        .with_context(|| format!("cannot write {}", output.display()))?;
+    temp.publish()?;
     Ok(())
 }

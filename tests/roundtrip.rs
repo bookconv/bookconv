@@ -523,6 +523,51 @@ fn front_matter_allows_yaml_blocks_but_prose_between_rules_is_kept() {
     let text = chapter("---\ntitle: Kept\ndescription: |\n  Two lines\n  of text\ntags: [a,\n  b]\n---\n\nBody.\n");
     assert!(text.contains("Body.") && !text.contains("Two lines"), "{text}");
     assert_eq!(Book::open(&output).unwrap().title.as_deref(), Some("Kept"));
+    for extra in ["date created: 2024-01-01", "作者: 王", "dc.date: 2024", "og/image: a.png", "\"quoted key\": x"] {
+        let text = chapter(&format!("---\ntitle: Kept\nauthor: Ann\n{extra}\n---\n\nBody.\n"));
+        assert!(text.contains("Body.") && !text.contains("Kept</h"), "{extra}: {text}");
+        let book = Book::open(&output).unwrap();
+        assert_eq!(book.title.as_deref(), Some("Kept"), "{extra}");
+    }
     let text = chapter("---\n\nShe said: stay here.\n\n---\n\nBody.\n");
     assert!(text.contains("She said: stay here."), "{text}");
+}
+
+#[test]
+fn many_self_closed_sections_are_not_mistaken_for_deep_nesting() {
+    use std::io::Write;
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("book.epub");
+    let mut zip = zip::ZipWriter::new(std::fs::File::create(&input).unwrap());
+    let body: String = (0..3000).map(|i| format!("<p><section class='pb'/> text{i}</p>")).collect();
+    let page = format!("<html><body>{body}</body></html>");
+    for (name, text) in [
+        ("META-INF/container.xml", "<container><rootfiles><rootfile full-path='b.opf'/></rootfiles></container>"),
+        ("b.opf", "<package version='3.0'><metadata/><manifest><item id='a' href='a.xhtml' media-type='application/xhtml+xml'/></manifest><spine><itemref idref='a'/></spine></package>"),
+        ("a.xhtml", page.as_str()),
+    ] {
+        zip.start_file(name, zip::write::SimpleFileOptions::default()).unwrap();
+        zip.write_all(text.as_bytes()).unwrap();
+    }
+    zip.finish().unwrap();
+    let output = dir.path().join("book.md");
+    convert_file(&input, &output, &Options::default()).unwrap();
+    assert!(std::fs::read_to_string(&output).unwrap().contains("text2999"));
+}
+
+#[cfg(unix)]
+#[test]
+fn replacing_an_output_keeps_its_link_and_permissions() {
+    use std::os::unix::fs::{symlink, PermissionsExt};
+    let dir = tempfile::tempdir().unwrap();
+    let (source, real, link) =
+        (dir.path().join("book.md"), dir.path().join("real.epub"), dir.path().join("link.epub"));
+    std::fs::write(&source, "# New").unwrap();
+    std::fs::write(&real, "old").unwrap();
+    std::fs::set_permissions(&real, std::fs::Permissions::from_mode(0o600)).unwrap();
+    symlink(&real, &link).unwrap();
+    convert_file(&source, &link, &Options::default()).unwrap();
+    assert!(link.symlink_metadata().unwrap().file_type().is_symlink());
+    assert_eq!(real.metadata().unwrap().permissions().mode() & 0o777, 0o600);
+    assert_eq!(Book::open(&real).unwrap().title.as_deref(), Some("New"));
 }

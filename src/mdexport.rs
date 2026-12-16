@@ -302,6 +302,19 @@ fn needs_end_tag(name: &str) -> bool {
         || matches!(
             name,
             "a" | "span"
+                | "section"
+                | "article"
+                | "aside"
+                | "header"
+                | "footer"
+                | "nav"
+                | "main"
+                | "figure"
+                | "figcaption"
+                | "blockquote"
+                | "center"
+                | "ul"
+                | "ol"
                 | "div"
                 | "p"
                 | "i"
@@ -322,7 +335,6 @@ fn needs_end_tag(name: &str) -> bool {
                 | "tt"
                 | "u"
                 | "s"
-                | "blockquote"
         )
 }
 

@@ -124,9 +124,7 @@ pub fn write(book: &Publication, out: &Path) -> Result<()> {
         zip.write_all(&book.resources[i].data)?;
         Ok(())
     })?;
-    temp.persist(out)
-        .map_err(|error| error.error)
-        .with_context(|| format!("cannot write {}", out.display()))?;
+    temp.publish()?;
     Ok(())
 }
 

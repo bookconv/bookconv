@@ -1,6 +1,6 @@
 use anyhow::{bail, Context, Result};
 use bookconv::{
-    cbz, convert_file, docx, epub::Book, fb2, htmlbook, md2epub::Options, mobi, plain, Format,
+    cbz, convert_file, docx, epub::Book, fb2, htmlbook, md2epub::Options, mobi, plain, util::name_key, Format,
 };
 use clap::{Parser, Subcommand, ValueEnum};
 use rayon::prelude::*;
@@ -274,8 +274,7 @@ fn plan_outputs<'a>(
     target: &str,
     out: Option<&Path>,
 ) -> Result<Vec<(&'a Path, PathBuf)>> {
-    // Most Mac and Windows disks treat names that differ only by case as one file.
-    let key = |path: &Path| path.to_string_lossy().to_lowercase();
+    let key = |path: &Path| name_key(&path.to_string_lossy());
     let mut taken = HashSet::with_capacity(inputs.len());
     let mut jobs = Vec::with_capacity(inputs.len());
     for input in inputs {

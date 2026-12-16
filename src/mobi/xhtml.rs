@@ -402,11 +402,17 @@ const SILENT: usize = 8 * 1024;
 pub(crate) struct Budget {
     nodes: Cell<usize>,
     attr_bytes: Cell<usize>,
+    max_depth: u32,
 }
 
 impl Budget {
     pub(crate) fn new() -> Self {
+        Self::with_depth(MAX_DEPTH)
+    }
+
+    fn with_depth(max_depth: u32) -> Self {
         Budget {
+            max_depth,
             nodes: Cell::new(SPARE_NODES),
             attr_bytes: Cell::new(SPARE_ATTR_BYTES),
         }
@@ -434,6 +440,7 @@ struct Progress {
 struct BoundedDom {
     dom: RcDom,
     depth: HashMap<*const Node, u32>,
+    max_depth: u32,
     node_limit: usize,
     attr_limit: usize,
     /// Attributes merged into <html>/<body> by repeated root tags.
@@ -451,7 +458,7 @@ impl BoundedDom {
         if let NodeOrText::AppendNode(node) = child {
             let depth = self.depth.get(&Rc::as_ptr(parent)).copied().unwrap_or(0) + 1;
             self.depth.insert(Rc::as_ptr(node), depth);
-            if depth > MAX_DEPTH {
+            if depth > self.max_depth {
                 self.progress.tripped.set(true);
             }
         }
@@ -636,6 +643,7 @@ fn parse_bounded(html: &str, budget: &Budget) -> Parsed {
     let sink = BoundedDom {
         dom: RcDom::default(),
         depth: HashMap::new(),
+        max_depth: budget.max_depth,
         node_limit: fair_nodes + budget.nodes.get(),
         attr_limit: fair_attr_bytes + budget.attr_bytes.get(),
         merged: 0,
@@ -668,10 +676,11 @@ fn parse_bounded(html: &str, budget: &Budget) -> Parsed {
 /// Nesting needs tags, so a page with few of them is not parsed to find out: at
 /// most about two levels per start tag, which the command line's stacks hold.
 pub(crate) fn is_hostile(html: &str) -> bool {
+    const DEEPEST: u32 = 8000;
     const TAGS_WORTH_CHECKING: usize = 4000;
     let start_tags = html.as_bytes().windows(2).filter(|w| w[0] == b'<' && w[1].is_ascii_alphabetic());
     start_tags.take(TAGS_WORTH_CHECKING).count() == TAGS_WORTH_CHECKING
-        && !matches!(parse_bounded(html, &Budget::new()), Parsed::Dom(_))
+        && !matches!(parse_bounded(html, &Budget::with_depth(DEEPEST)), Parsed::Dom(_))
 }
 
 fn is_html_space(b: u8) -> bool {

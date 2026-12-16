@@ -506,8 +506,7 @@ pub(crate) fn export(input: &Path, output: &Path) -> Result<String> {
     zip.finish()?;
     // The source handle must be closed before replacing it on Windows.
     drop(book);
-    temp.persist(output)
-        .with_context(|| format!("cannot write {}", output.display()))?;
+    temp.publish()?;
     Ok(format!(
         "{marked} chapters annotated, {count} Kobo locations"
     ))

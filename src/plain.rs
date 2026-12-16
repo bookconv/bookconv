@@ -29,8 +29,7 @@ pub fn export(input: &Path, output: &Path, descriptions: ImageDescriptions) -> R
     let mut book = Book::open(input)?;
     let mut temp = crate::util::temporary_output(output)?;
     let parts = book.write_plain_text_with_descriptions(temp.as_file_mut(), descriptions)?;
-    temp.persist(output)
-        .with_context(|| format!("cannot write {}", output.display()))?;
+    temp.publish()?;
     Ok(format!("{parts} text sections"))
 }
 

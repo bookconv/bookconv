@@ -6,7 +6,7 @@ mod markdown_fonts;
 
 use crate::mdexport::{visibility, writing};
 use crate::mdexport::{converter, strip_non_content, yaml_string, Backgrounds, Prep, Styles};
-use crate::util::{page_progression, resolve, text_direction};
+use crate::util::{name_key, page_progression, resolve, text_direction};
 use anyhow::{anyhow, bail, Context, Result};
 use percent_encoding::percent_decode_str;
 use std::collections::{HashMap, HashSet};
@@ -30,16 +30,15 @@ pub(crate) fn asset_link(directory: &str, name: &str) -> String {
     link
 }
 
-/// Reserve a file name that no other exported file uses. Names that differ only
-/// by case are the same file on most Mac and Windows disks.
+/// Reserve a file name that no other exported file uses. See `name_key`.
 fn reserve_name(base: String, start: usize, taken: &mut HashSet<String>) -> String {
-    if taken.insert(base.to_lowercase()) {
+    if taken.insert(name_key(&base)) {
         return base;
     }
     let mut suffix = start;
     loop {
         let name = format!("{suffix}-{base}");
-        if taken.insert(name.to_lowercase()) {
+        if taken.insert(name_key(&name)) {
             return name;
         }
         suffix += 1;
@@ -409,6 +408,10 @@ impl Book {
             for css in prep.embedded_css(&html) {
                 styles.add_css(css);
             }
+            anyhow::ensure!(
+                !crate::mobi::xhtml::is_hostile(&html),
+                "chapter {path} is damaged (its markup is nested too deeply)"
+            );
             let text = crate::plain::render_html(&html, &styles, descriptions);
             if !text.trim().is_empty() {
                 if written > 0 {
@@ -554,7 +557,7 @@ impl Book {
         }
         let embedded_resources: HashSet<_> = self.manifest.iter().map(|item| item.path.clone()).collect();
         let mut reserved_names: HashSet<_> = image_paths.iter()
-            .map(|path| sanitize_export_name(path).to_lowercase())
+            .map(|path| name_key(&sanitize_export_name(path)))
             .collect();
         let fonts = markdown_fonts::MarkdownFonts::collect(
             self, &chapters, &mut texts, images_dir, &mut reserved_names,
@@ -644,7 +647,7 @@ impl Book {
 
         let mut names: HashMap<String, String> = HashMap::new(); // zip path -> file name
         let mut taken: HashSet<String> =
-            inline_images.iter().chain(&fonts.files).map(|(name, _)| name.to_lowercase()).collect();
+            inline_images.iter().chain(&fonts.files).map(|(name, _)| name_key(name)).collect();
         let mut order: Vec<String> = Vec::new();
 
         let mut next_chapter = 0;

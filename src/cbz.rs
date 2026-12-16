@@ -239,8 +239,7 @@ impl Comic {
                 Ok(())
             },
         )?;
-        temp.persist(output)
-            .with_context(|| format!("cannot write {}", output.display()))?;
+        temp.publish()?;
         Ok(())
     }
 }

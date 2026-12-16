@@ -2,7 +2,7 @@ use anyhow::Context;
 use percent_encoding::percent_decode_str;
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// Resolve `href` relative to the zip path of the file that contains it.
@@ -129,10 +129,25 @@ pub(crate) fn raster_type(bytes: &[u8]) -> Option<(&'static str, &'static str)> 
     }
 }
 
-/// A temporary file beside `path`. Persisting it replaces `path` in one step,
-/// so a failed conversion never damages a file that already exists.
-pub(crate) fn temporary_output(path: &Path) -> anyhow::Result<tempfile::NamedTempFile> {
-    let parent = path
+/// A key for comparing file names. Names that differ only by case, or by how an
+/// accented letter is encoded, are one file on most Mac and Windows disks.
+pub fn name_key(name: &str) -> String {
+    icu_normalizer::ComposingNormalizerBorrowed::new_nfc().normalize(name).to_lowercase()
+}
+
+/// An output file being written beside its destination.
+///
+/// Publishing it replaces the destination in one step, so a failed conversion
+/// never damages a file that already exists.
+pub(crate) struct Staged {
+    file: tempfile::NamedTempFile,
+    destination: PathBuf,
+}
+
+pub(crate) fn temporary_output(path: &Path) -> anyhow::Result<Staged> {
+    // An existing link keeps pointing at its file, and that file is replaced.
+    let destination = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    let parent = destination
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty())
         .unwrap_or_else(|| Path::new("."));
@@ -144,7 +159,29 @@ pub(crate) fn temporary_output(path: &Path) -> anyhow::Result<tempfile::NamedTem
         use std::os::unix::fs::PermissionsExt;
         builder.permissions(std::fs::Permissions::from_mode(0o666));
     }
-    builder
+    let file = builder
         .tempfile_in(parent)
-        .with_context(|| format!("cannot create {}", path.display()))
+        .with_context(|| format!("cannot create {}", path.display()))?;
+    // A file that is being replaced keeps the permissions it had.
+    #[cfg(unix)]
+    if let Ok(existing) = destination.metadata() {
+        file.as_file()
+            .set_permissions(existing.permissions())
+            .with_context(|| format!("cannot create {}", path.display()))?;
+    }
+    Ok(Staged { file, destination })
+}
+
+impl Staged {
+    pub(crate) fn as_file_mut(&mut self) -> &mut std::fs::File {
+        self.file.as_file_mut()
+    }
+
+    pub(crate) fn publish(self) -> anyhow::Result<()> {
+        self.file
+            .persist(&self.destination)
+            .map_err(|error| error.error)
+            .with_context(|| format!("cannot write {}", self.destination.display()))?;
+        Ok(())
+    }
 }

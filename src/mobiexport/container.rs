@@ -233,8 +233,6 @@ pub(super) fn write_envelope(path: &Path, title: &str, records: &[&[u8]]) -> Res
         }
         out.flush()?;
     }
-    temporary
-        .persist(path)
-        .with_context(|| format!("cannot write {}", path.display()))?;
+    temporary.publish()?;
     Ok(())
 }

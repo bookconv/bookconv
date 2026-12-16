@@ -5,7 +5,7 @@ mod fonts;
 use crate::mdexport::writing;
 use crate::mobi::xhtml::{legacy_html_tag, markdown_body_xhtml};
 use crate::util::{content_uuid, page_progression, text_direction, utc_now_iso, xml_escape};
-use anyhow::{Context, Result};
+use anyhow::Result;
 use percent_encoding::percent_decode_str;
 use pulldown_cmark::{
     html, CowStr, Event, HeadingLevel, Options as MdOptions, Parser, Tag, TagEnd,
@@ -52,6 +52,16 @@ fn scalar(value: &str) -> String {
     }
 }
 
+/// `title:` or `date.created: today`, at the margin.
+fn has_simple_key(line: &str) -> bool {
+    line.split_once(':').is_some_and(|(key, value)| {
+        let key = key.trim_end().trim_matches(['"', '\'']);
+        (value.is_empty() || value.starts_with(char::is_whitespace))
+            && !key.is_empty()
+            && key.chars().all(|c| c.is_alphanumeric() || matches!(c, '-' | '_' | '.' | '/'))
+    })
+}
+
 /// Read the scalars and block sequences used in bookconv front matter.
 fn front_matter(md: &str) -> (HashMap<String, Vec<String>>, &str) {
     let mut map: HashMap<String, Vec<String>> = HashMap::new();
@@ -65,7 +75,10 @@ fn front_matter(md: &str) -> (HashMap<String, Vec<String>>, &str) {
     let mut sequence = None;
     for line in rest.split_inclusive('\n') {
         if line.trim_end() == "---" {
-            if map.is_empty() {
+            let block = &rest[..offset];
+            // Prose between two thematic breaks is not metadata. Real metadata
+            // has at least one simple key, whatever its other lines look like.
+            if !block.trim().is_empty() && !block.lines().any(has_simple_key) {
                 break;
             }
             for values in map.values_mut() {
@@ -73,22 +86,12 @@ fn front_matter(md: &str) -> (HashMap<String, Vec<String>>, &str) {
             }
             return (map, &rest[offset + line.len()..]);
         }
-        // Prose between two thematic breaks is not metadata. Indented lines
-        // continue a YAML value, so only lines at the margin are judged.
-        let is_key = |key: &str| {
-            !key.is_empty() && key.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
-        };
-        if !line.starts_with(|c: char| c.is_whitespace() || matches!(c, '-' | '#' | ']' | '}'))
-            && !line.split_once(':').is_some_and(|(key, _)| is_key(key.trim_end()))
-        {
-            break;
-        }
         if let Some(item) = line.trim_start().strip_prefix("- ") {
             if let Some(values) = sequence.as_ref().and_then(|key| map.get_mut(key)) {
                 Vec::push(values, scalar(item));
             }
         } else if let Some((k, v)) = line.split_once(':') {
-            let key = k.trim().to_lowercase();
+            let key = k.trim().trim_matches(['"', '\'']).to_lowercase();
             sequence = v.trim().is_empty().then(|| key.clone());
             map.insert(
                 key,
@@ -696,7 +699,7 @@ pub fn convert(
         zip.write_all(&font.bytes)?;
     }
     zip.finish()?;
-    file.persist(out).with_context(|| format!("cannot write {}", out.display()))?;
+    file.publish()?;
 
     missing.sort();
     missing.dedup();

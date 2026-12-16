@@ -83,9 +83,8 @@ fn write_markdown(output: &Path, markdown: &str) -> Result<()> {
         return std::fs::write(output, markdown).with_context(context);
     }
     let mut temp = util::temporary_output(output)?;
-    temp.write_all(markdown.as_bytes()).with_context(context)?;
-    temp.persist(output).with_context(context)?;
-    Ok(())
+    temp.as_file_mut().write_all(markdown.as_bytes()).with_context(context)?;
+    temp.publish()
 }
 
 /// Convert one file. Returns a short human-readable summary.

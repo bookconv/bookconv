@@ -87,3 +87,14 @@ fn linked_folders_are_not_walked_and_outputs_get_ordinary_permissions() {
     let mode = |path: &Path| path.metadata().unwrap().permissions().mode() & 0o777;
     assert_eq!(mode(&out.join("original/book.epub")), mode(&source.join("original/book.txt")));
 }
+
+#[test]
+fn names_that_differ_only_in_accent_encoding_do_not_overwrite_each_other() {
+    let temp = tempfile::tempdir().unwrap();
+    let (source, out) = (temp.path().join("in"), temp.path().join("out"));
+    write(&source.join("Caf\u{e9}.txt"), "Plain text");
+    write(&source.join("Cafe\u{301}.md"), "# Markdown");
+    let result = batch(&source, &["--to", "epub", "--out", out.to_str().unwrap()]);
+    assert!(result.status.success(), "{result:?}");
+    assert_eq!(std::fs::read_dir(&out).unwrap().count(), 2);
+}
