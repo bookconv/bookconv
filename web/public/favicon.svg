@@ -1,7 +1,0 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
-  <style>
-    .p { fill: none; stroke: #1f6b47; stroke-width: 2.5; stroke-linecap: round; stroke-linejoin: round; }
-    @media (prefers-color-scheme: dark) { .p { stroke: #7fd3a4; } }
-  </style>
-  <path class="p" d="M16 9v18M16 9c-2.5-2-6-3-11-3v18c5 0 8.500 1 11 3M16 9c2.500-2 6-3 11-3v18c-5 0-8.500 1-11 3"/>
-</svg>

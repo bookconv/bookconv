@@ -1,0 +1,6 @@
+# Keep GitHub's language bar focused on the core Rust codebase.
+bench/** linguist-vendored
+corpus/** linguist-vendored
+scripts/** linguist-vendored
+tests/fixtures/** linguist-vendored
+tests/*.py linguist-vendored

@@ -2,24 +2,20 @@
 """Build and verify a native Bookconv release archive."""
 
 import argparse
-import json
 import os
 from pathlib import Path
-import re
 import shutil
 import subprocess
 import tarfile
 import tempfile
-import time
 import tomllib
-from urllib.request import Request, urlopen
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 PLATFORMS = ("macos-arm64", "macos-x64", "linux-arm64", "linux-x64", "windows-x64")
 
 
-def smoke_test(archive, version, binary, scratch, has_web):
+def smoke_test(archive, version, binary, scratch):
     unpacked = scratch / "unpacked"
     shutil.unpack_archive(archive, unpacked)
     bundle = next(unpacked.iterdir())
@@ -35,54 +31,6 @@ def smoke_test(archive, version, binary, scratch, has_web):
     with zipfile.ZipFile(ebook) as book:
         if book.read("mimetype") != b"application/epub+zip":
             raise ValueError("unexpected EPUB output")
-
-    if has_web:
-        smoke_web(bundle, version, scratch)
-
-
-def smoke_web(bundle, version, scratch):
-    node_version = subprocess.check_output(["node", "--version"], text=True).strip()
-    if int(node_version[1:].split(".", 1)[0]) < 24:
-        raise ValueError("the bundled browser interface requires Node.js 24 or later")
-
-    log = scratch / "server.log"
-    with log.open("w+") as stream:
-        server = subprocess.Popen(
-            ["node", "web/server.mjs"], cwd=bundle,
-            env={**os.environ, "PORT": "0"}, stdout=stream, stderr=subprocess.STDOUT,
-        )
-        try:
-            deadline = time.monotonic() + 20
-            address = None
-            while time.monotonic() < deadline and server.poll() is None:
-                stream.flush()
-                match = re.search(r"http://127\.0\.0\.1:\d+/", log.read_text())
-                if match:
-                    address = match.group()
-                    break
-                time.sleep(0.1)
-            if address is None:
-                raise ValueError(f"packaged browser server did not start: {log.read_text()}")
-
-            with urlopen(address + "api/health", timeout=5) as response:
-                health = json.load(response)
-            if health != {"ok": True, "version": version}:
-                raise ValueError(f"unexpected browser server health response: {health}")
-            request = Request(
-                address + "api/convert?name=example.md&to=epub",
-                data=b"# Example\n\nA paragraph from the packaged browser.\n",
-                method="POST",
-            )
-            with urlopen(request, timeout=10) as response:
-                if response.status != 200 or not response.read(4).startswith(b"PK"):
-                    raise ValueError("the packaged browser server could not convert Markdown")
-        finally:
-            server.terminate()
-            try:
-                server.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                server.kill()
-                server.wait()
 
 
 def main():
@@ -106,12 +54,6 @@ def main():
     args.out.mkdir(parents=True, exist_ok=True)
     destination = args.out.resolve() / (name + suffix)
 
-    server_source = ROOT / "web" / "server.mjs"
-    public_source = ROOT / "web" / "public"
-    has_web = server_source.is_file()
-    if has_web != (public_source / "index.html").is_file():
-        parser.error("browser server and public/index.html must both be present")
-
     with tempfile.TemporaryDirectory(prefix=".bookconv-release-", dir=destination.parent) as directory:
         scratch = Path(directory)
         bundle = scratch / name
@@ -119,13 +61,6 @@ def main():
         shutil.copy2(args.binary_dir / binary, bundle)
         shutil.copy2(ROOT / "LICENSE", bundle)
         shutil.copy2(ROOT / "README.md", bundle)
-        if has_web:
-            web = bundle / "web"
-            web.mkdir()
-            shutil.copy2(server_source, web)
-            shutil.copytree(public_source, web / "public")
-            if (ROOT / "web" / "README.md").is_file():
-                shutil.copy2(ROOT / "web" / "README.md", web)
 
         candidate = scratch / (name + suffix)
         if windows:
@@ -137,7 +72,7 @@ def main():
             with tarfile.open(candidate, "w:gz") as package:
                 package.add(bundle, arcname=name)
         if args.smoke_test:
-            smoke_test(candidate, version, binary, scratch, has_web)
+            smoke_test(candidate, version, binary, scratch)
         os.replace(candidate, destination)
     print(destination)
 

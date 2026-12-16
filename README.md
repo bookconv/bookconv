@@ -8,19 +8,17 @@
   <img alt="Written in Rust" src="https://img.shields.io/badge/built_with-Rust-b7410e?style=flat-square&logo=rust&logoColor=white">
   <img alt="Platforms: macOS, Linux, Windows" src="https://img.shields.io/badge/platforms-macOS%20%7C%20Linux%20%7C%20Windows-475569?style=flat-square">
   <a href="https://github.com/bookconv/bookconv/actions/workflows/conversion-checks.yml"><img alt="Conversion checks" src="https://github.com/bookconv/bookconv/actions/workflows/conversion-checks.yml/badge.svg"></a>
-  <a href="https://github.com/bookconv/bookconv/actions/workflows/web-checks.yml"><img alt="Browser interface checks" src="https://github.com/bookconv/bookconv/actions/workflows/web-checks.yml/badge.svg"></a>
 </p>
 
 <p align="center">
   <b>Fast, local ebook conversion for EPUB, Markdown, Word, comics, and DRM-free Kindle files.</b><br>
-  A single native Rust CLI for single books or parallel folders, plus an optional loopback-only web UI.
+  A single native Rust CLI for single books or parallel folders.
 </p>
 
 <p align="center">
   <a href="#install">Install</a> ·
   <a href="#usage">Usage</a> ·
   <a href="#supported-formats">Formats</a> ·
-  <a href="#browser-interface">Browser UI</a> ·
   <a href="#benchmarks">Benchmarks</a> ·
   <a href="#limitations">Limitations</a> ·
   <a href="DEVELOPMENT.md">Development</a>
@@ -32,7 +30,7 @@
 
 - **Fast and lightweight:** On a 300-book Project Gutenberg corpus, Bookconv runs **27× to 101× faster** than Calibre 9.20.0 with median peak RSS **under 10 MiB** (vs. 98–175 MiB).
 - **Validated fidelity:** Zero EPUBCheck 5.4.0 errors or warnings across all 600 Kindle-to-EPUB outputs in the release audit; preserves print-page maps, MathML, ruby, RTL/vertical text, embedded fonts, and synchronized narration where Calibre drops them.
-- **Local by default:** Runs entirely on your machine. The optional browser interface binds to `127.0.0.1` only and uses zero runtime npm packages.
+- **Local by default:** Runs entirely on your machine as a single native binary with no runtime dependencies.
 - **Batch-ready:** `bookconv batch` converts entire directories in parallel.
 
 ## Install
@@ -96,20 +94,6 @@ bookconv batch ./books --to epub --out ./converted
 
 `bookconv info` inspects EPUB, KEPUB, TXT, DOCX, FictionBook, HTML/HTMLZ, CBZ, and Kindle files.
 
-## Browser interface
-
-Bookconv includes a local browser UI for queuing individual files or folders and downloading outputs individually or as a ZIP archive. Requires Node.js 24+ (no `npm install` needed):
-
-```sh
-node web/server.mjs
-```
-
-Open the printed loopback URL (default `http://127.0.0.1:4173/`) and keep the terminal open while converting. See [web/README.md](web/README.md) for server configuration and security details.
-
-<p align="center">
-  <img src="docs/web-ui.png" alt="Bookconv browser interface showing a completed EPUB conversion and queued Kindle and Markdown files" width="85%">
-</p>
-
 ## Benchmarks
 
 Measured with release builds on an Apple M4 (macOS 27.0), running one conversion per fresh process in alternating tool order, including process startup and disk I/O. Full datasets and methodology are documented in [BENCHMARKS.md](BENCHMARKS.md) and [bench/README.md](bench/README.md).
@@ -162,7 +146,6 @@ Corpus and fixture verification: [corpus/README.md](corpus/README.md) · [tests/
 ## Limitations
 
 - **Unsupported formats:** KFX, AZW4, PDF, and DRM-protected books are not supported. Writing FB2, standalone HTML, or CBZ is not supported.
-- **Local Markdown images:** Use the CLI (not the browser UI) when converting Markdown files that reference local image files.
 - **Markdown round trips:** Complex page layout, conditional CSS, scripting, narration, and interactive widgets are not preserved through Markdown.
 
 <details>
@@ -178,7 +161,7 @@ Corpus and fixture verification: [corpus/README.md](corpus/README.md) · [tests/
 | **EPUB → KEPUB** | Kobo spans on reflowable XHTML; retains package, TOC, assets, fonts, and fixed-layout pages | Signed or DRM-protected EPUBs |
 | **EPUB ↔ DOCX** | Native paragraphs, headings, lists (incl. Roman/alpha), tables/merges, images, static SVG + PNG fallback, alt text, RTL, page breaks, MathML ↔ Word equations, ruby ↔ phonetic guides, footnotes/endnotes, embedded TTF/OTF outlines (DOCX → EPUB) | Full EPUB stylesheet layout; Word headers/footers, theme fonts, decorative picture bullets |
 | **FB2 → EPUB** | Nested TOC, notes, verse, tables, contributor metadata, embedded raster images (single FB2 per `.fb2.zip`) | Unsupported binary assets; uses built-in stylesheet |
-| **HTML / HTMLZ → EPUB** | Local linked HTML chapters, CSS & `@import`, raster images, linked/inline static SVG, fonts (use HTMLZ in browser UI for multi-file books) | Scripts, remote resources |
+| **HTML / HTMLZ → EPUB** | Local linked HTML chapters, CSS & `@import`, raster images, linked/inline static SVG, fonts | Scripts, remote resources |
 | **EPUB → HTMLZ** | Original chapters, stylesheets, fonts, and directory layout with root `index.html` and TOC | Remote resource bundling |
 | **CBZ → EPUB** | JPEG/PNG/GIF/WebP pages in natural order, wide spreads, `ComicInfo.xml` metadata/cover/bookmarks/RTL | Non-CBZ comic formats |
 | **TXT ↔ EPUB** | UTF-8, UTF-16 (BOM), Windows-1252; line breaks, indentation, form-feed splits, numbered headings; spine-order UTF-8 export with optional alt text | Styling, links, artwork |
@@ -190,7 +173,6 @@ Corpus and fixture verification: [corpus/README.md](corpus/README.md) · [tests/
 | Path | Contents |
 | --- | --- |
 | [`src/`](src/) | Rust CLI, library, format readers, and exporters ([`src/mobi/`](src/mobi/) holds the Kindle parser) |
-| [`web/`](web/) | Local browser UI and zero-dependency Node.js server |
 | [`tests/`](tests/) | Integration, round-trip, and Kindle fixture tests (`cargo test --locked`) |
 | [`bench/`](bench/) | Benchmark harnesses, conformance checks, and recorded datasets |
 | [`corpus/`](corpus/) | Pinned corpus manifest and fetch scripts |

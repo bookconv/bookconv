@@ -4,7 +4,7 @@ version = "0.2.0"
 edition = "2021"
 description = "Fast native ebook conversion CLI"
 license = "MIT"
-exclude = ["/bench", "/corpus", "/docs", "/scripts", "/web"]
+exclude = ["/bench", "/corpus", "/docs", "/scripts"]
 
 [dependencies]
 anyhow = "1"
