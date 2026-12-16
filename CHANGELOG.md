@@ -13,6 +13,17 @@
 - Kindle books keep print-page navigation, fonts, audio, video, and captions. Links, contents, and damaged markup are handled more reliably.
 - Pictures exported to Markdown are kept when their names differ only by case, and their links work when the book's file name has spaces, brackets, `%`, or `#`.
 
+- Footnotes and endnotes in EPUB become Markdown footnotes and come back as EPUB notes that readers can show in place.
+- Markdown headings make a nested table of contents.
+- Bold and italics set by a stylesheet are kept in Markdown and DOCX.
+- The language of a chapter, paragraph, or phrase is kept in Markdown, DOCX, and HTMLZ, so Japanese, Arabic, Urdu, and other text keeps its fonts and reading direction.
+- HTML and HTMLZ books keep their equations.
+
+### Checks and reports
+
+- `bookconv check` finds missing or damaged pictures, missing files, broken links, and invalid pages in EPUB files.
+- `bookconv convert --report` lists what the conversion kept and lost. Both commands can print JSON.
+
 ### Safer batches
 
 - `batch --out` now repeats the source folder structure. Version 0.1.0 put every result in one folder.
