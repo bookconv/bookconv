@@ -486,7 +486,8 @@ fn ruby_guides_remain_paired_through_word_and_epub() {
     assert!(ruby[2]
         .ancestors()
         .any(|node| node.attribute("href") == Some("https://example.org/")));
-    assert!(xml.contains(" then 空."));
+    let text: String = html.descendants().filter(|node| node.is_text()).filter_map(|node| node.text()).collect();
+    assert!(text.contains(" then 空."), "{xml}");
     let nav = member(&mut rebuilt, "OEBPS/nav.xhtml");
     assert!(nav.contains(">Reading 日本 today</a>"));
 }
