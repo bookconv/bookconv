@@ -1,3 +1,7 @@
+import { Worker } from "node:worker_threads";
+import { createHash } from "node:crypto";
+import { solve } from "../public/pow.js";
+import { sha256 } from "../public/pow-worker.js";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, writeFileSync, mkdtempSync, mkdirSync, rmSync } from "node:fs";
@@ -82,6 +86,14 @@ async function database() {
   return { ...library, events: new EventTarget(), close: () => db.onclose() };
 }
 
+class ProofWorker extends Worker {
+  constructor(url) {
+    super(new URL("./worker.mjs", import.meta.url), { workerData: url.href });
+    this.on("message", data => this.onmessage({ data }));
+    this.on("error", error => this.onerror(error));
+  }
+}
+
 function supabase() {
   const env = new EventTarget();
   const entries = new Map();
@@ -94,6 +106,7 @@ function supabase() {
     setItem: (key, value) => entries.set(key, value),
     removeItem: key => entries.delete(key),
   };
+  env.Worker = ProofWorker;
   env.navigator = { onLine: true };
   env.confirm = () => false;
   env.fetch = async (url, options) => {
@@ -105,20 +118,43 @@ function supabase() {
     calls.push(call);
     const override = await env.intercept?.(call);
     if (override) return override;
-    if (path === "/auth/v1/otp" || path === "/auth/v1/logout") return Response.json({});
+    if (path === "/functions/v1/gate/challenge") {
+      assert.equal(method, "POST");
+      return Response.json({ challenge: crypto.randomUUID(), bits: 14, expires: Date.now() + 60000 });
+    }
+    if (path === "/functions/v1/gate/start") {
+      assert.equal(method, "POST");
+      assert.match(body.nonce, /^\d+$/);
+      const digest = createHash("sha256").update(body.challenge + ":" + body.nonce).digest();
+      assert.ok(Math.clz32(digest.readUInt32BE()) >= 14);
+      return Response.json({});
+    }
+    if (path === "/auth/v1/logout") return Response.json({});
     if (path === "/auth/v1/verify" || path === "/auth/v1/token") {
       generation++;
       return Response.json({ user: { id: alice, email: "a@example.invalid" }, expires_in: env.expiry ?? 3600,
         access_token: "access" + generation, refresh_token: "refresh" + generation });
     }
     assert.ok(options.headers.get("Authorization")?.startsWith("Bearer access"));
+    if (path === "/rest/v1/rpc/library_uploaded") {
+      assert.equal(method, "POST");
+      assert.ok(objects.has(alice + "/" + body.book));
+      rows.get(body.book).uploaded_at = new Date().toISOString();
+      return Response.json({});
+    }
+    if (path === "/rest/v1/rpc/library_usage" || path === "/functions/v1/account/delete") {
+      assert.equal(method, "POST");
+      assert.deepEqual(body, {});
+      if (path.endsWith("/delete")) return Response.json({});
+      return Response.json({ books: 12, bytes: 34000000, max_books: 200, max_bytes: 500000000 });
+    }
     if (path === "/rest/v1/library_books") {
       if (method === "GET") {
         assert.equal(searchParams.get("user_id"), "eq." + alice);
         return Response.json([...rows.values()].filter(r => r.user_id === alice));
       }
       assert.equal(body.user_id, alice);
-      if (!rows.has(body.id) || options.headers.get("Prefer").includes("merge")) rows.set(body.id, body);
+      if (!rows.has(body.id) || options.headers.get("Prefer").includes("merge")) rows.set(body.id, { uploaded_at: null, ...body });
       return new Response(null, { status: 201 });
     }
     assert.ok(path.startsWith("/storage/v1/object/"));
@@ -133,7 +169,7 @@ function supabase() {
     }
     return Response.json({});
   };
-  return Object.assign(env, { calls, rows, objects });
+  return Object.assign(env, { calls, rows, objects, entries });
 }
 
 async function fixture(t) {
@@ -154,11 +190,23 @@ test("OTP, restored session, single-flight early refresh, one retry per 401 and 
   const env = supabase();
   const account = createAccount(config, env);
   const email = "a@example.invalid";
+  assert.equal(env.entries.size, 0);
+  assert.equal(env.calls.length, 0);
+  Object.defineProperty(env.navigator, "platform", { get() { throw new Error("blocked"); } });
+  env.navigator.userAgent = "private";
   await account.sendCode(email);
+  const { device } = env.calls[0].body;
+  assert.match(device.id, /^[a-f0-9]{32}$/);
+  assert.match(device.traits, /^[a-f0-9]{64}$/);
+  assert.deepEqual([...env.entries.values()], [device.id]);
+  assert.deepEqual(env.calls[0].body, { device: { id: device.id, traits: device.traits } });
+  assert.deepEqual(env.calls[1].body, { device, email, challenge: env.calls[1].body.challenge,
+    nonce: env.calls[1].body.nonce });
+  await account.sendCode(email);
+  assert.deepEqual(env.calls[2].body, { device });
   env.expiry = 1;
   await account.verify(email, "001234");
-  assert.deepEqual(env.calls[0].body, { email });
-  assert.deepEqual(env.calls[1].body, { email, token: "001234", type: "email" });
+  assert.deepEqual(env.calls.at(-1).body, { email, token: "001234", type: "email" });
   const restored = createAccount(config, env);
   assert.equal(restored.user.id, alice);
   env.expiry = 3600;
@@ -213,15 +261,20 @@ test("confirmed uploads persist the UUID before file transfer and retry failed i
   env.intercept = call => call.path.endsWith("library_books") && call.method === "POST"
     ? new Response(null, { status: 500 }) : null;
   await sync();
-  assert.ok(env.objects.has(alice + "/" + remoteId));
+  assert.equal(env.objects.size, 0);
   assert.equal(env.rows.size, 0);
-  assert.ok(env.calls.at(-2).path.endsWith("/" + remoteId));
+  assert.ok((await db.get(1)).pending);
   env.intercept = null;
   await sync();
   await sync();
   assert.equal(env.objects.size, 1);
   assert.equal(env.rows.size, 1);
   assert.equal(env.rows.get(remoteId).title, "A");
+  const writes = env.calls.filter(c => c.method === "POST").slice(-3);
+  assert.deepEqual(writes.map(c => c.path), ["/rest/v1/library_books",
+    "/storage/v1/object/library/" + alice + "/" + remoteId, "/rest/v1/rpc/library_uploaded"]);
+  assert.equal(writes[0].headers.get("Prefer"), "resolution=ignore-duplicates");
+  assert.deepEqual(writes[2].body, { book: remoteId });
   assert.equal((await db.get(1)).pending, false);
 });
 
@@ -232,6 +285,10 @@ test("download once, preserve on empty or failed list, remove only explicit matc
     author: "B", created_at: new Date().toISOString(), deleted_at: null };
   env.rows.set(id, remote);
   env.objects.set(alice + "/" + id, sample.blob);
+  await reconcile(account, db);
+  assert.equal((await db.list()).length, 1);
+  assert.ok(!env.calls.some(c => c.path.startsWith("/storage/")));
+  remote.uploaded_at = new Date().toISOString();
   await reconcile(account, db);
   await reconcile(account, db);
   assert.equal((await db.list()).length, 2);
@@ -384,12 +441,12 @@ test("a late refresh response cannot restore a signed-out session", async () => 
   assert.ok(!env.calls.some(call => call.path === "/test"));
 });
 
-test("a lost insert response is reconciled without another upload", async t => {
+test("a lost insert response resumes with file upload", async t => {
   const { account, env, db } = await fixture(t);
   const id = await db.add(sample, alice);
   env.intercept = ({ path, method, body }) => {
     if (path.endsWith("library_books") && method === "POST") {
-      env.rows.set(body.id, body);
+      env.rows.set(body.id, { uploaded_at: null, ...body });
       throw new TypeError("Connection lost");
     }
   };
@@ -398,4 +455,126 @@ test("a lost insert response is reconciled without another upload", async t => {
   await reconcile(account, db);
   assert.equal(env.calls.filter(c => c.path.startsWith("/storage/")).length, 1);
   assert.equal((await db.get(id)).pending, false);
+});
+
+test("SHA-256 known vectors and padding boundaries", () => {
+  const hex = words => Array.from(words, w => w.toString(16).padStart(8, "0")).join("");
+  assert.equal(hex(sha256("")()), "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
+  assert.equal(hex(sha256("abc")()), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+  for (const size of [54, 55, 56, 63, 64, 120, 255]) {
+    const prefix = "a".repeat(size);
+    const hash = sha256(prefix);
+    for (const nonce of ["0", "12", "12345678", "1"]) {
+      assert.equal(hex(hash(nonce)), createHash("sha256").update(prefix + nonce).digest("hex"));
+    }
+  }
+});
+
+test("proof worker handles UTF-8, refuses excessive difficulty and stops on abort", async () => {
+  const challenge = "夏".repeat(40);
+  const controller = new AbortController();
+  const run = bits => solve(challenge, bits, controller.signal, ProofWorker);
+  await assert.rejects(run(25), /Invalid challenge/);
+  const nonce = await run(14);
+  const digest = createHash("sha256").update(challenge + ":" + nonce).digest();
+  assert.ok(Math.clz32(digest.readUInt32BE()) >= 14);
+  const pending = run(24);
+  controller.abort();
+  await assert.rejects(pending, { name: "AbortError" });
+  await assert.rejects(run(14), { name: "AbortError" });
+});
+
+test("expired proof gets one new challenge, throttling passes through without retry", async () => {
+  const env = supabase();
+  const account = createAccount(config, env);
+  const send = () => account.sendCode("a@example.invalid");
+  let starts = 0;
+  env.intercept = ({ path }) => path.endsWith("/start") && ++starts !== 2
+    ? Response.json({ error: "challenge" }, { status: 409 }) : null;
+  await send();
+  assert.equal(starts, 2);
+  assert.notEqual(env.calls[1].body.challenge, env.calls[3].body.challenge);
+  await assert.rejects(send(), { status: 409 });
+  assert.equal(starts, 4);
+  for (const [status, code] of [[429, "slow_down"], [503, "busy"]]) {
+    const before = env.calls.length;
+    env.intercept = () => Response.json({ error: code, retry: 90 }, { status });
+    await assert.rejects(send(), { status, code, retry: 90 });
+    assert.equal(env.calls.length, before + 1);
+  }
+});
+
+test("a crash after storage retries the file, a lost completion response skips it", async t => {
+  const { account, env, db } = await fixture(t);
+  const id = await db.add(sample, alice);
+  const { remoteId } = await db.get(id);
+  env.intercept = ({ path }) => {
+    if (path.endsWith("/library_uploaded")) throw new Error("offline");
+  };
+  await assert.rejects(reconcile(account, db), /offline/);
+  assert.equal(env.rows.get(remoteId).uploaded_at, null);
+  assert.ok((await db.get(id)).pending);
+  env.intercept = null;
+  await assert.rejects(reconcile(account, { ...db, uploaded() { throw new Error("crash"); } }), /crash/);
+  assert.ok(env.rows.get(remoteId).uploaded_at);
+  assert.ok((await db.get(id)).pending);
+  await reconcile(account, db);
+  assert.equal(env.calls.filter(c => c.path.startsWith("/storage/")).length, 2);
+  assert.equal((await db.get(id)).pending, false);
+});
+
+for (const [message, expected] of [
+  ["library_full", "Your library is full. Delete some books to make room."],
+  ["too_many_uploads", "Too many uploads. Sync continues later."],
+]) {
+  test(message + " keeps uploads pending while deletes and downloads continue", async t => {
+    const { account, env, db } = await fixture(t);
+    await db.remove(await db.add(sample, alice), alice);
+    const local = await db.add(sample, alice);
+    const id = crypto.randomUUID();
+    env.rows.set(id, { id, user_id: alice, size: 4, uploaded_at: new Date().toISOString() });
+    env.objects.set(alice + "/" + id, sample.blob);
+    env.intercept = ({ path, method, body }) =>
+      path.endsWith("library_books") && method === "POST" && !body.deleted_at
+        ? Response.json({ code: "P0001", message }, { status: 400 }) : null;
+    let status;
+    const sync = startSync(account, text => { status = text; }, env, db);
+    await sync();
+    assert.equal(status, expected);
+    assert.ok((await db.get(local)).pending);
+    assert.equal((await db.pendingDeletes(alice)).length, 0);
+    assert.ok((await db.list()).some(book => book.remoteId === id));
+    assert.equal(env.objects.size, 1);
+    env.intercept = null;
+    await sync();
+    assert.equal((await db.get(local)).pending, false);
+  });
+}
+
+test("usage and account deletion keep local files and release only this owner", async t => {
+  const { account, env, db } = await fixture(t);
+  assert.equal((await account.usage()).books, 12);
+  const saved = await db.add(sample, alice);
+  await reconcile(account, db);
+  const pending = await db.add(sample, alice);
+  const other = await db.add(sample, bob);
+  await db.remove(await db.add(sample, alice), alice);
+  env.intercept = () => new Response(null, { status: 500 });
+  await assert.rejects(account.deleteAccount(), { status: 500 });
+  assert.equal(account.user.id, alice);
+  env.intercept = null;
+  const signal = account.signal;
+  await account.deleteAccount();
+  await db.release(alice);
+  assert.ok(signal.aborted);
+  assert.equal(createAccount(config, env).user, undefined);
+  assert.equal((await db.pendingDeletes(alice)).length, 0);
+  for (const id of [saved, pending]) {
+    const book = await db.get(id);
+    assert.equal(await book.blob.text(), "book");
+    assert.equal(book.owner, undefined);
+    assert.equal(book.remoteId, undefined);
+    assert.equal(book.pending, undefined);
+  }
+  assert.equal((await db.get(other)).owner, bob);
 });

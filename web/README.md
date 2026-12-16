@@ -1,6 +1,6 @@
 # Bookconv web app
 
-Converts books inside the browser, using the same Rust code as the command line compiled to WebAssembly. Books are not uploaded. No account is needed.
+Converts books inside the browser, using the same Rust code as the command line compiled to WebAssembly. Conversion does not upload books. No account is needed.
 
 The site is static files with no dependencies or bundler. It needs no server of its own.
 
@@ -38,7 +38,8 @@ Without this setup the app shows no sign-in. With it, people can sign in by emai
 
 1. Create a Supabase project and run [`supabase/schema.sql`](supabase/schema.sql) in its SQL editor. The rules in it let each person read and change only their own books.
 2. In the project's email template for sign-in, include `{{ .Token }}` so that the email contains the code.
-3. Save the project address and its publishable key. Never use the secret key here:
+3. Deploy the `gate` and `account` edge functions for email requests and account deletion. The browser checks for abuse only when someone requests a code.
+4. Save the project address and its publishable key. Never use the secret key here:
 
    ```sh
    node web/configure.mjs https://your-project.supabase.co sb_publishable_your_key

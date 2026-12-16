@@ -38,7 +38,8 @@ const topics = [
   ["privacy", "Privacy and storage", "What stays on your device",
     ["Browser conversion", "Bookconv runs in your browser using WebAssembly. " + (sync
       ? "Conversion runs locally without an account. Signing in stores new Library books in your account."
-      : "Books are never uploaded. You do not need an account.")],
+      : "Books are never uploaded.")],
+    ...(sync ? [["Sign-in checks", "To prevent abuse when you request an email code, your browser sends a hashed browser fingerprint and a random device ID saved in this browser. The server makes a keyed hash of your network address. We keep these records for 30 days and never use them for advertising. We collect none of this when you only convert books."]] : []),
     ["This tab", "Refreshing clears drafts, the queue and Downloads. Your theme and Library setting are saved in this browser."],
     ["Saved books", "Turn on Keep my books in this browser in Library to save new conversions. Turning it off leaves saved books in place.", "#/library", "Open Library"]],
   ["library", "Library", "Keep converted books",
