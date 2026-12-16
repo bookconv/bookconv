@@ -94,11 +94,16 @@ fn main() {
     // Books are trees, and some of the code that walks them is recursive. The
     // default stacks (1 MiB for the main thread on Windows) are too small for a
     // badly nested book.
-    let result = std::thread::Builder::new()
-        .stack_size(STACK_SIZE)
-        .spawn(move || run(cli))
-        .context("cannot start the conversion thread")
-        .and_then(|worker| worker.join().unwrap_or_else(|_| std::process::exit(101)));
+    let result = if cfg!(target_os = "wasi") {
+        let _ = tempfile::env::override_temp_dir(Path::new("/tmp"));
+        run(cli)
+    } else {
+        std::thread::Builder::new()
+            .stack_size(STACK_SIZE)
+            .spawn(move || run(cli))
+            .context("cannot start the conversion thread")
+            .and_then(|worker| worker.join().unwrap_or_else(|_| std::process::exit(101)))
+    };
     if let Err(e) = result {
         eprintln!("error: {e:#}");
         std::process::exit(1);
@@ -286,8 +291,7 @@ fn check_books(paths: &[PathBuf], json: bool, strict: bool) -> Result<()> {
     if files.is_empty() {
         bail!("no EPUB files found");
     }
-    let results: Vec<Result<Vec<check::Problem>>> = worker_pool()?
-        .install(|| files.par_iter().map(|path| isolated(|| check::check(path))).collect());
+    let results = in_parallel(&files, |path| isolated(|| check::check(path)))?;
     let mut failed = 0;
     let mut books = Vec::new();
     for (path, result) in files.iter().zip(results) {
@@ -486,11 +490,16 @@ fn isolated<T>(convert: impl FnOnce() -> Result<T>) -> Result<T> {
         .unwrap_or_else(|_| bail!("internal error while reading this book; please report it"))
 }
 
-fn worker_pool() -> Result<rayon::ThreadPool> {
-    rayon::ThreadPoolBuilder::new()
+/// Run `work` for every item on all processors. A WebAssembly build has one thread.
+fn in_parallel<T: Sync, R: Send>(items: &[T], work: impl Fn(&T) -> R + Sync + Send) -> Result<Vec<R>> {
+    if cfg!(target_os = "wasi") {
+        return Ok(items.iter().map(work).collect());
+    }
+    let pool = rayon::ThreadPoolBuilder::new()
         .stack_size(STACK_SIZE)
         .build()
-        .context("cannot start worker threads")
+        .context("cannot start worker threads")?;
+    Ok(pool.install(|| items.par_iter().map(work).collect()))
 }
 
 fn batch(
@@ -546,37 +555,33 @@ fn batch(
 
     let start = Instant::now();
     let opts = Options::default();
-    let results: Vec<BatchOutcome> = worker_pool()?.install(|| {
-        jobs.par_iter()
-        .map(|(input, output)| {
-            if output.exists() && !force {
-                println!("skip  {} ({} exists; use --force)", input.display(), output.display());
-                return BatchOutcome::Skipped;
+    let results = in_parallel(&jobs, |(input, output)| {
+        if output.exists() && !force {
+            println!("skip  {} ({} exists; use --force)", input.display(), output.display());
+            return BatchOutcome::Skipped;
+        }
+        let result = isolated(|| {
+            if let Some(folder) = output.parent().filter(|folder| !folder.as_os_str().is_empty()) {
+                std::fs::create_dir_all(folder)
+                    .with_context(|| format!("cannot create {}", folder.display()))?;
             }
-            let result = isolated(|| {
-                if let Some(folder) = output.parent().filter(|folder| !folder.as_os_str().is_empty()) {
-                    std::fs::create_dir_all(folder)
-                        .with_context(|| format!("cannot create {}", folder.display()))?;
-                }
-                if omit_image_descriptions {
-                    plain::export(input, output, plain::ImageDescriptions::Omit)
-                } else {
-                    convert_file(input, output, &opts)
-                }
-            });
-            match result {
-                Ok(summary) => {
-                    println!("ok    {} -> {} ({summary})", input.display(), output.display());
-                    BatchOutcome::Converted
-                }
-                Err(e) => {
-                    eprintln!("FAIL  {}: {e:#}", input.display());
-                    BatchOutcome::Failed
-                }
+            if omit_image_descriptions {
+                plain::export(input, output, plain::ImageDescriptions::Omit)
+            } else {
+                convert_file(input, output, &opts)
             }
-        })
-        .collect()
-    });
+        });
+        match result {
+            Ok(summary) => {
+                println!("ok    {} -> {} ({summary})", input.display(), output.display());
+                BatchOutcome::Converted
+            }
+            Err(e) => {
+                eprintln!("FAIL  {}: {e:#}", input.display());
+                BatchOutcome::Failed
+            }
+        }
+    })?;
 
     let count = |v: BatchOutcome| results.iter().filter(|&&r| r == v).count();
     println!(

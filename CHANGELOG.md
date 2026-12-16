@@ -31,6 +31,8 @@
 - A damaged book is reported and the rest of the batch continues.
 - A failed conversion leaves an existing output file unchanged.
 
-### Removed
+### Web app
 
-- The bundled browser interface. Bookconv is now a single command-line program and needs no Node.js.
+- A new web app in `web/` converts books inside the browser. Books are not uploaded and no account is needed. It can also check a book and show what a conversion kept.
+- Optional sign-in syncs the saved library between devices, for a site set up with its own Supabase project.
+- It replaces the browser interface bundled with version 0.1.0. The command-line program needs no Node.js.
