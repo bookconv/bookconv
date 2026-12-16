@@ -31,6 +31,7 @@
 
 - **Fast and lightweight:** On a 300-book Project Gutenberg corpus, Bookconv runs **23× to 59× faster** than Calibre 9.20.0 with median peak RSS **under 12 MiB** (vs. 98–175 MiB).
 - **Validated fidelity:** Zero EPUBCheck 5.4.0 errors or warnings across all 600 Kindle-to-EPUB outputs in the release audit; preserves print-page maps, MathML, ruby, RTL/vertical text, embedded fonts, and synchronized narration where Calibre drops them.
+- **In the browser too:** The [web app](web/README.md) runs the same converter in a browser tab. Books are not uploaded and no account is needed.
 - **Local by default:** Runs entirely on your machine as a single native binary with no runtime dependencies.
 - **Nothing lost quietly:** `--report` counts what a conversion kept and names what it lost. `bookconv check` finds missing pictures, broken links, and damaged files in an EPUB.
 - **Batch-ready:** `bookconv batch` converts entire directories in parallel.
@@ -224,6 +225,7 @@ Corpus and fixture verification: [corpus/README.md](corpus/README.md) · [tests/
 | --- | --- |
 | [`src/`](src/) | Rust CLI, library, format readers, and exporters ([`src/mobi/`](src/mobi/) holds the Kindle parser) |
 | [`tests/`](tests/) | Integration, round-trip, and Kindle fixture tests (`cargo test --locked`) |
+| [`web/`](web/) | Web app that runs the converter in the browser |
 | [`bench/`](bench/) | Benchmark harnesses, conformance checks, and recorded datasets |
 | [`corpus/`](corpus/) | Pinned corpus manifest and fetch scripts |
 
