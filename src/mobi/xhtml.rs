@@ -1,5 +1,6 @@
 //! Turn tag-soup HTML (as found in old MOBI files) into well-formed XHTML.
 
+use crate::util::xml_forbidden;
 use html5ever::tendril::{StrTendril, TendrilSink};
 use html5ever::tokenizer::{
     BufferQueue, Tag, TagKind, Token, TokenSink, TokenSinkResult, Tokenizer, TokenizerOpts,
@@ -662,6 +663,17 @@ fn parse_bounded(html: &str, budget: &Budget) -> Parsed {
     }
 }
 
+/// True when a page is nested so deeply that recursive code must not be given it.
+///
+/// Nesting needs tags, so a page with few of them is not parsed to find out: at
+/// most about two levels per start tag, which the command line's stacks hold.
+pub(crate) fn is_hostile(html: &str) -> bool {
+    const TAGS_WORTH_CHECKING: usize = 4000;
+    let start_tags = html.as_bytes().windows(2).filter(|w| w[0] == b'<' && w[1].is_ascii_alphabetic());
+    start_tags.take(TAGS_WORTH_CHECKING).count() == TAGS_WORTH_CHECKING
+        && !matches!(parse_bounded(html, &Budget::new()), Parsed::Dom(_))
+}
+
 fn is_html_space(b: u8) -> bool {
     matches!(b, b' ' | b'\t' | b'\n' | b'\r' | 0x0c)
 }
@@ -924,11 +936,6 @@ fn valid_name(s: &str) -> bool {
     let mut chars = s.chars();
     matches!(chars.next(), Some(c) if c.is_ascii_alphabetic() || c == '_')
         && chars.all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-' || c == '.')
-}
-
-/// Characters XML 1.0 does not allow in a document.
-fn xml_forbidden(c: char) -> bool {
-    matches!(c, '\u{0}'..='\u{8}' | '\u{b}' | '\u{c}' | '\u{e}'..='\u{1f}' | '\u{fffe}' | '\u{ffff}')
 }
 
 /// Escape text for XML. Quotes are escaped in text too (not only in

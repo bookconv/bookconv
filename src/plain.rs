@@ -27,12 +27,7 @@ pub enum ImageDescriptions {
 /// Write an EPUB's text to a file without leaving a partial result on failure.
 pub fn export(input: &Path, output: &Path, descriptions: ImageDescriptions) -> Result<String> {
     let mut book = Book::open(input)?;
-    let parent = output
-        .parent()
-        .filter(|path| !path.as_os_str().is_empty())
-        .unwrap_or_else(|| Path::new("."));
-    let mut temp = tempfile::NamedTempFile::new_in(parent)
-        .with_context(|| format!("cannot create output beside {}", output.display()))?;
+    let mut temp = crate::util::temporary_output(output)?;
     let parts = book.write_plain_text_with_descriptions(temp.as_file_mut(), descriptions)?;
     temp.persist(output)
         .with_context(|| format!("cannot write {}", output.display()))?;

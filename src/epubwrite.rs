@@ -8,12 +8,64 @@ use crate::util::{content_uuid, page_progression, utc_now_iso, xml_escape};
 use anyhow::{Context, Result};
 use std::io::Write;
 use std::collections::HashMap;
+use std::ops::Range;
 use std::path::Path;
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipWriter};
 
+pub(crate) const MATHML: &str = "http://www.w3.org/1998/Math/MathML";
+pub(crate) const XHTML: &str = "http://www.w3.org/1999/xhtml";
+
+/// Preserve publisher content while imposing the XHTML and MathML content models.
+pub(crate) fn repair_publisher_markup(
+    node: roxmltree::Node<'_, '_>,
+    prefix_len: usize,
+    edits: &mut Vec<(Range<usize>, String)>,
+) {
+    let tag = node.tag_name();
+    if tag.namespace().is_some_and(|ns| ns != XHTML && ns != MATHML) {
+        return;
+    }
+    if tag.name() == "dl" && tag.namespace() != Some(MATHML) {
+        if let Some(description) = node.first_element_child().filter(|child| {
+            child.has_tag_name("dd") && child.tag_name().namespace() == tag.namespace()
+        }) {
+            // The list must begin with a term. Keep the original unlabelled
+            // description without introducing text.
+            let start = description.range().start - prefix_len;
+            edits.push((start..start, r#"<dt hidden="hidden"></dt>"#.into()));
+        }
+    }
+    if tag.name() != "math"
+        || node.parent_element().is_some_and(|parent| parent.tag_name().namespace() == Some(MATHML))
+    {
+        return;
+    }
+
+    // MathML disallows these RDFa attributes. An XHTML wrapper preserves them.
+    let mut rdfa = node.attributes().filter(|attr| {
+        attr.namespace().is_none() && matches!(attr.name(), "about" | "typeof")
+    }).peekable();
+    if rdfa.peek().is_none() {
+        return;
+    }
+    let source = node.document().input_text();
+    let mut wrapper = String::from("<span");
+    for attr in rdfa {
+        let range = attr.range();
+        wrapper.push(' ');
+        wrapper.push_str(&source[range.clone()]);
+        edits.push((range.start - prefix_len..range.end - prefix_len, String::new()));
+    }
+    let range = node.range();
+    let start = range.start - prefix_len;
+    let end = range.end - prefix_len;
+    wrapper.push_str("><");
+    edits.push((start..start + 1, wrapper));
+    edits.push((end - 1..end, "></span>".into()));
+}
+
 pub(crate) fn content_properties(xhtml: &str) -> Vec<&'static str> {
-    const MATHML: &str = "http://www.w3.org/1998/Math/MathML";
     const SVG: &str = "http://www.w3.org/2000/svg";
     const OPS: &str = "http://www.idpf.org/2007/ops";
     if !xhtml.contains(MATHML) && !xhtml.contains(SVG) && !xhtml.contains("<script")
@@ -67,12 +119,7 @@ pub(crate) struct FixedLayout {
 
 pub fn write(book: &Publication, out: &Path) -> Result<()> {
     anyhow::ensure!(!book.parts.is_empty(), "the book has no readable content");
-    let parent = out
-        .parent()
-        .filter(|p| !p.as_os_str().is_empty())
-        .unwrap_or_else(|| Path::new("."));
-    let mut temp = tempfile::NamedTempFile::new_in(parent)
-        .with_context(|| format!("cannot create {}", out.display()))?;
+    let mut temp = crate::util::temporary_output(out)?;
     write_package(book, temp.as_file_mut(), None, |i, zip| {
         zip.write_all(&book.resources[i].data)?;
         Ok(())

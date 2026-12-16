@@ -101,12 +101,7 @@ fn note_part(kind: Kind, body: &str) -> String {
 }
 
 pub(super) fn write(output: &Path, document: &Document, export: &Export<'_>) -> Result<()> {
-    let parent = output
-        .parent()
-        .filter(|path| !path.as_os_str().is_empty())
-        .unwrap_or(Path::new("."));
-    let mut temp = tempfile::NamedTempFile::new_in(parent)
-        .with_context(|| format!("cannot create DOCX in {}", parent.display()))?;
+    let mut temp = crate::util::temporary_output(output)?;
     let mut archive = ZipWriter::new(temp.as_file_mut());
     let options = SimpleFileOptions::default()
         .compression_method(CompressionMethod::Deflated)

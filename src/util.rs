@@ -1,6 +1,8 @@
+use anyhow::Context;
 use percent_encoding::percent_decode_str;
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
+use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// Resolve `href` relative to the zip path of the file that contains it.
@@ -40,6 +42,11 @@ pub(crate) fn text_direction(value: &str) -> Option<&'static str> {
         .find(|direction| value.eq_ignore_ascii_case(direction))
 }
 
+/// Characters XML 1.0 does not allow in a document.
+pub(crate) fn xml_forbidden(c: char) -> bool {
+    matches!(c, '\u{0}'..='\u{8}' | '\u{b}' | '\u{c}' | '\u{e}'..='\u{1f}' | '\u{fffe}' | '\u{ffff}')
+}
+
 pub fn xml_escape(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for c in s.chars() {
@@ -48,6 +55,8 @@ pub fn xml_escape(s: &str) -> String {
             '<' => out.push_str("&lt;"),
             '>' => out.push_str("&gt;"),
             '"' => out.push_str("&quot;"),
+            // XML forbids these characters even as character references.
+            c if xml_forbidden(c) => {}
             _ => out.push(c),
         }
     }
@@ -118,4 +127,24 @@ pub(crate) fn raster_type(bytes: &[u8]) -> Option<(&'static str, &'static str)> 
     } else {
         None
     }
+}
+
+/// A temporary file beside `path`. Persisting it replaces `path` in one step,
+/// so a failed conversion never damages a file that already exists.
+pub(crate) fn temporary_output(path: &Path) -> anyhow::Result<tempfile::NamedTempFile> {
+    let parent = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let mut builder = tempfile::Builder::new();
+    // Temporary files are private by default. A converted book should get the
+    // permissions of any other new file, which the umask still narrows.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        builder.permissions(std::fs::Permissions::from_mode(0o666));
+    }
+    builder
+        .tempfile_in(parent)
+        .with_context(|| format!("cannot create {}", path.display()))
 }

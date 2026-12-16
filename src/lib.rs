@@ -18,6 +18,7 @@ mod svg_bundle;
 pub mod util;
 
 use anyhow::{bail, Context, Result};
+use std::io::Write;
 use std::path::Path;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -75,6 +76,18 @@ impl Format {
     }
 }
 
+fn write_markdown(output: &Path, markdown: &str) -> Result<()> {
+    let context = || format!("cannot write {}", output.display());
+    // A pipe or device such as /dev/stdout cannot be replaced, only written to.
+    if output.metadata().is_ok_and(|found| !found.is_file() && !found.is_dir()) {
+        return std::fs::write(output, markdown).with_context(context);
+    }
+    let mut temp = util::temporary_output(output)?;
+    temp.write_all(markdown.as_bytes()).with_context(context)?;
+    temp.persist(output).with_context(context)?;
+    Ok(())
+}
+
 /// Convert one file. Returns a short human-readable summary.
 pub fn convert_file(input: &Path, output: &Path, opts: &md2epub::Options) -> Result<String> {
     let from = Format::from_path(input).with_context(|| {
@@ -116,8 +129,6 @@ pub fn convert_file(input: &Path, output: &Path, opts: &md2epub::Options) -> Res
             let mut book = epub::Book::open(input)?;
             let images_dir = format!("{stem}_images");
             let export = book.to_markdown(&images_dir)?;
-            std::fs::write(output, &export.markdown)
-                .with_context(|| format!("cannot write {}", output.display()))?;
             if !export.images.is_empty() || !export.fonts.is_empty() {
                 let dir = output.with_file_name(&images_dir);
                 std::fs::create_dir_all(&dir)
@@ -127,6 +138,8 @@ pub fn convert_file(input: &Path, output: &Path, opts: &md2epub::Options) -> Res
                         .with_context(|| format!("cannot write asset {name}"))?;
                 }
             }
+            // Last, so that a failed export leaves an existing Markdown file alone.
+            write_markdown(output, &export.markdown)?;
             Ok(format!(
                 "{} chapters, {} images",
                 book.spine.len(),

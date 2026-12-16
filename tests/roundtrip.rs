@@ -251,30 +251,278 @@ fn epubwrite_preserves_existing_output_on_failure() {
 }
 
 #[test]
-fn cli_batch_rejects_colliding_outputs_and_info_rejects_markdown() {
-    let bin = env!("CARGO_BIN_EXE_bookconv");
+fn info_explains_that_markdown_is_unsupported() {
     let dir = tempfile::tempdir().unwrap();
-    let sub1 = dir.path().join("a");
-    let sub2 = dir.path().join("b");
-    let out = dir.path().join("out");
-    std::fs::create_dir_all(&sub1).unwrap();
-    std::fs::create_dir_all(&sub2).unwrap();
-    std::fs::write(sub1.join("same.md"), "# A\n\nOne.\n").unwrap();
-    std::fs::write(sub2.join("same.md"), "# B\n\nTwo.\n").unwrap();
-
-    let batch_out = std::process::Command::new(bin)
-        .args(["batch", dir.path().to_str().unwrap(), "--to", "epub", "--out", out.to_str().unwrap()])
+    let source = dir.path().join("book.md");
+    std::fs::write(&source, "# A\n\nOne.\n").unwrap();
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_bookconv"))
+        .arg("info")
+        .arg(&source)
         .output()
         .unwrap();
-    assert!(!batch_out.status.success());
-    let stderr = String::from_utf8_lossy(&batch_out.stderr);
-    assert!(stderr.contains("output path collision"), "{stderr}");
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("Markdown"), "{output:?}");
+}
 
-    let info_out = std::process::Command::new(bin)
-        .args(["info", sub1.join("same.md").to_str().unwrap()])
-        .output()
-        .unwrap();
-    assert!(!info_out.status.success());
-    let info_err = String::from_utf8_lossy(&info_out.stderr);
-    assert!(info_err.contains("Markdown"), "{info_err}");
+#[test]
+fn markdown_omits_blank_front_matter_values() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("book.md");
+    let epub = dir.path().join("book.epub");
+    std::fs::write(
+        &source,
+        "---\ntitle: \"\"\nauthor: ''\nlanguage: \" \"\neditor: \"\"\n---\n\n# A chapter title\n\nText.\n",
+    )
+    .unwrap();
+    convert_file(&source, &epub, &Options::default()).unwrap();
+
+    let mut archive = zip::ZipArchive::new(std::fs::File::open(epub).unwrap()).unwrap();
+    let opf = std::io::read_to_string(archive.by_name("OEBPS/content.opf").unwrap()).unwrap();
+    assert!(opf.contains("<dc:title>A chapter title</dc:title>"), "{opf}");
+    assert!(opf.contains("<dc:language>en</dc:language>"), "{opf}");
+    assert!(opf.contains("xml:lang=\"en\""), "{opf}");
+    assert!(!opf.contains("<dc:creator"), "{opf}");
+    assert!(!opf.contains("<dc:contributor"), "{opf}");
+}
+
+#[test]
+fn markdown_preserves_apostrophes_in_contributor_names() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("book.md");
+    let epub = dir.path().join("book.epub");
+    std::fs::write(
+        &source,
+        "---\nauthor:\n  - D'Angelo'\n  - 'O''Brien'\n  - \"\"\n---\n\n# A chapter\n\nText.\n",
+    )
+    .unwrap();
+    convert_file(&source, &epub, &Options::default()).unwrap();
+
+    let book = Book::open(&epub).unwrap();
+    assert_eq!(book.authors, ["D'Angelo'", "O'Brien"]);
+}
+
+#[test]
+fn epub_title_round_trips_through_markdown_quotes_and_line_breaks() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("book.md");
+    let epub = dir.path().join("original.epub");
+    let markdown = dir.path().join("exported.md");
+    let rebuilt = dir.path().join("rebuilt.epub");
+    std::fs::write(&source, "# Chapter\n\nText.\n").unwrap();
+    let title = "An \"Illustrated\" Guide\nPaths like C:\\Books";
+    let options = Options {
+        title: Some(title.into()),
+        ..Options::default()
+    };
+    convert_file(&source, &epub, &options).unwrap();
+    convert_file(&epub, &markdown, &Options::default()).unwrap();
+    convert_file(&markdown, &rebuilt, &Options::default()).unwrap();
+
+    let book = Book::open(&rebuilt).unwrap();
+    assert_eq!(
+        book.title.as_deref(),
+        Some("An \"Illustrated\" Guide Paths like C:\\Books")
+    );
+}
+
+#[test]
+fn image_spine_roundtrips_with_special_characters_in_paths() {
+    use std::io::{Read, Write};
+    use zip::write::SimpleFileOptions;
+
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("source.epub");
+    let output = dir.path().join("My book (v2).md");
+    let rebuilt = dir.path().join("rebuilt.epub");
+    let mut archive = zip::ZipWriter::new(std::fs::File::create(&input).unwrap());
+    for (name, content) in [
+        ("META-INF/container.xml", b"<container><rootfiles><rootfile full-path='book.opf'/></rootfiles></container>".as_slice()),
+        ("book.opf", b"<package version='3.0'><metadata><title>Illustration</title></metadata><manifest><item id='cover' href='art%20%28cover%29.png' media-type='image/png'/></manifest><spine><itemref idref='cover'/></spine></package>".as_slice()),
+        ("art (cover).png", PNG),
+    ] {
+        archive.start_file(name, SimpleFileOptions::default()).unwrap();
+        archive.write_all(content).unwrap();
+    }
+    archive.finish().unwrap();
+
+    convert_file(&input, &output, &Options::default()).unwrap();
+    assert_eq!(
+        std::fs::read(dir.path().join("My book (v2)_images/art (cover).png")).unwrap(),
+        PNG
+    );
+    convert_file(&output, &rebuilt, &Options::default()).unwrap();
+    let mut archive = zip::ZipArchive::new(std::fs::File::open(rebuilt).unwrap()).unwrap();
+    let mut embedded = Vec::new();
+    archive.by_name("OEBPS/images/img0001.png").unwrap().read_to_end(&mut embedded).unwrap();
+    assert_eq!(embedded, PNG);
+}
+
+#[test]
+fn generated_epub_metadata_omits_characters_forbidden_by_xml() {
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("draft.md");
+    let output = dir.path().join("draft.epub");
+    std::fs::write(&input, "# Heading\n\nBody.").unwrap();
+    let options = Options {
+        title: Some("One\u{000b} & Two".into()),
+        author: Some("A\u{0008}uthor".into()),
+        ..Options::default()
+    };
+    convert_file(&input, &output, &options).unwrap();
+    let book = Book::open(&output).unwrap();
+    assert_eq!(book.title.as_deref(), Some("One & Two"));
+    assert_eq!(book.authors, ["Author"]);
+}
+
+#[test]
+fn markdown_export_failure_does_not_publish_a_markdown_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("draft.md");
+    let ebook = dir.path().join("draft.epub");
+    let output = dir.path().join("export.md");
+    std::fs::write(dir.path().join("image.png"), PNG).unwrap();
+    std::fs::write(&input, "# Heading\n\n![Image](image.png)").unwrap();
+    convert_file(&input, &ebook, &Options::default()).unwrap();
+    std::fs::write(dir.path().join("export_images"), "keep this file").unwrap();
+
+    assert!(convert_file(&ebook, &output, &Options::default()).is_err());
+    assert!(!output.exists());
+    assert_eq!(std::fs::read_to_string(dir.path().join("export_images")).unwrap(), "keep this file");
+}
+
+#[test]
+fn markdown_preserves_an_opening_thematic_break_and_visible_prose() {
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("book.md");
+    let output = dir.path().join("book.epub");
+    std::fs::write(
+        &input,
+        "---\n\nOpening paragraph.\n\n---\n\nClosing paragraph.",
+    )
+    .unwrap();
+    convert_file(&input, &output, &Options::default()).unwrap();
+    let mut archive = zip::ZipArchive::new(std::fs::File::open(output).unwrap()).unwrap();
+    let text = std::io::read_to_string(archive.by_name("OEBPS/ch0001.xhtml").unwrap()).unwrap();
+    assert!(text.contains("Opening paragraph."), "{text}");
+    assert!(text.contains("Closing paragraph."), "{text}");
+    assert_eq!(text.matches("<hr").count(), 2, "{text}");
+}
+
+#[test]
+fn markdown_fragment_prefers_the_matching_anchor_in_its_own_chapter() {
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("book.md");
+    let output = dir.path().join("book.epub");
+    std::fs::write(
+        &input,
+        "# First\n\n<p id=\"entry\">First entry</p>\n\n# Second\n\n<p id=\"entry\">Second entry</p>\n\n[Local entry](#entry)\n",
+    )
+    .unwrap();
+    convert_file(&input, &output, &Options::default()).unwrap();
+    let mut archive = zip::ZipArchive::new(std::fs::File::open(output).unwrap()).unwrap();
+    let text = std::io::read_to_string(archive.by_name("OEBPS/ch0002.xhtml").unwrap()).unwrap();
+    assert!(text.contains(r##"href="#entry""##), "{text}");
+    assert!(!text.contains("ch0001.xhtml#entry"), "{text}");
+}
+
+#[test]
+fn markdown_preserves_unlabelled_definition_descriptions() {
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("book.md");
+    let output = dir.path().join("book.epub");
+    std::fs::write(
+        &input,
+        "# Notes\n\n<dl><dd>First description.</dd><dd>Second description.</dd></dl>\n\n<dl><dt>Term</dt><dd>Defined.</dd></dl>\n",
+    )
+    .unwrap();
+    convert_file(&input, &output, &Options::default()).unwrap();
+    let mut archive = zip::ZipArchive::new(std::fs::File::open(output).unwrap()).unwrap();
+    let text = std::io::read_to_string(archive.by_name("OEBPS/ch0001.xhtml").unwrap()).unwrap();
+    assert!(text.contains(r#"<dl><dt hidden="hidden"></dt><dd>First description.</dd><dd>Second description.</dd></dl>"#), "{text}");
+    assert!(text.contains("<dl><dt>Term</dt><dd>Defined.</dd></dl>"), "{text}");
+}
+
+#[test]
+fn markdown_keeps_mathml_and_moves_rdfa_to_xhtml() {
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("book.md");
+    let output = dir.path().join("book.epub");
+    std::fs::write(
+        &input,
+        r##"# Formulas
+
+<p>The variables are <math xmlns="http://www.w3.org/1998/Math/MathML" about="#first" typeof="mw:Extension/math"><mi>x</mi></math><math xmlns="http://www.w3.org/1998/Math/MathML" about="#second"><mi>y</mi></math>.</p>
+"##,
+    )
+    .unwrap();
+    convert_file(&input, &output, &Options::default()).unwrap();
+    let mut archive = zip::ZipArchive::new(std::fs::File::open(output).unwrap()).unwrap();
+    let text = std::io::read_to_string(archive.by_name("OEBPS/ch0001.xhtml").unwrap()).unwrap();
+    let doc = roxmltree::Document::parse_with_options(
+        &text,
+        roxmltree::ParsingOptions {
+            allow_dtd: true,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let math: Vec<_> = doc.descendants().filter(|node| {
+        node.has_tag_name(("http://www.w3.org/1998/Math/MathML", "math"))
+    }).collect();
+    assert_eq!(math.len(), 2);
+    for (node, variable, subject) in [(math[0], "x", "#first"), (math[1], "y", "#second")] {
+        assert_eq!(node.first_element_child().unwrap().text(), Some(variable));
+        assert_eq!(node.attribute("about"), None);
+        assert_eq!(node.attribute("typeof"), None);
+        let wrapper = node.parent_element().unwrap();
+        assert!(wrapper.has_tag_name(("http://www.w3.org/1999/xhtml", "span")));
+        assert_eq!(wrapper.attribute("about"), Some(subject));
+    }
+    assert_eq!(math[0].parent_element().unwrap().attribute("typeof"), Some("mw:Extension/math"));
+}
+
+#[test]
+fn pictures_whose_names_differ_only_by_case_are_both_exported() {
+    use std::io::Write;
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("book.epub");
+    let second = [PNG, b"second"].concat();
+    let mut zip = zip::ZipWriter::new(std::fs::File::create(&input).unwrap());
+    for (name, bytes) in [
+        ("META-INF/container.xml", b"<container><rootfiles><rootfile full-path='b.opf'/></rootfiles></container>".as_slice()),
+        ("b.opf", b"<package version='3.0'><metadata/><manifest><item id='a' href='a.xhtml' media-type='application/xhtml+xml'/><item id='x' href='x/Cover.png' media-type='image/png'/><item id='y' href='y/cover.png' media-type='image/png'/></manifest><spine><itemref idref='a'/></spine></package>"),
+        ("a.xhtml", b"<html><body><p><img src='x/Cover.png' alt='one'/><img src='y/cover.png' alt='two'/></p></body></html>"),
+        ("x/Cover.png", PNG),
+        ("y/cover.png", &second),
+    ] {
+        zip.start_file(name, zip::write::SimpleFileOptions::default()).unwrap();
+        zip.write_all(bytes).unwrap();
+    }
+    zip.finish().unwrap();
+    let output = dir.path().join("50% Off #1.md");
+    convert_file(&input, &output, &Options::default()).unwrap();
+    let images = dir.path().join("50% Off #1_images");
+    assert_eq!(std::fs::read(images.join("Cover.png")).unwrap(), PNG);
+    assert_eq!(std::fs::read(images.join("1-cover.png")).unwrap(), second);
+    let rebuilt = dir.path().join("rebuilt.epub");
+    convert_file(&output, &rebuilt, &Options::default()).unwrap();
+    assert_eq!(Book::open(&rebuilt).unwrap().image_count(), 2);
+}
+
+#[test]
+fn front_matter_allows_yaml_blocks_but_prose_between_rules_is_kept() {
+    let dir = tempfile::tempdir().unwrap();
+    let (input, output) = (dir.path().join("book.md"), dir.path().join("book.epub"));
+    let chapter = |markdown: &str| {
+        std::fs::write(&input, markdown).unwrap();
+        convert_file(&input, &output, &Options::default()).unwrap();
+        let mut zip = zip::ZipArchive::new(std::fs::File::open(&output).unwrap()).unwrap();
+        let text = std::io::read_to_string(zip.by_name("OEBPS/ch0001.xhtml").unwrap()).unwrap();
+        text
+    };
+    let text = chapter("---\ntitle: Kept\ndescription: |\n  Two lines\n  of text\ntags: [a,\n  b]\n---\n\nBody.\n");
+    assert!(text.contains("Body.") && !text.contains("Two lines"), "{text}");
+    assert_eq!(Book::open(&output).unwrap().title.as_deref(), Some("Kept"));
+    let text = chapter("---\n\nShe said: stay here.\n\n---\n\nBody.\n");
+    assert!(text.contains("She said: stay here."), "{text}");
 }

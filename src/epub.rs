@@ -16,6 +16,36 @@ use std::path::Path;
 use std::sync::{Arc, LazyLock};
 use zip::ZipArchive;
 
+/// The link to an exported file, with the characters that end or change a
+/// Markdown or URL destination percent-encoded. Other scripts stay readable.
+pub(crate) fn asset_link(directory: &str, name: &str) -> String {
+    let mut link = String::with_capacity(directory.len() + name.len() + 1);
+    for c in directory.chars().chain(['/']).chain(name.chars()) {
+        if c.is_ascii_alphanumeric() || !c.is_ascii() || matches!(c, '/' | '-' | '_' | '.' | '~') {
+            link.push(c);
+        } else {
+            link.push_str(&format!("%{:02X}", c as u32));
+        }
+    }
+    link
+}
+
+/// Reserve a file name that no other exported file uses. Names that differ only
+/// by case are the same file on most Mac and Windows disks.
+fn reserve_name(base: String, start: usize, taken: &mut HashSet<String>) -> String {
+    if taken.insert(base.to_lowercase()) {
+        return base;
+    }
+    let mut suffix = start;
+    loop {
+        let name = format!("{suffix}-{base}");
+        if taken.insert(name.to_lowercase()) {
+            return name;
+        }
+        suffix += 1;
+    }
+}
+
 #[derive(Debug, Eq, Hash, PartialEq)]
 pub(crate) struct Destination {
     pub path: String,
@@ -524,7 +554,7 @@ impl Book {
         }
         let embedded_resources: HashSet<_> = self.manifest.iter().map(|item| item.path.clone()).collect();
         let mut reserved_names: HashSet<_> = image_paths.iter()
-            .filter_map(|path| path.rsplit('/').next().map(str::to_owned))
+            .map(|path| sanitize_export_name(path).to_lowercase())
             .collect();
         let fonts = markdown_fonts::MarkdownFonts::collect(
             self, &chapters, &mut texts, images_dir, &mut reserved_names,
@@ -583,7 +613,7 @@ impl Book {
                         break name;
                     }
                 };
-                let src = format!("{images_dir}/{name}");
+                let src = asset_link(images_dir, &name);
                 inline_images.push((name, bytes));
                 src
             })
@@ -613,7 +643,8 @@ impl Book {
         let converter = converter(Arc::new(styles));
 
         let mut names: HashMap<String, String> = HashMap::new(); // zip path -> file name
-        let mut taken: HashSet<String> = HashSet::new();
+        let mut taken: HashSet<String> =
+            inline_images.iter().chain(&fonts.files).map(|(name, _)| name.to_lowercase()).collect();
         let mut order: Vec<String> = Vec::new();
 
         let mut next_chapter = 0;
@@ -627,12 +658,7 @@ impl Book {
                 let name = match names.get(path) {
                     Some(n) => n.clone(),
                     None => {
-                        let n = if taken.contains(&base) {
-                            format!("{}-{}", names.len(), base)
-                        } else {
-                            base
-                        };
-                        taken.insert(n.clone());
+                        let n = reserve_name(base, names.len(), &mut taken);
                         names.insert(path.clone(), n.clone());
                         order.push(path.clone());
                         n
@@ -645,7 +671,7 @@ impl Book {
                     out.push_str(&anchor);
                     out.push_str("\n\n");
                 }
-                out.push_str(&format!("![]({images_dir}/{name})\n\n"));
+                out.push_str(&format!("![]({})\n\n", asset_link(images_dir, &name)));
                 continue;
             }
             let (html, body) = (&texts[next_chapter], &bodies[next_chapter]);
@@ -669,20 +695,19 @@ impl Book {
                     Some(n) => n.clone(),
                     None => {
                         let base = sanitize_export_name(target);
-                        let n = if taken.contains(&base) {
-                            format!("{}-{}", names.len(), base)
-                        } else {
-                            base
-                        };
-                        taken.insert(n.clone());
+                        let n = reserve_name(base, names.len(), &mut taken);
                         names.insert(target.to_string(), n.clone());
                         order.push(target.to_string());
                         n
                     }
                 };
-                Some(format!("{images_dir}/{name}"))
+                Some(asset_link(images_dir, &name))
             };
             let prepared = prep.rewrite(body, path, &links, &backgrounds, &mut image);
+            anyhow::ensure!(
+                !crate::mobi::xhtml::is_hostile(&prepared),
+                "chapter {path} is damaged (its markup is nested too deeply)"
+            );
             let md = converter
                 .convert(prepared.as_str())
                 .map_err(|e| anyhow!("could not convert chapter {path}: {e}"))?;
@@ -761,7 +786,7 @@ fn sanitize_export_name(path: &str) -> String {
         .unwrap_or("image");
     let cleaned: String = raw
         .chars()
-        .filter(|c| !c.is_control() && !matches!(c, '/' | '\\' | ':'))
+        .filter(|c| !c.is_control() && !matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|'))
         .collect();
     if cleaned.is_empty() || cleaned == "." || cleaned == ".." {
         "image".to_string()
