@@ -2,7 +2,7 @@
 //! links (`filepos`) and numbered image references (`recindex`).
 
 use super::index::{read_index, toc_order};
-use super::xhtml::{body_xhtml, wrap, IMAGE_ATTR};
+use super::xhtml::{body_xhtml_in, wrap, Budget, IMAGE_ATTR};
 use super::{decode, first_resource, metadata, raw_text, resources, Container, Header, NONE};
 use crate::publication::{Part, Publication, Style, TocEntry};
 use anyhow::Result;
@@ -151,7 +151,7 @@ fn a_table_row_target_stays_with_its_cell_after_html_parsing() {
     let at = inserts[0].0;
     let body = format!("{}<span id=\"target\"></span>{}", std::str::from_utf8(&raw[..at]).unwrap(),
         std::str::from_utf8(&raw[at..]).unwrap());
-    assert!(body_xhtml(&body).contains(r#"<td><span id="target"></span>second</td>"#));
+    assert!(super::xhtml::body_xhtml(&body).contains(r#"<td><span id="target"></span>second</td>"#));
 }
 
 pub(super) fn build(c: &Container, h: &Header) -> Result<Publication> {
@@ -178,8 +178,11 @@ pub(super) fn build(c: &Container, h: &Header) -> Result<Publication> {
 
     // Every position something links to gets an anchor. `filepos` is only an
     // attribute inside a tag; the same letters in the book's prose are left alone.
+    // A tag runs to the first `>` outside quotes, so `alt=">"` does not end it early.
     static TAG_BYTES_RE: LazyLock<bytes::Regex> =
-        LazyLock::new(|| bytes::Regex::new(r"<[^<>]*>").unwrap());
+        LazyLock::new(|| {
+            bytes::Regex::new(r#"<[A-Za-z/](?:[^<>"']|"[^"]*"|'[^']*')*>"#).unwrap()
+        });
     static FILEPOS_RE: LazyLock<bytes::Regex> =
         LazyLock::new(|| bytes::Regex::new(r#"(?i)\bfilepos\s*=\s*["']?(\d+)["']?"#).unwrap());
     let tag_bytes_re = &*TAG_BYTES_RE;
@@ -252,7 +255,7 @@ pub(super) fn build(c: &Container, h: &Header) -> Result<Publication> {
     static RECINDEX_RE: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r#"(?i)\brecindex\s*=\s*["']?(\d+)["']?"#).unwrap());
     static IMG_TAG_RE: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"(?i)<img\b[^<>]*>").unwrap());
+        LazyLock::new(|| Regex::new(r#"(?i)<img\b(?:[^<>"']|"[^"]*"|'[^']*')*>"#).unwrap());
     static FORGED_RE: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(&format!(
             r#"(?i)\s{IMAGE_ATTR}\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)"#
@@ -272,6 +275,8 @@ pub(super) fn build(c: &Container, h: &Header) -> Result<Publication> {
     // Split into pages at page breaks; pages with nothing visible join the next one.
     let mut bodies: Vec<String> = Vec::new();
     let mut carry = String::new();
+    // One allowance for the whole book: many pages cannot each claim a fresh one.
+    let budget = Budget::new();
     for chunk in break_re.split(&marked) {
         let html = decode(chunk, h.codepage);
         // `recindex` is an attribute of an image tag; the same letters in prose are left alone.
@@ -291,7 +296,7 @@ pub(super) fn build(c: &Container, h: &Header) -> Result<Publication> {
                 })
                 .into_owned()
         });
-        let body = body_xhtml(&html);
+        let body = body_xhtml_in(&html, &budget);
         let visible = body.contains("<img") || !tag_re.replace_all(&body, "").trim().is_empty();
         if visible {
             bodies.push(format!("{carry}{body}"));
@@ -337,6 +342,7 @@ pub(super) fn build(c: &Container, h: &Header) -> Result<Publication> {
     static ID_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"\sid="([^"]*)""#).unwrap());
     let id_re = &*ID_RE;
     let mut home: HashMap<String, usize> = HashMap::new();
+    let mut local_ids: Vec<HashSet<String>> = Vec::with_capacity(bodies.len());
     for (i, b) in bodies.iter_mut().enumerate() {
         let mut seen: HashSet<String> = HashSet::new();
         let deduped = id_re.replace_all(b, |m: &Captures| {
@@ -350,15 +356,35 @@ pub(super) fn build(c: &Container, h: &Header) -> Result<Publication> {
         if let std::borrow::Cow::Owned(text) = deduped {
             *b = text;
         }
+        local_ids.push(seen);
     }
     static HREF_RE: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r##"\shref="#([^"]*)""##).unwrap());
     let href_re = &*HREF_RE;
+    static IMG_RE: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r#"<img((?:\s+[^\s=>/]+="[^"]*")*)\s*/>"#).unwrap());
+    static ATTR_RE: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r#"\s+([^\s=>/]+)="([^"]*)""#).unwrap());
+    // An image must name a picture that is actually packaged.
+    let packaged: HashSet<&str> = res.items.iter().map(|r| r.name.as_str()).collect();
+    // Serialised attributes are always name="value", so they can be read exactly:
+    // an alt text that happens to end in " src=" is not mistaken for the source.
+    let img_re = &*IMG_RE;
+    let attr_re = &*ATTR_RE;
     let parts: Vec<Part> = bodies
         .iter()
         .enumerate()
         .map(|(i, b)| {
-            let b = href_re.replace_all(b, |m: &Captures| match home.get(&m[1]) {
+            let b = img_re.replace_all(b, |m: &Captures| {
+                let src = attr_re.captures_iter(&m[1]).find(|a| &a[1] == "src").map(|a| a[2].to_string());
+                match src {
+                    Some(src) if packaged.contains(src.as_str()) => m[0].to_string(),
+                    _ => String::new(),
+                }
+            });
+            let b = href_re.replace_all(&b, |m: &Captures| match home.get(&m[1]) {
+                // An id on the same page wins, even if an earlier page has it too.
+                _ if local_ids[i].contains(&m[1]) => m[0].to_string(),
                 Some(&p) if p == i => m[0].to_string(),
                 Some(&p) => format!(" href=\"{}#{}\"", part_name(p), &m[1]),
                 // A position link whose target fell outside the text goes to the start.
