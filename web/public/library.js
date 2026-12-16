@@ -112,6 +112,23 @@ export function claim(ids, owner, signal) {
     book => ({ ...book, ...identity(owner) }), signal);
 }
 
+export function release(owner) {
+  return transaction(true, (books, files, deletions) => {
+    const saved = books.getAll();
+    saved.onsuccess = () => {
+      for (const { owner: user, remoteId, pending, ...book } of saved.result) {
+        if (user === owner) books.put(book);
+      }
+    };
+    const queued = deletions.getAll();
+    queued.onsuccess = () => {
+      for (const book of queued.result) {
+        if (book.owner === owner) deletions.delete([owner, book.remoteId]);
+      }
+    };
+  });
+}
+
 export function remove(id, owner) {
   return changeBooks("edit", book => (id == null || book.id === id) &&
     (!owner || !book.owner || book.owner === owner), (book, deletions) => {

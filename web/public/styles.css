@@ -1322,10 +1322,12 @@ kbd { font:500 12px var(--font-ui); background:var(--well); border:1px solid var
 /* Optional Library sync */
 #account { min-height:36px; padding-inline:8px; font-size:14px; }
 #account-dialog { width:min(420px,calc(100% - 32px)); overflow-wrap:anywhere; }
-#account-dialog form { display:grid; gap:12px; margin-top:12px; }
+#account-title { flex:1; font-size:1.35rem; line-height:1.2; }
+#account-dialog form { display:grid; grid-template-columns:minmax(0,1fr); gap:12px; margin-top:12px; }
 #account-dialog .editor-bar { flex-wrap:wrap; }
 #account-dialog .note { margin:0; }
-#account-message:not(:empty),#account-code { margin-top:10px; }
+#account-privacy a { color:inherit; text-decoration:underline; }
+#account-message:not(:empty),#account-retry:not(:empty),#account-code { margin-top:10px; }
 #sign-out label { font-size:14px; line-height:1.6; }
 #sync-panel>div { flex:1 1 260px; overflow-wrap:anywhere; }
 #sync-status { font-size:14px; }
