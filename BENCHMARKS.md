@@ -2,7 +2,26 @@
 
 This page holds the full benchmark, content-fidelity, and verification record for Bookconv. The [README](README.md#benchmarks) summarizes it. Every figure links to its method, raw results, and reproduction steps.
 
-## Verified benchmarks against Calibre
+## v0.2.0 benchmark against Calibre
+
+Bookconv converted all **3,000** inputs across ten routes. [Method, build, and raw results](bench/release-v0.2.0/)
+
+| Conversion | Successful, bookconv / Calibre | Matched total time, bookconv / Calibre | Calibre time ÷ bookconv time | Median peak RSS, bookconv / Calibre |
+| --- | ---: | ---: | ---: | ---: |
+| EPUB → legacy MOBI | 300/300 · 300/300 | 3.92 s · 230.24 s | 58.7× | 7.9 MiB · 169.6 MiB |
+| EPUB → AZW3 | 300/300 · 300/300 | 2.84 s · 166.56 s | 58.6× | 6.4 MiB · 151.7 MiB |
+| EPUB → TXT | 300/300 · 300/300 | 3.09 s · 129.88 s | 42.1× | 6.9 MiB · 104.2 MiB |
+| Markdown → EPUB | 300/300 · 300/300 | 5.83 s · 239.57 s | 41.1× | 7.2 MiB · 175.3 MiB |
+| EPUB → DOCX | 300/300 · 300/300 | 6.35 s · 250.47 s | 39.4× | 8.4 MiB · 131.1 MiB |
+| EPUB → HTMLZ | 300/300 · 300/300 | 4.96 s · 154.65 s | 31.2× | 4.9 MiB · 160.5 MiB |
+| AZW3 → EPUB | 300/300 · 300/300 | 6.66 s · 180.71 s | 27.1× | 10.5 MiB · 131.7 MiB |
+| EPUB → Markdown | 300/300 · 300/300 | 5.33 s · 140.18 s | 26.3× | 9.8 MiB · 103.0 MiB |
+| EPUB → Kobo KEPUB | 300/300 · 300/300 | 5.02 s · 122.95 s | 24.5× | 5.8 MiB · 97.8 MiB |
+| MOBI → EPUB | 300/300 · 299/300 | 8.30 s · 190.85 s | 23.0× | 11.6 MiB · 148.1 MiB |
+
+## Earlier benchmarks (0.1.0 builds)
+
+These runs used older builds, and other work slowed the computer during some of them. The v0.2.0 table above replaces them.
 
 Earlier Bookconv builds completed all **1,200** conversion attempts across four benchmark routes. They used less total wall time and lower median peak memory than Calibre on every recorded route.
 

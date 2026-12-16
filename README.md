@@ -28,7 +28,7 @@
 
 ## Highlights
 
-- **Fast and lightweight:** On a 300-book Project Gutenberg corpus, Bookconv runs **27× to 101× faster** than Calibre 9.20.0 with median peak RSS **under 10 MiB** (vs. 98–175 MiB).
+- **Fast and lightweight:** On a 300-book Project Gutenberg corpus, Bookconv runs **23× to 59× faster** than Calibre 9.20.0 with median peak RSS **under 12 MiB** (vs. 98–175 MiB).
 - **Validated fidelity:** Zero EPUBCheck 5.4.0 errors or warnings across all 600 Kindle-to-EPUB outputs in the release audit; preserves print-page maps, MathML, ruby, RTL/vertical text, embedded fonts, and synchronized narration where Calibre drops them.
 - **Local by default:** Runs entirely on your machine as a single native binary with no runtime dependencies.
 - **Batch-ready:** `bookconv batch` converts entire directories in parallel.
@@ -38,6 +38,15 @@
 ### Prebuilt binaries
 
 Download the archive for macOS (Apple silicon / Intel), Linux (ARM64 / x64), or Windows (x64) from the [v0.2.0 release](https://github.com/bookconv/bookconv/releases/tag/v0.2.0) (checksums in `SHA256SUMS.txt`). Extract it and run `./bookconv --help` (or `.\bookconv.exe --help` in PowerShell).
+
+On macOS and Linux you can download and unpack it in one step. Replace `macos-arm64` with `macos-x64`, `linux-arm64`, or `linux-x64` as needed:
+
+```sh
+curl -L https://github.com/bookconv/bookconv/releases/download/v0.2.0/bookconv-0.2.0-macos-arm64.tar.gz | tar xz
+./bookconv-0.2.0-macos-arm64/bookconv --help
+```
+
+The macOS binaries are not notarized. If you download the archive with a browser and macOS refuses to open it, use the command above instead.
 
 ### Build from source
 
@@ -75,7 +84,8 @@ bookconv batch ./books --to epub --out ./converted
 **Options:**
 - `--title`, `--author`, `--lang`: override metadata when converting Markdown, TXT, DOCX, FB2, HTML, or CBZ to EPUB.
 - `--omit-image-descriptions`: exclude image alt text on EPUB/KEPUB → TXT (`convert` and `batch --to txt`).
-- `--force`: overwrite existing outputs in `batch`.
+- `--out`: `batch` repeats the source folder structure there, so books that share a file name stay apart. If two formats of one book would produce the same output, the later one is named after its source format, such as `book (mobi).epub`.
+- `--force`: overwrite existing outputs in `batch`. Without it, existing files are skipped.
 - Markdown exports containing images or embedded fonts write a companion `<stem>_images/` folder beside the `.md` file.
 
 ## Supported formats
@@ -96,30 +106,30 @@ bookconv batch ./books --to epub --out ./converted
 
 ## Benchmarks
 
-Measured with release builds on an Apple M4 (macOS 27.0), running one conversion per fresh process in alternating tool order, including process startup and disk I/O. Full datasets and methodology are documented in [BENCHMARKS.md](BENCHMARKS.md) and [bench/README.md](bench/README.md).
+Measured with the v0.2.0 code on an Apple M4 (macOS 27.0), running one conversion per fresh process in alternating tool order, including process startup and disk I/O. Full datasets and methodology are documented in [BENCHMARKS.md](BENCHMARKS.md) and [bench/README.md](bench/README.md).
 
 ```mermaid
 %%{init: {"xyChart": {"width": 760, "height": 440, "showDataLabel": true}, "themeVariables": {"xyChart": {"plotColorPalette": "#f97316"}}}}%%
 xychart-beta horizontal
-    x-axis ["Markdown → EPUB", "EPUB → MOBI", "AZW3 → EPUB", "EPUB → AZW3", "MOBI → EPUB", "EPUB → DOCX", "EPUB → TXT", "EPUB → Markdown", "EPUB → HTMLZ", "EPUB → KEPUB"]
-    y-axis "Calibre 9.20.0 time ÷ Bookconv time" 0 --> 110
-    bar [101.1, 56.9, 56.1, 52.4, 51.0, 45.0, 42.7, 40.2, 30.7, 26.8]
+    x-axis ["EPUB → MOBI", "EPUB → AZW3", "EPUB → TXT", "Markdown → EPUB", "EPUB → DOCX", "EPUB → HTMLZ", "AZW3 → EPUB", "EPUB → Markdown", "EPUB → KEPUB", "MOBI → EPUB"]
+    y-axis "Calibre 9.20.0 time ÷ Bookconv time" 0 --> 60
+    bar [58.7, 58.6, 42.1, 41.1, 39.4, 31.2, 27.1, 26.3, 24.5, 23.0]
 ```
 
 | Route (300 books) | Bookconv | Calibre 9.20.0 | Speedup | Median Peak RSS (Bookconv / Calibre) |
 | --- | ---: | ---: | ---: | ---: |
-| Markdown → EPUB | 12.06 s | 1,219.44 s | **101.1×** | 6.3 / 175.3 MiB |
-| EPUB → legacy MOBI | 3.83 s | 217.83 s | **56.9×** | 7.3 / 169.6 MiB |
-| AZW3 → EPUB | 12.32 s | 691.02 s | **56.1×** | 8.9 / 132.4 MiB |
-| EPUB → AZW3 | 3.04 s | 159.03 s | **52.4×** | 5.9 / 151.7 MiB |
-| MOBI → EPUB\* | 14.24 s | 725.43 s | **51.0×** | 9.8 / 149.5 MiB |
-| EPUB → DOCX | 6.77 s | 304.85 s | **45.0×** | 6.8 / 131.5 MiB |
-| EPUB → TXT | 3.08 s | 131.36 s | **42.7×** | 6.4 / 104.6 MiB |
-| EPUB → Markdown | 8.01 s | 322.01 s | **40.2×** | 6.9 / 103.4 MiB |
-| EPUB → HTMLZ | 5.46 s | 167.44 s | **30.7×** | 4.5 / 160.5 MiB |
-| EPUB → Kobo KEPUB† | 6.10 s | 163.34 s | **26.8×** | 5.5 / 97.6 MiB |
+| EPUB → legacy MOBI | 3.92 s | 230.24 s | **58.7×** | 7.9 / 169.6 MiB |
+| EPUB → AZW3 | 2.84 s | 166.56 s | **58.6×** | 6.4 / 151.7 MiB |
+| EPUB → TXT | 3.09 s | 129.88 s | **42.1×** | 6.9 / 104.2 MiB |
+| Markdown → EPUB | 5.83 s | 239.57 s | **41.1×** | 7.2 / 175.3 MiB |
+| EPUB → DOCX | 6.35 s | 250.47 s | **39.4×** | 8.4 / 131.1 MiB |
+| EPUB → HTMLZ | 4.96 s | 154.65 s | **31.2×** | 4.9 / 160.5 MiB |
+| AZW3 → EPUB | 6.66 s | 180.71 s | **27.1×** | 10.5 / 131.7 MiB |
+| EPUB → Markdown | 5.33 s | 140.18 s | **26.3×** | 9.8 / 103.0 MiB |
+| EPUB → Kobo KEPUB† | 5.02 s | 122.95 s | **24.5×** | 5.8 / 97.8 MiB |
+| MOBI → EPUB\* | 8.30 s | 190.85 s | **23.0×** | 11.6 / 148.1 MiB |
 
-<sub>\*MOBI → EPUB compares the 299 titles both tools converted; Calibre failed on Gutenberg #22167 ([log](bench/kindle-performance/failures/1-pg22167-images-calibre.log)). †KEPUB compares Calibre's direct Kobo transfer (its full conversion took 46.9× as long).</sub>
+<sub>\*MOBI → EPUB compares the 299 titles both tools converted; Calibre failed on Gutenberg #22167 ([log](bench/release-v0.2.0/kindle/failures/1-pg22167-images-calibre.log)). †KEPUB compares Calibre's direct Kobo transfer (its full conversion took 42.0× as long). [Raw results](bench/release-v0.2.0/).</sub>
 
 <details>
 <summary><b>Fidelity highlights & verification</b></summary>
