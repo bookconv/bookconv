@@ -57,7 +57,10 @@ fn keep_equation(node: &Handle) -> bool {
         if let NodeData::Element { attrs, .. } = &node.data {
             attrs.borrow_mut().retain(|attr| {
                 let name = attr.name.local.as_ref();
-                attr.name.ns == ns!() && !matches!(name, "href" | "src" | "altimg" | "actiontype") && !name.starts_with("on")
+                attr.name.ns == ns!() && !name.starts_with("on")
+                    && !matches!(name, "href" | "src" | "altimg" | "actiontype")
+                    // RDFa, which EPUB does not allow on MathML.
+                    && !matches!(name, "about" | "typeof" | "property" | "resource" | "content" | "datatype" | "vocab" | "prefix" | "rel" | "rev")
             });
         }
         node.children.borrow_mut().retain(|child| {
@@ -186,7 +189,8 @@ impl Page {
     fn parse(path: String, input: &[u8]) -> Result<Self> {
         let mut options = ParseOpts::default();
         options.tree_builder.scripting_enabled = false;
-        let dom = parse_document(RcDom::default(), options).one(decode_html(input).as_ref());
+        let dom = parse_document(RcDom::default(), options)
+            .one(crate::mdexport::unprefix_mathml(&decode_html(input)).as_ref());
         let html =
             find(&dom.document, "html").context("HTML parser produced no document element")?;
         let head = find(&html, "head").context("HTML parser produced no head")?;
@@ -610,6 +614,11 @@ fn render_page(
                 "href" => page_link(page, &attr.value, pages, names),
                 "src" => bundle.asset(&page.path, &attr.value, true)?,
                 "style" => Some(bundle.stylesheet(&page.path, &attr.value, None)?),
+                // A term such as `z3998:poem` needs a prefix that only the original page declares.
+                "epub:type" => {
+                    let terms: Vec<_> = attr.value.split_ascii_whitespace().filter(|term| !term.contains(':')).collect();
+                    (!terms.is_empty()).then(|| terms.join(" "))
+                }
                 _ => Some(attr.value.to_string()),
             };
             if let Some(value) = value {
