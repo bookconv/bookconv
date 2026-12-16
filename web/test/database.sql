@@ -29,7 +29,7 @@ select test.ok(abuse.address('2001:db8:1:2:3::9', false) = '2001:db8:1:2::/64' a
 -- An ordinary person pays the lowest price, and only a solved, unused, own challenge counts.
 do $$ declare c jsonb; r jsonb; n text; begin
   c := public.gate_challenge('203.0.113.1', test.dev(1), test.tr(1));
-  perform test.ok((c ->> 'bits')::int = 15, 'lowest price');
+  perform test.ok((c ->> 'bits')::int = 16, 'lowest price');
   update abuse.challenges set bits = 10;
   n := test.solve(c ->> 'challenge', 10);
   perform test.ok(public.gate_start('203.0.113.1', test.dev(2), test.tr(1), 'a@site.org', c ->> 'challenge', n) ->> 'error' = 'challenge', 'challenge belongs to a device');
@@ -60,7 +60,7 @@ select test.reset();
 do $$ declare r jsonb; sent int := 0; top int := 0; begin
   for i in 1 .. 40 loop r := test.start(('198.18.' || i || '.1')::inet, test.dev(1), test.tr(1), 'u' || i || '@d' || i || '.org');
     if r ? 'error' then null; else sent := sent + 1; end if; top := greatest(top, coalesce((r ->> 'bits')::int, 0)); end loop;
-  perform test.ok(sent <= 6 and top >= 20, format('one device: %s sent, top price %s', sent, top));
+  perform test.ok(sent <= 6 and top >= 22, format('one device: %s sent, top price %s', sent, top));
 end $$;
 
 -- A script that invents a new device each time from one address.
@@ -68,7 +68,7 @@ select test.reset();
 do $$ declare r jsonb; sent int := 0; top int := 0; begin
   for i in 1 .. 200 loop r := test.start('198.18.0.1', test.dev(i), test.tr(i), 'u' || i || '@gmail.com');
     if r ? 'error' then null; else sent := sent + 1; end if; top := greatest(top, coalesce((r ->> 'bits')::int, 0)); end loop;
-  perform test.ok(sent <= 30 and top >= 19, format('one address: %s sent, top price %s', sent, top));
+  perform test.ok(sent <= 30 and top >= 20, format('one address: %s sent, top price %s', sent, top));
 end $$;
 
 -- A botnet with new everything cannot spend more than the day's emails,
@@ -82,7 +82,7 @@ do $$ declare r jsonb; sent int := 0; begin
   for i in 1 .. 600 loop r := test.start(('198.' || 18 + i / 250 || '.' || i % 250 || '.' || 1 + i % 7)::inet, test.dev(i), test.tr(i), 'u' || i || '@gmail.com');
     if not r ? 'error' then sent := sent + 1; end if; end loop;
   perform test.ok(sent between 290 and 302, 'daily cap, sent ' || sent);
-  perform test.ok((public.gate_challenge('198.51.100.1', test.dev(7777), test.tr(7777)) ->> 'bits')::int >= 21, 'price rises near the cap');
+  perform test.ok((public.gate_challenge('198.51.100.1', test.dev(7777), test.tr(7777)) ->> 'bits')::int >= 23, 'price rises near the cap');
   perform test.ok(not test.start('203.0.113.7', test.dev(9999), test.tr(9999), 'regular@site.org') ? 'error', 'known device is not locked out');
 end $$;
 
@@ -92,10 +92,26 @@ do $$ declare r jsonb; begin
   for i in 1 .. 28 loop
     insert into auth.users (email) values ('pupil' || i || '@school.org');
     r := test.start('203.0.113.50', test.dev(i), test.tr(1), 'pupil' || i || '@school.org');
-    perform test.ok(not r ? 'error' and (r ->> 'bits')::int <= 16, format('pupil %s: %s', i, r));
+    perform test.ok(not r ? 'error' and (r ->> 'bits')::int <= 17, format('pupil %s: %s', i, r));
     update auth.users set last_sign_in_at = now() where email = 'pupil' || i || '@school.org';
   end loop;
 end $$;
+
+-- Launch day: 200 identical phones behind different addresses, while a third never finish.
+select test.reset();
+do $$ declare r jsonb; begin
+  for i in 1 .. 200 loop
+    r := test.start(('100.' || 64 + i % 60 || '.' || i || '.9')::inet, test.dev(i), test.tr(1), 'reader' || i || '@gmail.com');
+    perform test.ok(not r ? 'error', format('phone %s: %s', i, r));
+    if i % 3 > 0 then update abuse.attempts set confirmed = true where email = abuse.key('email', 'reader' || i || '@gmail.com'); end if;
+  end loop;
+end $$;
+-- Even with every shared signal at its worst, only the device can lead to a refusal.
+select test.reset();
+insert into abuse.attempts (address, network, device, traits, email, domain)
+  select abuse.key('address', '203.0.113.5/32'), abuse.key('network', '203.0.113.0/24'), abuse.key('device', i::text), abuse.key('traits', test.tr(1)), abuse.key('email', i::text), abuse.key('domain', 'gmail.com')
+  from generate_series(1, 1000) i;
+select test.ok(not test.start('203.0.113.5', test.dev(5000), test.tr(1), 'bystander@gmail.com') ? 'error', 'a bystander is only slowed down');
 
 -- Waiting refills a bucket. Old rows go away.
 select test.reset();

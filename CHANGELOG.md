@@ -34,5 +34,5 @@
 ### Web app
 
 - A new web app in `web/` converts books inside the browser. Books are not uploaded and no account is needed. It can also check a book and show what a conversion kept.
-- Optional sign-in syncs the saved library between devices, for a site set up with its own Supabase project.
+- Optional sign-in by email code syncs the saved library between devices, for a site set up with its own Supabase project. The server limits abuse of sign-ups, emails, and storage. People can delete their account and its files.
 - It replaces the browser interface bundled with version 0.1.0. The command-line program needs no Node.js.

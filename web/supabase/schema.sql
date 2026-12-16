@@ -19,9 +19,9 @@ create index if not exists library_books_user on public.library_books (user_id, 
 create table if not exists public.library_limits (
   only_row boolean primary key default true check (only_row),
   max_books int not null default 200,
-  max_bytes bigint not null default 104857600,
+  max_bytes bigint not null default 100000000,
   max_added_per_day int not null default 300,
-  total_bytes bigint not null default 943718400
+  total_bytes bigint not null default 900000000
 );
 insert into public.library_limits default values on conflict do nothing;
 alter table public.library_limits enable row level security;

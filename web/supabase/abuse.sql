@@ -12,8 +12,8 @@ revoke all on schema abuse from public, anon, authenticated;
 create table if not exists abuse.settings (
   only_row boolean primary key default true check (only_row),
   secret bytea not null default decode(replace(gen_random_uuid()::text || gen_random_uuid()::text, '-', ''), 'hex'),
-  min_bits int not null default 15 check (min_bits between 14 and 24),
-  max_bits int not null default 22 check (max_bits between 14 and 24),
+  min_bits int not null default 16 check (min_bits between 14 and 24),
+  max_bits int not null default 24 check (max_bits between 14 and 24),
   block_score float8 not null default 0.95
 );
 insert into abuse.settings default values on conflict do nothing;
@@ -29,7 +29,6 @@ insert into abuse.limits values
   ('challenge-all', 3000, '10 minutes'),
   ('email', 4, '1 hour'),
   ('device', 6, '1 hour'),
-  ('traits', 30, '1 hour'),
   ('address', 30, '1 hour'),
   ('network', 150, '1 hour'),
   ('all', 300, '1 day'),
@@ -134,6 +133,9 @@ end $$;
 -- used it. Old ones fade with a six-hour half-life. Mailboxes that did finish
 -- signing in count in favour, so a school or an office that shares one address
 -- stays cheap. Signals are combined as independent chances of abuse.
+--
+-- Strangers can share every signal except the device, so the other weights
+-- together stay below settings.block_score: they raise the price, no more.
 create or replace function abuse.score(address bytea, network bytea, device bytea, traits bytea, domain bytea default null)
 returns float8 language plpgsql stable set search_path = '' as $$
 #variable_conflict use_column
@@ -143,7 +145,7 @@ declare
   strength float8;
 begin
   for signal in select * from (values
-    ('device', $3, 0.95, 1.5), ('address', $1, 0.7, 8.0), ('traits', $4, 0.4, 10.0),
+    ('device', $3, 0.95, 1.5), ('address', $1, 0.6, 8.0), ('traits', $4, 0.4, 10.0),
     ('network', $2, 0.5, 40.0), ('domain', $5, 0.5, 12.0)
   ) as signals (field, value, weight, scale) where value is not null loop
     execute format($q$
@@ -241,8 +243,8 @@ begin
   -- emails, so a flood of new sign-ups cannot lock existing people out.
   everyone := case when exists (select from abuse.attempts a where a.device = device_key and a.confirmed)
     then 'all-known-devices' else 'all' end;
-  wait := abuse.take(array['email', 'device', 'traits', 'address', 'network', everyone],
-    array[mailbox, device_key, traits_key, address, network, abuse.key(everyone, '')]);
+  wait := abuse.take(array['email', 'device', 'address', 'network', everyone],
+    array[mailbox, device_key, address, network, abuse.key(everyone, '')]);
   if wait > 0 then return jsonb_build_object('error', 'slow_down', 'retry', wait); end if;
 
   insert into abuse.attempts (address, network, device, traits, email, domain)

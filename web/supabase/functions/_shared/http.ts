@@ -10,15 +10,21 @@ export function setting(name: string): string {
   return value;
 }
 
+/** One of the project's own keys. Supabase provides them as JSON objects of names and keys. */
+export function projectKey(kind: "SECRET" | "PUBLISHABLE"): string {
+  const key = Object.values(JSON.parse(setting(`SUPABASE_${kind}_KEYS`)))[0];
+  if (typeof key !== "string") throw new Error(`No ${kind.toLowerCase()} key`);
+  return key;
+}
+
 /** A request to this project's own API with the secret key. */
 export function internal(path: string, body?: unknown, options: RequestInit = {}): Promise<Response> {
-  const key = setting("SUPABASE_SERVICE_ROLE_KEY");
   return fetch(setting("SUPABASE_URL") + path, {
     method: body === undefined ? "GET" : "POST",
     body: body === undefined ? undefined : JSON.stringify(body),
     signal: AbortSignal.timeout(8000),
     ...options,
-    headers: { "Content-Type": "application/json", apikey: key, Authorization: "Bearer " + key, ...options.headers },
+    headers: { "Content-Type": "application/json", apikey: projectKey("SECRET"), ...options.headers },
   });
 }
 

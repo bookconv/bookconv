@@ -5,7 +5,7 @@ import { handler as sendEmail } from "./send-email/handler.ts";
 
 const secret = btoa("a test secret that is long enough");
 for (const [name, value] of Object.entries({
-  SUPABASE_URL: "https://project.test", SUPABASE_SERVICE_ROLE_KEY: "secret-key", SUPABASE_ANON_KEY: "public-key",
+  SUPABASE_URL: "https://project.test", SUPABASE_SECRET_KEYS: '{"default":"sb_secret_test"}', SUPABASE_PUBLISHABLE_KEYS: '{"default":"sb_publishable_test"}',
   SITE_URL: "https://books.test/", SEND_EMAIL_HOOK_SECRET: "v1,whsec_" + secret, RESEND_API_KEY: "mail-key",
   MAIL_FROM: "Bookconv <code@books.test>",
 })) Deno.env.set(name, value);
@@ -52,6 +52,7 @@ Deno.test("the gate uses the real address and then asks Auth for one code", () =
     equal(JSON.parse(calls[0].body).ip, "203.0.113.9");
     equal(JSON.parse(calls[1].body), { email: "a@site.org", create_user: true });
     equal(calls[1].headers.get("sb-forwarded-for"), "203.0.113.9");
+    equal([calls[1].headers.get("apikey"), calls[1].headers.get("authorization")], ["sb_secret_test", null]);
   }));
 
 Deno.test("a refused request never reaches Auth", () =>

@@ -5,8 +5,10 @@ const statuses: Record<string, number> = { invalid: 400, refused: 403, challenge
 
 /** The address as seen by Cloudflare, in front of Supabase. Callers can forge X-Forwarded-For. */
 function address(request: Request): string {
-  const ip = request.headers.get("cf-connecting-ip")?.trim();
-  if (!ip) throw new Error("No cf-connecting-ip header");
+  const header = Deno.env.get("CLIENT_IP_HEADER") || "cf-connecting-ip";
+  const ip = request.headers.get(header)?.trim();
+  // Without it every limit by address would be wrong, so let nobody in.
+  if (!ip) throw new Error("No header " + header);
   return ip;
 }
 
