@@ -2,6 +2,7 @@ import { showDocs } from "./docs.js";
 import { preview } from "./preview.js";
 import { archiveNames, zipStore } from "./zip.js";
 import { showCheck, showReport } from "./quality.js";
+import { setupAccount } from "./account-ui.js";
 import * as library from "./library.js";
 import { Engine, detect, formats } from "./engine.js";
 
@@ -1461,6 +1462,9 @@ for (const ext of extensions.filter(key => canonical(key) === key)) {
     el("dd", null, el("span", { class: "sr-only", text: "Converts to " }), icon("out"), outputs)));
 }
 
+const account = setupAccount(() => {
+  if (currentPage === "library") refreshLibrary();
+});
 const keepBooks = $("keep-books");
 const preference = "bookconv-keep-books";
 try { keepBooks.checked = localStorage.getItem(preference) === "true"; } catch { keepBooks.checked = false; }
@@ -1483,7 +1487,7 @@ async function saveBook(row, options) {
       name: result.filename, blob: result.blob, format: row.target,
       title: options.title || row.info.title || row.file.name.slice(0, -row.kind.length - 1),
       author: options.author || row.info.author || "",
-    });
+    }, account?.owner);
   } catch {
     const message = "Could not save " + result.filename + " in Library. Download a copy from Downloads.";
     addNote(result.filename, [message]);
@@ -1496,7 +1500,7 @@ let saved = [];
 const searchBooks = $("library-search");
 async function refreshLibrary() {
   try {
-    saved = await library.list();
+    saved = (await library.list()).filter(book => !account?.owner || !book.owner || book.owner === account.owner);
     $("usage").textContent = formatBytes(await library.usage(saved)) + " used";
     $("library-tools").hidden = !saved.length;
     if (!saved.length) searchBooks.value = "";
@@ -1507,10 +1511,12 @@ async function refreshLibrary() {
 }
 
 async function deleteBooks(book) {
-  if (!confirm(book ? `Delete “${book.title}” from Library?` : "Delete all saved books from Library?")) return;
+  const owner = account?.owner;
+  const question = book ? `Delete “${book.title}” from Library?` : "Delete all saved books from Library?";
+  if (!confirm(question + (owner ? " Synced books will be deleted on all devices." : ""))) return;
   try {
-    if (book) await library.remove(book.id);
-    else await library.clear();
+    if (book) await library.remove(book.id, owner);
+    else await library.clear(owner);
     for (const row of rows) {
       if (row.result && (!book || row.result.libraryId === book.id)) delete row.result.libraryId;
     }
@@ -1610,7 +1616,10 @@ function route(initial = false) {
     } else link.removeAttribute("aria-current");
   }
   if (currentPage === "docs") showDocs(slug);
-  if (currentPage === "library") refreshLibrary();
+  if (currentPage === "library") {
+    refreshLibrary();
+    if (!initial) account?.sync();
+  }
   pages.get(currentPage).scrollTop = 0;
   if (currentPage === "downloads") renderResults();
   else $("results").replaceChildren();

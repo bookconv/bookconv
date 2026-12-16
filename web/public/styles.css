@@ -785,7 +785,7 @@ dialog::backdrop { background: #0b182951; backdrop-filter: blur(6px); }
 body:has(dialog[open]) { overflow: hidden; }
 .editor-bar { display:flex; justify-content:space-between; align-items:center; min-height:44px; gap:8px; }
 #editor-title { font-weight:580; letter-spacing:-.045em; font-size:1.6rem; }
-#editor :is(input, textarea) {
+#editor :is(input, textarea), #sign-in input {
   display:block;
   width:100%;
   padding:12px 14px;
@@ -1317,4 +1317,20 @@ kbd { font:500 12px var(--font-ui); background:var(--well); border:1px solid var
   .routes dt,.routes dd { gap:5px; }
   .routes .file-mark { width:24px; height:24px; flex:none; }
   .routes .file-mark svg { width:16px; height:16px; }
+}
+
+/* Optional Library sync */
+#account { min-height:36px; padding-inline:8px; font-size:14px; }
+#account-dialog { width:min(420px,calc(100% - 32px)); overflow-wrap:anywhere; }
+#account-dialog form { display:grid; gap:12px; margin-top:12px; }
+#account-dialog .editor-bar { flex-wrap:wrap; }
+#account-dialog .note { margin:0; }
+#account-message:not(:empty),#account-code { margin-top:10px; }
+#sign-out label { font-size:14px; line-height:1.6; }
+#sync-panel>div { flex:1 1 260px; overflow-wrap:anywhere; }
+#sync-status { font-size:14px; }
+@media (max-width:540px) {
+  #account .icon,.utilities:has(#account:not([hidden])) .device-dot { display:none; }
+  #account { padding-inline:4px; font-size:13px; }
+  .toolbar:has(#account:not([hidden])) strong { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
 }
