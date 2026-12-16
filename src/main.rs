@@ -1,9 +1,10 @@
 use anyhow::{bail, Context, Result};
 use bookconv::{
-    cbz, convert_file, docx, epub::Book, fb2, htmlbook, md2epub::Options, mobi, plain, Format,
+    cbz, convert_file, docx, epub::Book, fb2, htmlbook, md2epub::Options, mobi, plain, util::name_key, Format,
 };
 use clap::{Parser, Subcommand, ValueEnum};
 use rayon::prelude::*;
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
@@ -39,7 +40,7 @@ enum Cmd {
         /// Target format
         #[arg(long, value_enum)]
         to: Target,
-        /// Write results here instead of next to each source file
+        /// Write results here, keeping the folder structure, instead of next to each source file
         #[arg(long)]
         out: Option<PathBuf>,
         /// Overwrite outputs that already exist
@@ -65,9 +66,19 @@ enum Target {
     Kepub,
 }
 
+const STACK_SIZE: usize = 64 << 20;
+
 fn main() {
     let cli = Cli::parse();
-    if let Err(e) = run(cli) {
+    // Books are trees, and some of the code that walks them is recursive. The
+    // default stacks (1 MiB for the main thread on Windows) are too small for a
+    // badly nested book.
+    let result = std::thread::Builder::new()
+        .stack_size(STACK_SIZE)
+        .spawn(move || run(cli))
+        .context("cannot start the conversion thread")
+        .and_then(|worker| worker.join().unwrap_or_else(|_| std::process::exit(101)));
+    if let Err(e) = result {
         eprintln!("error: {e:#}");
         std::process::exit(1);
     }
@@ -251,6 +262,46 @@ fn collect(dir: &Path, want: &[Format], found: &mut Vec<PathBuf>) -> Result<()> 
     Ok(())
 }
 
+/// Choose an output path for every input before any conversion starts.
+///
+/// With `out`, the folders under `dir` are repeated there, so books that share a
+/// file name stay apart. Two formats of one book in the same folder would still
+/// meet at one name; the later ones get their source format added, as in
+/// `book (mobi).epub`.
+fn plan_outputs<'a>(
+    dir: &Path,
+    inputs: &'a [PathBuf],
+    target: &str,
+    out: Option<&Path>,
+) -> Result<Vec<(&'a Path, PathBuf)>> {
+    let key = |path: &Path| name_key(&path.to_string_lossy());
+    let mut taken = HashSet::with_capacity(inputs.len());
+    let mut jobs = Vec::with_capacity(inputs.len());
+    for input in inputs {
+        let plain = match out {
+            Some(root) => root.join(input.strip_prefix(dir)?).with_extension(target),
+            None => input.with_extension(target),
+        };
+        let mut output = plain.clone();
+        let mut attempt = 1;
+        while !taken.insert(key(&output)) {
+            let stem = input.file_stem().unwrap_or_default().to_string_lossy();
+            let format = input.extension().unwrap_or_default().to_string_lossy();
+            let number = if attempt == 1 { String::new() } else { format!(" {attempt}") };
+            output = plain.with_file_name(format!("{stem} ({format}{number}).{target}"));
+            attempt += 1;
+        }
+        jobs.push((input.as_path(), output));
+    }
+    Ok(jobs)
+}
+
+/// Convert one book of a batch. A crash in one book must not end the others.
+fn convert_isolated(convert: impl FnOnce() -> Result<String>) -> Result<String> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(convert))
+        .unwrap_or_else(|_| bail!("internal error while reading this book; please report it"))
+}
+
 fn batch(
     dir: &Path,
     to: Target,
@@ -293,29 +344,7 @@ fn batch(
             dir.display()
         );
     }
-    if let Some(o) = out {
-        std::fs::create_dir_all(o).with_context(|| format!("cannot create {}", o.display()))?;
-    }
-
-    let mut jobs = Vec::with_capacity(files.len());
-    let mut seen_outputs: std::collections::HashMap<PathBuf, &Path> =
-        std::collections::HashMap::with_capacity(files.len());
-    for input in &files {
-        let name = input.with_extension(target);
-        let output = match out {
-            Some(o) => o.join(name.file_name().unwrap_or_default()),
-            None => name,
-        };
-        if let Some(first) = seen_outputs.insert(output.clone(), input.as_path()) {
-            bail!(
-                "output path collision: both {} and {} map to {}",
-                first.display(),
-                input.display(),
-                output.display()
-            );
-        }
-        jobs.push((input.as_path(), output));
-    }
+    let jobs = plan_outputs(dir, &files, target, out)?;
 
     #[derive(Clone, Copy, PartialEq, Eq)]
     enum BatchOutcome {
@@ -326,21 +355,31 @@ fn batch(
 
     let start = Instant::now();
     let opts = Options::default();
-    let results: Vec<BatchOutcome> = jobs
-        .par_iter()
+    let workers = rayon::ThreadPoolBuilder::new()
+        .stack_size(STACK_SIZE)
+        .build()
+        .context("cannot start worker threads")?;
+    let results: Vec<BatchOutcome> = workers.install(|| {
+        jobs.par_iter()
         .map(|(input, output)| {
             if output.exists() && !force {
-                println!("skip  {} (output exists; use --force)", input.display());
+                println!("skip  {} ({} exists; use --force)", input.display(), output.display());
                 return BatchOutcome::Skipped;
             }
-            let result = if omit_image_descriptions {
-                plain::export(input, output, plain::ImageDescriptions::Omit)
-            } else {
-                convert_file(input, output, &opts)
-            };
+            let result = convert_isolated(|| {
+                if let Some(folder) = output.parent().filter(|folder| !folder.as_os_str().is_empty()) {
+                    std::fs::create_dir_all(folder)
+                        .with_context(|| format!("cannot create {}", folder.display()))?;
+                }
+                if omit_image_descriptions {
+                    plain::export(input, output, plain::ImageDescriptions::Omit)
+                } else {
+                    convert_file(input, output, &opts)
+                }
+            });
             match result {
                 Ok(summary) => {
-                    println!("ok    {} ({})", input.display(), summary);
+                    println!("ok    {} -> {} ({summary})", input.display(), output.display());
                     BatchOutcome::Converted
                 }
                 Err(e) => {
@@ -349,7 +388,8 @@ fn batch(
                 }
             }
         })
-        .collect();
+        .collect()
+    });
 
     let count = |v: BatchOutcome| results.iter().filter(|&&r| r == v).count();
     println!(

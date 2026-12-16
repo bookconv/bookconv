@@ -5,7 +5,7 @@ mod fonts;
 use crate::mdexport::writing;
 use crate::mobi::xhtml::{legacy_html_tag, markdown_body_xhtml};
 use crate::util::{content_uuid, page_progression, text_direction, utc_now_iso, xml_escape};
-use anyhow::{Context, Result};
+use anyhow::Result;
 use percent_encoding::percent_decode_str;
 use pulldown_cmark::{
     html, CowStr, Event, HeadingLevel, Options as MdOptions, Parser, Tag, TagEnd,
@@ -43,15 +43,28 @@ struct Chapter {
 
 fn scalar(value: &str) -> String {
     let value = value.trim();
-    match value.strip_prefix('"').and_then(|v| v.strip_suffix('"')) {
-        Some(inner) => inner.replace("\\\"", "\"").replace("\\\\", "\\"),
-        None => value.trim_matches('"').trim_matches('\'').to_string(),
+    if let Some(inner) = value.strip_prefix('"').and_then(|v| v.strip_suffix('"')) {
+        inner.replace("\\\"", "\"").replace("\\\\", "\\")
+    } else if let Some(inner) = value.strip_prefix('\'').and_then(|v| v.strip_suffix('\'')) {
+        inner.replace("''", "'")
+    } else {
+        value.to_owned()
     }
+}
+
+/// `title:` or `date.created: today`, at the margin.
+fn has_simple_key(line: &str) -> bool {
+    line.split_once(':').is_some_and(|(key, value)| {
+        let key = key.trim_end().trim_matches(['"', '\'']);
+        (value.is_empty() || value.starts_with(char::is_whitespace))
+            && !key.is_empty()
+            && key.chars().all(|c| c.is_alphanumeric() || matches!(c, '-' | '_' | '.' | '/'))
+    })
 }
 
 /// Read the scalars and block sequences used in bookconv front matter.
 fn front_matter(md: &str) -> (HashMap<String, Vec<String>>, &str) {
-    let mut map = HashMap::new();
+    let mut map: HashMap<String, Vec<String>> = HashMap::new();
     let Some(rest) = md
         .strip_prefix("---\n")
         .or_else(|| md.strip_prefix("---\r\n"))
@@ -62,6 +75,15 @@ fn front_matter(md: &str) -> (HashMap<String, Vec<String>>, &str) {
     let mut sequence = None;
     for line in rest.split_inclusive('\n') {
         if line.trim_end() == "---" {
+            let block = &rest[..offset];
+            // Prose between two thematic breaks is not metadata. Real metadata
+            // has at least one simple key, whatever its other lines look like.
+            if !block.trim().is_empty() && !block.lines().any(has_simple_key) {
+                break;
+            }
+            for values in map.values_mut() {
+                values.retain(|value| !value.trim().is_empty());
+            }
             return (map, &rest[offset + line.len()..]);
         }
         if let Some(item) = line.trim_start().strip_prefix("- ") {
@@ -69,7 +91,7 @@ fn front_matter(md: &str) -> (HashMap<String, Vec<String>>, &str) {
                 Vec::push(values, scalar(item));
             }
         } else if let Some((k, v)) = line.split_once(':') {
-            let key = k.trim().to_lowercase();
+            let key = k.trim().trim_matches(['"', '\'']).to_lowercase();
             sequence = v.trim().is_empty().then(|| key.clone());
             map.insert(
                 key,
@@ -82,7 +104,7 @@ fn front_matter(md: &str) -> (HashMap<String, Vec<String>>, &str) {
         }
         offset += line.len();
     }
-    (HashMap::new(), md) // unterminated: treat as ordinary text
+    (HashMap::new(), md) // a thematic break or unterminated block is ordinary text
 }
 
 enum LayoutChange {
@@ -216,6 +238,7 @@ fn rewrite_chapters(
     let prefix = format!("<body{EPUB_NS_DECL}>");
     let mut targets = HashMap::new();
     let mut links = Vec::new();
+    let mut chapter_ids = Vec::with_capacity(bodies.len());
     let mut edits = vec![Vec::new(); bodies.len()];
     for (chapter, body) in bodies.iter_mut().enumerate() {
         let wrapped = format!("{prefix}{body}</body>");
@@ -226,6 +249,7 @@ fn rewrite_chapters(
                 *body = markdown_body_xhtml(body);
                 repaired = format!("{prefix}{body}</body>");
                 let Ok(doc) = roxmltree::Document::parse(&repaired) else {
+                    chapter_ids.push(HashSet::new());
                     continue;
                 };
                 doc
@@ -233,6 +257,7 @@ fn rewrite_chapters(
         };
         let mut local_ids = HashSet::new();
         for node in doc.descendants().filter(roxmltree::Node::is_element) {
+            crate::epubwrite::repair_publisher_markup(node, prefix.len(), &mut edits[chapter]);
             if let Some(attr) = node.attribute_node("id") {
                 let id = attr.value();
                 if local_ids.insert(id) {
@@ -266,10 +291,12 @@ fn rewrite_chapters(
                 }
             }
         }
+        chapter_ids.push(local_ids.into_iter().map(str::to_owned).collect::<HashSet<_>>());
     }
     for (chapter, offset, id) in links {
         if let Some(&target) = targets.get(&id) {
-            if chapter != target {
+            // A repeated id in the link's own chapter is the one it means.
+            if chapter != target && !chapter_ids[chapter].contains(&id) {
                 // Inserting only the path keeps the fragment's original escaping.
                 edits[chapter].push((offset..offset, chapter_file(target)));
             }
@@ -496,8 +523,8 @@ pub fn convert(
         base_dir, front_sequence("font-faces"), front_sequence("font-families"),
         front_sequence("font-print-families"),
     );
-    let file = File::create(out).with_context(|| format!("cannot create {}", out.display()))?;
-    let mut zip = ZipWriter::new(file);
+    let mut file = crate::util::temporary_output(out)?;
+    let mut zip = ZipWriter::new(file.as_file_mut());
     let stored = SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
     let deflated = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
 
@@ -672,6 +699,7 @@ pub fn convert(
         zip.write_all(&font.bytes)?;
     }
     zip.finish()?;
+    file.publish()?;
 
     missing.sort();
     missing.dedup();

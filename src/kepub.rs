@@ -445,12 +445,7 @@ pub(crate) fn export(input: &Path, output: &Path) -> Result<String> {
         );
     }
 
-    let parent = output
-        .parent()
-        .filter(|p| !p.as_os_str().is_empty())
-        .unwrap_or(Path::new("."));
-    let mut temp = tempfile::NamedTempFile::new_in(parent)
-        .with_context(|| format!("cannot create KEPUB in {}", parent.display()))?;
+    let mut temp = crate::util::temporary_output(output)?;
     let mut zip = ZipWriter::new(temp.as_file_mut());
     zip.start_file(
         "mimetype",
@@ -511,8 +506,7 @@ pub(crate) fn export(input: &Path, output: &Path) -> Result<String> {
     zip.finish()?;
     // The source handle must be closed before replacing it on Windows.
     drop(book);
-    temp.persist(output)
-        .with_context(|| format!("cannot write {}", output.display()))?;
+    temp.publish()?;
     Ok(format!(
         "{marked} chapters annotated, {count} Kobo locations"
     ))

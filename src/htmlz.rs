@@ -464,12 +464,7 @@ pub fn export(input: &Path, output: &Path) -> Result<String> {
     let index = index_html(title, language, &spine, &toc);
     let metadata = metadata(&book, &package, title, language, cover.as_deref());
 
-    let parent = output
-        .parent()
-        .filter(|path| !path.as_os_str().is_empty())
-        .unwrap_or_else(|| Path::new("."));
-    let mut temp = tempfile::NamedTempFile::new_in(parent)
-        .with_context(|| format!("cannot create HTMLZ beside {}", output.display()))?;
+    let mut temp = crate::util::temporary_output(output)?;
     let mut zip = ZipWriter::new(temp.as_file_mut());
     let deflated = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
     zip.start_file("index.html", deflated)?;
@@ -482,8 +477,7 @@ pub fn export(input: &Path, output: &Path) -> Result<String> {
         book.copy_member(member, &mut zip)?;
     }
     zip.finish()?;
-    temp.persist(output)
-        .with_context(|| format!("cannot write {}", output.display()))?;
+    temp.publish()?;
     Ok(format!(
         "{} reading-order documents, {} packaged files",
         spine.len(),

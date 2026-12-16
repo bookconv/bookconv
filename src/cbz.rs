@@ -221,12 +221,7 @@ impl Comic {
     }
 
     pub fn write(&mut self, output: &Path) -> Result<()> {
-        let parent = output
-            .parent()
-            .filter(|path| !path.as_os_str().is_empty())
-            .unwrap_or_else(|| Path::new("."));
-        let mut temp = tempfile::NamedTempFile::new_in(parent)
-            .with_context(|| format!("cannot create output beside {}", output.display()))?;
+        let mut temp = crate::util::temporary_output(output)?;
         epubwrite::write_package(
             &self.book,
             temp.as_file_mut(),
@@ -244,8 +239,7 @@ impl Comic {
                 Ok(())
             },
         )?;
-        temp.persist(output)
-            .with_context(|| format!("cannot write {}", output.display()))?;
+        temp.publish()?;
         Ok(())
     }
 }

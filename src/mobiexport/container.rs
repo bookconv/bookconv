@@ -224,12 +224,7 @@ pub(super) fn write_envelope(path: &Path, title: &str, records: &[&[u8]]) -> Res
             .context("MOBI size overflow")?;
         ensure!(offset <= NONE, "book exceeds the MOBI size limit");
     }
-    let parent = path
-        .parent()
-        .filter(|p| !p.as_os_str().is_empty())
-        .unwrap_or(Path::new("."));
-    let mut temporary = tempfile::NamedTempFile::new_in(parent)
-        .with_context(|| format!("cannot create MOBI beside {}", path.display()))?;
+    let mut temporary = crate::util::temporary_output(path)?;
     {
         let mut out = std::io::BufWriter::new(temporary.as_file_mut());
         out.write_all(&header)?;
@@ -238,8 +233,6 @@ pub(super) fn write_envelope(path: &Path, title: &str, records: &[&[u8]]) -> Res
         }
         out.flush()?;
     }
-    temporary
-        .persist(path)
-        .with_context(|| format!("cannot write {}", path.display()))?;
+    temporary.publish()?;
     Ok(())
 }

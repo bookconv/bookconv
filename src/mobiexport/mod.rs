@@ -267,6 +267,10 @@ impl Renderer<'_> {
     }
 
     fn chapter(&mut self, path: &str, source: &str) -> Result<()> {
+        ensure!(
+            !crate::mobi::xhtml::is_hostile(source),
+            "chapter {path} is damaged (its markup is nested too deeply)"
+        );
         let dom = parse_document(RcDom::default(), ParseOpts::default()).one(source);
         let html = dom
             .document

@@ -1,0 +1,11 @@
+route,inputs,bookconv_successes,calibre_successes,matched,bookconv_matched_seconds,calibre_matched_seconds,calibre_time_div_bookconv,bookconv_median_peak_rss_mib,calibre_median_peak_rss_mib
+EPUB to legacy MOBI,300,300,300,300,3.920,230.243,58.74,7.88,169.61
+EPUB to AZW3,300,300,300,300,2.844,166.561,58.56,6.42,151.73
+EPUB to TXT,300,300,300,300,3.086,129.880,42.08,6.93,104.20
+Markdown to EPUB,300,300,300,300,5.833,239.571,41.07,7.24,175.33
+EPUB to DOCX,300,300,300,300,6.354,250.474,39.42,8.40,131.12
+EPUB to HTMLZ,300,300,300,300,4.956,154.647,31.20,4.91,160.46
+AZW3 to EPUB,300,300,300,300,6.664,180.711,27.12,10.52,131.66
+EPUB to Markdown,300,300,300,300,5.328,140.184,26.31,9.79,103.03
+EPUB to Kobo KEPUB,300,300,300,300,5.017,122.953,24.50,5.84,97.78
+MOBI to EPUB,300,300,299,299,8.300,190.854,23.00,11.56,148.06

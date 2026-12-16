@@ -1,6 +1,8 @@
+use anyhow::Context;
 use percent_encoding::percent_decode_str;
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
+use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// Resolve `href` relative to the zip path of the file that contains it.
@@ -40,6 +42,11 @@ pub(crate) fn text_direction(value: &str) -> Option<&'static str> {
         .find(|direction| value.eq_ignore_ascii_case(direction))
 }
 
+/// Characters XML 1.0 does not allow in a document.
+pub(crate) fn xml_forbidden(c: char) -> bool {
+    matches!(c, '\u{0}'..='\u{8}' | '\u{b}' | '\u{c}' | '\u{e}'..='\u{1f}' | '\u{fffe}' | '\u{ffff}')
+}
+
 pub fn xml_escape(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for c in s.chars() {
@@ -48,6 +55,8 @@ pub fn xml_escape(s: &str) -> String {
             '<' => out.push_str("&lt;"),
             '>' => out.push_str("&gt;"),
             '"' => out.push_str("&quot;"),
+            // XML forbids these characters even as character references.
+            c if xml_forbidden(c) => {}
             _ => out.push(c),
         }
     }
@@ -117,5 +126,62 @@ pub(crate) fn raster_type(bytes: &[u8]) -> Option<(&'static str, &'static str)> 
         Some(("webp", "image/webp"))
     } else {
         None
+    }
+}
+
+/// A key for comparing file names. Names that differ only by case, or by how an
+/// accented letter is encoded, are one file on most Mac and Windows disks.
+pub fn name_key(name: &str) -> String {
+    icu_normalizer::ComposingNormalizerBorrowed::new_nfc().normalize(name).to_lowercase()
+}
+
+/// An output file being written beside its destination.
+///
+/// Publishing it replaces the destination in one step, so a failed conversion
+/// never damages a file that already exists.
+pub(crate) struct Staged {
+    file: tempfile::NamedTempFile,
+    destination: PathBuf,
+}
+
+pub(crate) fn temporary_output(path: &Path) -> anyhow::Result<Staged> {
+    // An existing link keeps pointing at its file, and that file is replaced.
+    let destination = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    let parent = destination
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let mut builder = tempfile::Builder::new();
+    // Temporary files are private by default. A converted book should get the
+    // permissions of any other new file, which the umask still narrows.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        builder.permissions(std::fs::Permissions::from_mode(0o666));
+    }
+    let file = builder
+        .tempfile_in(parent)
+        .with_context(|| format!("cannot create {}", path.display()))?;
+    // A file that is being replaced keeps the permissions it had.
+    #[cfg(unix)]
+    if let Ok(existing) = destination.metadata() {
+        file.as_file()
+            .set_permissions(existing.permissions())
+            .with_context(|| format!("cannot create {}", path.display()))?;
+    }
+    Ok(Staged { file, destination })
+}
+
+impl Staged {
+    pub(crate) fn as_file_mut(&mut self) -> &mut std::fs::File {
+        self.file.as_file_mut()
+    }
+
+    pub(crate) fn publish(self) -> anyhow::Result<()> {
+        self.file
+            .persist(&self.destination)
+            .map_err(|error| error.error)
+            .with_context(|| format!("cannot write {}", self.destination.display()))?;
+        Ok(())
     }
 }
