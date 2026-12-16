@@ -3,7 +3,7 @@ use super::styles::{PageStyles, Stylesheets};
 use super::{anchor, body, Content, Export, Page, SVG};
 use crate::epub::{destination, parse_xml, Destination};
 use crate::mdexport::{capitalization::Capitalization, list_style::Marker, pagination::Break};
-use crate::util::{text_direction, xml_escape};
+use crate::util::{primary_language, text_direction, xml_escape};
 use anyhow::{ensure, Context, Result};
 use roxmltree::Node;
 use std::collections::{HashMap, HashSet};
@@ -11,6 +11,7 @@ use std::fmt::Write;
 use unicode_bidi::{bidi_class, BidiClass};
 
 const WORD: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+const XML: &str = "http://www.w3.org/XML/1998/namespace";
 pub(super) const DRAW: &str = "http://schemas.openxmlformats.org/drawingml/2006/main";
 
 fn tag<'a>(node: Node<'a, '_>) -> &'a str {
@@ -85,13 +86,61 @@ struct Font {
     vertical: Option<&'static str>,
     right_to_left: bool,
     capitalization: Capitalization,
+    language: Option<Language>,
+}
+
+/// A language tag such as `pt-BR`, kept inline so that `Font` can be copied.
+#[derive(Clone, Copy)]
+struct Language {
+    tag: [u8; 16],
+    length: u8,
+}
+
+impl Language {
+    fn new(tag: &str) -> Option<Self> {
+        let valid = tag.len() <= 16 && tag.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-');
+        if !valid || tag.is_empty() || primary_language(tag) == "und" {
+            return None;
+        }
+        let mut bytes = [0; 16];
+        bytes[..tag.len()].copy_from_slice(tag.as_bytes());
+        Some(Self { tag: bytes, length: tag.len() as u8 })
+    }
+
+    fn as_str(&self) -> &str {
+        std::str::from_utf8(&self.tag[..self.length.into()]).unwrap_or_default()
+    }
+
+    /// Word keeps separate languages for Latin, East Asian and right-to-left text.
+    fn attribute(&self) -> &'static str {
+        match primary_language(self.as_str()).as_str() {
+            "ar" | "ckb" | "dv" | "fa" | "he" | "iw" | "ps" | "sd" | "syr" | "ug" | "ur" | "yi" => "bidi",
+            "ja" | "ko" | "zh" => "eastAsia",
+            _ => "val",
+        }
+    }
 }
 
 impl Font {
+    /// The formatting of an element inside text formatted as `self`.
+    fn inside(self, node: Node<'_, '_>, styles: &PageStyles, book_language: &str) -> Self {
+        let mut font = self.with_tag(tag(node));
+        let [bold, italic] = styles.emphasis(node);
+        font.bold = bold.unwrap_or(font.bold);
+        font.italic = italic.unwrap_or(font.italic);
+        font.capitalization = styles.capitalization(node, font.capitalization);
+        if let Some(language) = node.attribute((XML, "lang")).or_else(|| node.attribute("lang")) {
+            font.language = (primary_language(language) != primary_language(book_language))
+                .then(|| Language::new(language.trim()))
+                .flatten();
+        }
+        font
+    }
+
     fn with_tag(mut self, name: &str) -> Self {
         match name {
             "b" | "strong" => self.bold = true,
-            "i" | "em" | "cite" | "var" => self.italic = true,
+            "i" | "em" | "cite" | "var" | "dfn" => self.italic = true,
             "u" | "ins" | "a" => self.underline = true,
             "s" | "strike" | "del" => self.strike = true,
             "code" | "kbd" | "samp" | "tt" | "pre" => self.mono = true,
@@ -103,15 +152,21 @@ impl Font {
     }
 
     fn run(self, out: &mut String) {
+        self.run_with(out, false);
+    }
+
+    /// Start a run. Word orders and shapes Arabic or Hebrew punctuation correctly,
+    /// and applies bold and italics to the letters, only in a right-to-left run.
+    fn run_with(self, out: &mut String, right_to_left: bool) {
         out.push_str("<w:r><w:rPr>");
         if self.mono {
             out.push_str(r#"<w:rFonts w:ascii="Courier New" w:hAnsi="Courier New"/>"#);
         }
         if self.bold {
-            out.push_str("<w:b/>");
+            out.push_str(if right_to_left { "<w:b/><w:bCs/>" } else { "<w:b/>" });
         }
         if self.italic {
-            out.push_str("<w:i/>");
+            out.push_str(if right_to_left { "<w:i/><w:iCs/>" } else { "<w:i/>" });
         }
         if self.capitalization.uppercase {
             out.push_str("<w:caps/>");
@@ -121,14 +176,20 @@ impl Font {
         if self.strike {
             out.push_str("<w:strike/>");
         }
-        if self.underline {
-            out.push_str(r#"<w:u w:val="single"/>"#);
-        }
         if self.hidden {
             out.push_str("<w:vanish/>");
         }
+        if self.underline {
+            out.push_str(r#"<w:u w:val="single"/>"#);
+        }
         if let Some(value) = self.vertical {
             write!(out, r#"<w:vertAlign w:val="{value}"/>"#).unwrap();
+        }
+        if right_to_left {
+            out.push_str("<w:rtl/>");
+        }
+        if let Some(language) = self.language {
+            write!(out, r#"<w:lang w:{}="{}"/>"#, language.attribute(), language.as_str()).unwrap();
         }
         out.push_str("</w:rPr>");
     }
@@ -167,7 +228,9 @@ impl Paragraph {
         if text.is_empty() {
             return;
         }
-        font.run(&mut self.runs);
+        let right_to_left = font.right_to_left
+            && text.chars().any(|c| matches!(bidi_class(c), BidiClass::R | BidiClass::AL));
+        font.run_with(&mut self.runs, right_to_left);
         self.runs.push_str(r#"<w:t xml:space="preserve">"#);
         if self.pre {
             for word in text.split_inclusive(['\n', '\t']) {
@@ -351,6 +414,13 @@ impl Renderer<'_, '_> {
             self.has_content = true;
         }
         p.flush(out, empty);
+    }
+
+    fn block_font(&self, node: Node<'_, '_>, font: Font) -> Font {
+        let language = self.export.book.language.as_deref().unwrap_or("");
+        let mut font = font.inside(node, &self.styles, language);
+        font.right_to_left = direction(node).unwrap_or(font.right_to_left);
+        font
     }
 
     fn inherited_capitalization(&self, node: Node<'_, '_>) -> Capitalization {
@@ -682,9 +752,7 @@ impl Renderer<'_, '_> {
         }
         let explicit_direction = direction(node);
         let parent_font = font;
-        let mut font = parent_font.with_tag(name);
-        font.right_to_left = explicit_direction.unwrap_or(font.right_to_left);
-        font.capitalization = self.styles.capitalization(node, font.capitalization);
+        let font = self.block_font(node, parent_font);
         let inline_direction = explicit_direction.filter(|_| {
             !is_block(name) && !matches!(name, "html" | "body" | "ul" | "ol" | "table")
         });
@@ -876,11 +944,7 @@ impl Renderer<'_, '_> {
             }
             previous = item_marker;
             start = start.saturating_add(if reversed { -1 } else { 1 });
-            let font = Font {
-                right_to_left: direction(child).unwrap_or(font.right_to_left),
-                capitalization: self.styles.capitalization(child, font.capitalization),
-                ..font
-            };
+            let font = self.block_font(child, font);
             let mut paragraph = Paragraph {
                 number: Some(id),
                 right_to_left: font.right_to_left,
@@ -907,11 +971,7 @@ impl Renderer<'_, '_> {
             .children()
             .find(|n| n.has_tag_name("caption") && !hidden(*n))
         {
-            let font = Font {
-                right_to_left: direction(caption).unwrap_or(font.right_to_left),
-                capitalization: self.styles.capitalization(caption, font.capitalization),
-                ..font
-            };
+            let font = self.block_font(caption, font);
             let mut paragraph = Paragraph {
                 style: Some("Caption"),
                 right_to_left: font.right_to_left,
@@ -1000,11 +1060,12 @@ impl Renderer<'_, '_> {
                     };
                     cell_start(&mut xml, free, (height > 1).then_some("restart"));
                     merges[column] = (height > 1).then(|| (free, height - 1));
-                    let cell_font = Font {
-                        right_to_left: direction(cell).unwrap_or(row_rtl),
-                        capitalization: self.styles.capitalization(cell, row_caps),
+                    let row_font = Font {
+                        right_to_left: row_rtl,
+                        capitalization: row_caps,
                         ..font
                     };
+                    let cell_font = self.block_font(cell, row_font);
                     let mut paragraph = Paragraph {
                         alignment: alignment(cell),
                         right_to_left: cell_font.right_to_left,
@@ -1185,8 +1246,7 @@ fn ruby_runs(
     } else if tag(node) == "img" {
         paragraph.text(node.attribute("alt").unwrap_or_default(), font);
     } else {
-        let mut font = font.with_tag(tag(node));
-        font.capitalization = styles.capitalization(node, font.capitalization);
+        let font = font.inside(node, styles, "");
         for child in node.children() {
             ruby_runs(child, paragraph, font, styles, depth + 1);
         }

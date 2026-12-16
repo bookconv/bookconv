@@ -2,7 +2,7 @@
 
 mod fonts;
 
-use crate::mdexport::writing;
+use crate::mdexport::{semantics::valid_language, writing};
 use crate::mobi::xhtml::{legacy_html_tag, markdown_body_xhtml};
 use crate::util::{content_uuid, page_progression, text_direction, utc_now_iso, xml_escape};
 use anyhow::Result;
@@ -109,6 +109,7 @@ fn front_matter(md: &str) -> (HashMap<String, Vec<String>>, &str) {
 
 enum LayoutChange {
     Direction(Option<&'static str>),
+    Language(Option<String>),
     Writing(writing::Layout),
     Family(usize),
 }
@@ -116,6 +117,7 @@ enum LayoutChange {
 #[derive(Default)]
 struct LayoutScope {
     direction: Option<&'static str>,
+    language: Option<String>,
     writing: writing::Layout,
     family: usize,
 }
@@ -124,6 +126,7 @@ impl LayoutScope {
     fn change(&mut self, change: LayoutChange) {
         match change {
             LayoutChange::Direction(value) => self.direction = value,
+            LayoutChange::Language(value) => self.language = value,
             LayoutChange::Writing(value) => self.writing = value,
             LayoutChange::Family(value) => self.family = value,
         }
@@ -136,6 +139,9 @@ impl LayoutScope {
         }
         if let Some(direction) = self.direction {
             attributes.push_str(&format!(" dir=\"{direction}\""));
+        }
+        if let Some(language) = &self.language {
+            attributes.push_str(&format!(" lang=\"{language}\""));
         }
         if self.writing != writing::Layout::default() {
             let mut css = self.writing.css();
@@ -160,6 +166,8 @@ fn layout_change(event: &Event<'_>) -> Option<LayoutChange> {
     match key {
         "dir" if value == "default" => Some(LayoutChange::Direction(None)),
         "dir" => text_direction(value).map(|dir| LayoutChange::Direction(Some(dir))),
+        "lang" if value == "default" => Some(LayoutChange::Language(None)),
+        "lang" => valid_language(value).then(|| LayoutChange::Language(Some(value.to_owned()))),
         "writing" => Some(LayoutChange::Writing(writing::inline(value))),
         "font-family" => value.parse().ok().map(LayoutChange::Family),
         _ => None,
@@ -430,7 +438,7 @@ pub fn convert(
     let mut layout = LayoutScope::default();
     let mut layout_open = false;
     let mut depth = 0usize;
-    let has_layout = ["dir", "writing", "font-family"]
+    let has_layout = ["dir", "lang", "writing", "font-family"]
         .iter().any(|key| text.contains(&format!("<!-- bookconv:{key}=")));
     let events = events.into_iter().enumerate().flat_map(|(index, event)| {
         if has_layout && !html_block_boundary(&event) {
@@ -477,6 +485,12 @@ pub fn convert(
     html::push_html(&mut rendered, events);
     if layout_open {
         rendered.push_str("</div>\n");
+    }
+    // Name the notes and the links to them, so that a reader can show them in place.
+    if text.contains("[^") {
+        rendered = rendered
+            .replace("<sup class=\"footnote-reference\"><a href=", "<sup class=\"footnote-reference\"><a epub:type=\"noteref\" role=\"doc-noteref\" href=")
+            .replace("<div class=\"footnote-definition\" id=", "<div class=\"footnote-definition\" epub:type=\"footnote\" role=\"doc-footnote\" id=");
     }
     let mut rendered: Vec<_> = rendered.split(&marker).map(str::to_owned).collect();
     debug_assert_eq!(rendered.len(), chapters.len());

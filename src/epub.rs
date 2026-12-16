@@ -4,7 +4,7 @@ pub(crate) mod cfi;
 mod fonts;
 mod markdown_fonts;
 
-use crate::mdexport::{visibility, writing};
+use crate::mdexport::{semantics, visibility, writing};
 use crate::mdexport::{converter, strip_non_content, yaml_string, Backgrounds, Prep, Styles};
 use crate::util::{name_key, page_progression, resolve, text_direction};
 use anyhow::{anyhow, bail, Context, Result};
@@ -45,7 +45,7 @@ fn reserve_name(base: String, start: usize, taken: &mut HashSet<String>) -> Stri
     }
 }
 
-#[derive(Debug, Eq, Hash, PartialEq)]
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub(crate) struct Destination {
     pub path: String,
     pub fragment: String,
@@ -574,6 +574,10 @@ impl Book {
                 }
             }
         }
+        let marked = semantics::mark(&chapters, &texts, self.language.as_deref());
+        for (index, html) in &marked.chapters {
+            texts[*index].clone_from(html);
+        }
         // What the HTML parser sees: the body without scripts, style sheets or markup inside code.
         let bodies: Vec<std::borrow::Cow<'_, str>> =
             texts.iter().map(|html| strip_non_content(body_of(html))).collect();
@@ -653,6 +657,7 @@ impl Book {
         let mut next_chapter = 0;
         let mut family = None;
         let mut direction = None;
+        let mut language = None;
         let mut writing = writing::Layout::default();
         for (path, is_chapter) in &reading_order {
             if !*is_chapter {
@@ -669,6 +674,7 @@ impl Book {
                 };
                 write_font_change(&mut out, &mut family, None);
                 write_direction_change(&mut out, &mut direction, None);
+                write_language_change(&mut out, &mut language, None);
                 write_writing_change(&mut out, &mut writing, writing::Layout::default());
                 if let Some(anchor) = links.chapter_anchor(path) {
                     out.push_str(&anchor);
@@ -679,6 +685,7 @@ impl Book {
             }
             let (html, body) = (&texts[next_chapter], &bodies[next_chapter]);
             let layout = visible[next_chapter].1;
+            let chapter_language = marked.languages.get(&next_chapter).map(String::as_str);
             let chapter_font = fonts.chapters.get(next_chapter).copied().flatten();
             next_chapter += 1;
             let mut backgrounds = Backgrounds::default();
@@ -714,7 +721,7 @@ impl Book {
             let md = converter
                 .convert(prepared.as_str())
                 .map_err(|e| anyhow!("could not convert chapter {path}: {e}"))?;
-            let md = prep.finish(md.trim(), &links);
+            let md = semantics::unmark(prep.finish(md.trim(), &links));
 
             let anchor = links.chapter_anchor(path);
             if md.is_empty() && anchor.is_none() {
@@ -722,6 +729,7 @@ impl Book {
             }
             write_font_change(&mut out, &mut family, chapter_font);
             write_direction_change(&mut out, &mut direction, document_direction(html));
+            write_language_change(&mut out, &mut language, chapter_language);
             write_writing_change(&mut out, &mut writing, layout);
             if let Some(a) = anchor {
                 out.push_str(&a);
@@ -733,6 +741,7 @@ impl Book {
             }
         }
 
+        let out = marked.finish(out, &links);
         let mut images = Vec::new();
         let svg_pages: HashSet<_> = self.manifest.iter()
             .filter(|item| item.media_type == "image/svg+xml")
@@ -832,6 +841,13 @@ fn write_direction_change(out: &mut String, active: &mut Option<&str>, next: Opt
     if *active != next {
         *active = next;
         out.push_str(&format!("<!-- bookconv:dir={} -->\n\n", next.unwrap_or("default")));
+    }
+}
+
+fn write_language_change<'a>(out: &mut String, active: &mut Option<&'a str>, next: Option<&'a str>) {
+    if *active != next {
+        *active = next;
+        out.push_str(&format!("<!-- bookconv:lang={} -->\n\n", next.unwrap_or("default")));
     }
 }
 

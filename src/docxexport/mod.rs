@@ -1,7 +1,7 @@
 //! Native WordprocessingML output from the EPUB reading order.
 
 mod math;
-mod notes;
+pub(crate) mod notes;
 mod package;
 mod render;
 mod styles;
@@ -10,7 +10,7 @@ mod vector;
 pub(crate) use vector::OFFICE_SVG;
 
 use crate::epub::{parse_xml, Book, Destination};
-use crate::util::{raster_type, xml_escape};
+use crate::util::{raster_type, readable_xhtml, xml_escape};
 use anyhow::{ensure, Context, Result};
 use roxmltree::{Document, Node};
 use std::collections::hash_map::Entry;
@@ -201,7 +201,19 @@ pub(crate) fn export(input: &Path, output: &Path) -> Result<String> {
         total += bytes.len();
         ensure!(total <= TOTAL_LIMIT, "DOCX chapters exceed the size limit");
         let text = crate::plain::decode(&bytes).with_context(|| format!("cannot decode {path}"))?;
-        let page = parse_xml(&text).with_context(|| format!("cannot read XHTML chapter {path}"))?;
+        let repaired;
+        let page = match parse_xml(&text) {
+            Ok(page) => {
+                repaired = None;
+                page
+            }
+            // Names such as `&nbsp;` and unclosed tags must not lose the whole book.
+            Err(_) => {
+                repaired = Some(readable_xhtml(&text).markup().to_owned());
+                parse_xml(repaired.as_deref().unwrap_or_default())
+                    .with_context(|| format!("cannot read XHTML chapter {path}"))?
+            }
+        };
         let root = body(&page).with_context(|| format!("missing body in {path}"))?;
         let mut parents = Vec::new();
         for node in root.descendants().filter(Node::is_element) {
@@ -231,7 +243,7 @@ pub(crate) fn export(input: &Path, output: &Path) -> Result<String> {
         }
         pages.push(Page {
             path,
-            content: Content::Markup(text.into_owned()),
+            content: Content::Markup(repaired.unwrap_or_else(|| text.into_owned())),
         });
     }
 
