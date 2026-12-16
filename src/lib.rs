@@ -1,4 +1,5 @@
 pub mod cbz;
+pub mod check;
 pub mod docx;
 mod docxexport;
 pub mod epub;
@@ -14,6 +15,7 @@ pub mod mobi;
 mod mobiexport;
 pub mod plain;
 pub mod publication;
+pub mod report;
 mod svg_bundle;
 pub mod util;
 
