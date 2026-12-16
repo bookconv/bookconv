@@ -1,3 +1,4 @@
 /target
 __pycache__/
 /web/public/bookconv.wasm
+/web/supabase/.temp/
