@@ -180,13 +180,13 @@ pub fn convert_file(input: &Path, output: &Path, opts: &md2epub::Options) -> Res
         (Format::Kindle, Format::Markdown) => {
             // Go through a temporary EPUB so both paths share one Markdown exporter.
             let book = mobi::read(input)?;
-            let tmp = tempfile::Builder::new()
+            let tmp_dir = tempfile::Builder::new()
                 .prefix("bookconv-")
-                .suffix(".epub")
-                .tempfile()
-                .context("cannot create temporary EPUB for Kindle to Markdown conversion")?;
-            epubwrite::write(&book, tmp.path())?;
-            convert_file(tmp.path(), output, opts)
+                .tempdir()
+                .context("cannot create temporary directory for Kindle to Markdown conversion")?;
+            let tmp_epub = tmp_dir.path().join("book.epub");
+            epubwrite::write(&book, &tmp_epub)?;
+            convert_file(&tmp_epub, output, opts)
         }
         (Format::Text, Format::Markdown) => bail!("TXT input currently supports EPUB output"),
         (format, Format::Text) if format != Format::Text => {
