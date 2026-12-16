@@ -8,7 +8,7 @@ use std::collections::{HashMap, HashSet};
 const OPS: &str = "http://www.idpf.org/2007/ops";
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub(super) enum Kind {
+pub(crate) enum Kind {
     Footnote,
     Endnote,
 }
@@ -42,7 +42,7 @@ fn kind(node: Node<'_, '_>) -> Option<Kind> {
     }
 }
 
-pub(super) fn target(node: Node<'_, '_>, path: &str) -> Option<Destination> {
+pub(crate) fn target(node: Node<'_, '_>, path: &str) -> Option<Destination> {
     if !node.has_tag_name("a")
         || !(has(node.attribute((OPS, "type")), &["noteref"])
             || has(node.attribute("role"), &["doc-noteref"]))
@@ -53,13 +53,13 @@ pub(super) fn target(node: Node<'_, '_>, path: &str) -> Option<Destination> {
 }
 
 #[derive(Default)]
-pub(super) struct Index {
+pub(crate) struct Index {
     candidates: HashMap<Destination, Kind>,
     referenced: HashSet<Destination>,
 }
 
 impl Index {
-    pub(super) fn scan(&mut self, path: &str, root: Node<'_, '_>) {
+    pub(crate) fn scan(&mut self, path: &str, root: Node<'_, '_>) {
         for node in root.descendants().filter(Node::is_element) {
             if let Some(id) = anchor(node) {
                 if let Some(kind) = kind(node) {
@@ -91,7 +91,7 @@ impl Index {
         }
     }
 
-    pub(super) fn used(mut self) -> HashMap<Destination, Kind> {
+    pub(crate) fn used(mut self) -> HashMap<Destination, Kind> {
         self.candidates
             .retain(|key, _| self.referenced.contains(key));
         self.candidates

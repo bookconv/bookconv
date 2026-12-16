@@ -1,10 +1,10 @@
 use anyhow::{bail, Context, Result};
 use bookconv::{
-    cbz, convert_file, docx, epub::Book, fb2, htmlbook, md2epub::Options, mobi, plain, util::name_key, Format,
+    cbz, check, convert_file, docx, epub::Book, fb2, htmlbook, md2epub::Options, mobi, plain, report, util::name_key, Format,
 };
 use clap::{Parser, Subcommand, ValueEnum};
 use rayon::prelude::*;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
@@ -33,6 +33,9 @@ enum Cmd {
         /// Exclude image alternative text when converting EPUB or KEPUB to TXT
         #[arg(long)]
         omit_image_descriptions: bool,
+        /// Read the result back and list what was kept and what was lost
+        #[arg(long, value_enum, num_args = 0..=1, require_equals = true, default_missing_value = "text")]
+        report: Option<Style>,
     },
     /// Convert every matching file under a folder, in parallel
     Batch {
@@ -50,8 +53,26 @@ enum Cmd {
         #[arg(long)]
         omit_image_descriptions: bool,
     },
+    /// Find broken pictures, missing files, and dead links in EPUB books
+    Check {
+        /// EPUB or KEPUB files, or folders to search for them
+        #[arg(required = true)]
+        paths: Vec<PathBuf>,
+        /// Print machine-readable JSON
+        #[arg(long)]
+        json: bool,
+        /// Also fail when there are only warnings
+        #[arg(long)]
+        strict: bool,
+    },
     /// Show metadata for an ebook or manuscript
     Info { file: PathBuf },
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, ValueEnum)]
+enum Style {
+    Text,
+    Json,
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -93,6 +114,7 @@ fn run(cli: Cli) -> Result<()> {
             author,
             lang,
             omit_image_descriptions,
+            report,
         } => {
             let start = Instant::now();
             let opts = Options {
@@ -111,15 +133,25 @@ fn run(cli: Cli) -> Result<()> {
             } else {
                 convert_file(&input, &output, &opts)?
             };
-            println!(
+            let summary = format!(
                 "{} -> {}  ({}, {:.0?})",
                 input.display(),
                 output.display(),
                 summary,
                 start.elapsed()
             );
-            Ok(())
+            // JSON output must stay readable by another program.
+            if report == Some(Style::Json) {
+                eprintln!("{summary}");
+            } else {
+                println!("{summary}");
+            }
+            match report {
+                Some(style) => print_report(&input, &output, style),
+                None => Ok(()),
+            }
         }
+        Cmd::Check { paths, json, strict } => check_books(&paths, json, strict),
         Cmd::Info { file } => info(&file),
         Cmd::Batch {
             dir,
@@ -129,6 +161,158 @@ fn run(cli: Cli) -> Result<()> {
             omit_image_descriptions,
         } => batch(&dir, to, out.as_deref(), force, omit_image_descriptions),
     }
+}
+
+/// Show what a finished conversion kept.
+fn print_report(input: &Path, output: &Path, style: Style) -> Result<()> {
+    let lines = report::compare(input, output).context("the book was converted, but the report failed")?;
+    let from_epub = matches!(Format::from_path(input), Some(Format::Epub | Format::Kepub));
+    let epub = matches!(Format::from_path(output), Some(Format::Epub | Format::Kepub));
+    let problems = if epub { check::check(output)? } else { Vec::new() };
+    if style == Style::Json {
+        let items: Vec<_> = lines
+            .iter()
+            .map(|line| {
+                serde_json::json!({
+                    "kind": line.kind,
+                    "original": from_epub.then_some(line.original),
+                    "kept": line.kept,
+                    "lost_examples": line.lost,
+                })
+            })
+            .collect();
+        let value = serde_json::json!({
+            "input": input.to_string_lossy(),
+            "output": output.to_string_lossy(),
+            "items": items,
+            "problems": epub.then(|| problems_json(&problems)),
+        });
+        println!("{}", serde_json::to_string_pretty(&value)?);
+        return Ok(());
+    }
+    if from_epub {
+        println!("\n{:<32} {:>9} {:>9}", "", "Original", "Kept");
+        for line in &lines {
+            let share = match line.original - line.kept {
+                0 => String::new(),
+                // Never round a loss up to 100%.
+                lost => format!("  {:.1}%, {lost} lost", (line.kept as f64 / line.original as f64 * 1000.0).floor() / 10.0),
+            };
+            println!("{:<32} {:>9} {:>9}{share}", line.kind, line.original, line.kept);
+        }
+        for line in lines.iter().filter(|line| !line.lost.is_empty()) {
+            println!("\nLost from \"{}\", for example:", line.kind);
+            for example in &line.lost {
+                println!("  {example}");
+            }
+        }
+        if !epub {
+            println!("\nMeasured by reading {} back, so a loss can come from either step.", output.display());
+        }
+    } else {
+        // There is no independent count of the source, so do not claim one.
+        println!("\n{:<32} {:>9}", "", "In result");
+        for line in &lines {
+            println!("{:<32} {:>9}", line.kind, line.kept);
+        }
+    }
+    if epub {
+        println!();
+        print_problems(output, &problems);
+    }
+    Ok(())
+}
+
+fn problems_json(problems: &[check::Problem]) -> serde_json::Value {
+    problems
+        .iter()
+        .map(|problem| {
+            serde_json::json!({
+                "severity": problem.severity.label(),
+                "code": problem.code,
+                "file": problem.file,
+                "message": problem.message,
+            })
+        })
+        .collect()
+}
+
+fn count_of(problems: &[check::Problem], severity: check::Severity) -> usize {
+    problems.iter().filter(|problem| problem.severity == severity).count()
+}
+
+fn print_problems(path: &Path, problems: &[check::Problem]) {
+    const SHOWN: usize = 10;
+    if problems.is_empty() {
+        println!("{}: no problems found", path.display());
+        return;
+    }
+    println!(
+        "{}: {} errors, {} warnings",
+        path.display(),
+        count_of(problems, check::Severity::Error),
+        count_of(problems, check::Severity::Warning)
+    );
+    let mut seen: HashMap<&str, usize> = HashMap::new();
+    for problem in problems {
+        let count = seen.entry(problem.code).or_default();
+        *count += 1;
+        if *count <= SHOWN {
+            let place = if problem.file.is_empty() { String::new() } else { format!("{}: ", problem.file) };
+            println!("  {:<7} {:<18} {place}{}", problem.severity.label(), problem.code, problem.message);
+        }
+    }
+    let mut more: Vec<_> = seen.into_iter().filter(|&(_, count)| count > SHOWN).collect();
+    more.sort();
+    for (code, count) in more {
+        println!("  and {} more {code}", count - SHOWN);
+    }
+}
+
+fn check_books(paths: &[PathBuf], json: bool, strict: bool) -> Result<()> {
+    let mut files = Vec::new();
+    for path in paths {
+        if path.is_dir() {
+            let mut found = Vec::new();
+            collect(path, &[Format::Epub, Format::Kepub], &mut found)?;
+            found.sort();
+            files.extend(found);
+        } else if matches!(Format::from_path(path), Some(Format::Epub | Format::Kepub)) {
+            files.push(path.clone());
+        } else {
+            bail!("{} is not an EPUB or KEPUB file", path.display());
+        }
+    }
+    if files.is_empty() {
+        bail!("no EPUB files found");
+    }
+    let results: Vec<Result<Vec<check::Problem>>> = worker_pool()?
+        .install(|| files.par_iter().map(|path| isolated(|| check::check(path))).collect());
+    let mut failed = 0;
+    let mut books = Vec::new();
+    for (path, result) in files.iter().zip(results) {
+        let problems = match result {
+            Ok(problems) => problems,
+            Err(error) => {
+                eprintln!("FAIL  {}: {error:#}", path.display());
+                failed += 1;
+                continue;
+            }
+        };
+        failed += usize::from(count_of(&problems, check::Severity::Error) > 0 || strict && !problems.is_empty());
+        if json {
+            books.push(serde_json::json!({"file": path.to_string_lossy(), "problems": problems_json(&problems)}));
+        } else {
+            print_problems(path, &problems);
+        }
+    }
+    if json {
+        println!("{}", serde_json::to_string_pretty(&books)?);
+    }
+    if failed > 0 {
+        bail!("{failed} of {} book(s) have problems", files.len());
+    }
+    Ok(())
 }
 
 fn info(file: &Path) -> Result<()> {
@@ -296,10 +480,17 @@ fn plan_outputs<'a>(
     Ok(jobs)
 }
 
-/// Convert one book of a batch. A crash in one book must not end the others.
-fn convert_isolated(convert: impl FnOnce() -> Result<String>) -> Result<String> {
+/// Work on one book of many. A crash in one book must not end the others.
+fn isolated<T>(convert: impl FnOnce() -> Result<T>) -> Result<T> {
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(convert))
         .unwrap_or_else(|_| bail!("internal error while reading this book; please report it"))
+}
+
+fn worker_pool() -> Result<rayon::ThreadPool> {
+    rayon::ThreadPoolBuilder::new()
+        .stack_size(STACK_SIZE)
+        .build()
+        .context("cannot start worker threads")
 }
 
 fn batch(
@@ -355,18 +546,14 @@ fn batch(
 
     let start = Instant::now();
     let opts = Options::default();
-    let workers = rayon::ThreadPoolBuilder::new()
-        .stack_size(STACK_SIZE)
-        .build()
-        .context("cannot start worker threads")?;
-    let results: Vec<BatchOutcome> = workers.install(|| {
+    let results: Vec<BatchOutcome> = worker_pool()?.install(|| {
         jobs.par_iter()
         .map(|(input, output)| {
             if output.exists() && !force {
                 println!("skip  {} ({} exists; use --force)", input.display(), output.display());
                 return BatchOutcome::Skipped;
             }
-            let result = convert_isolated(|| {
+            let result = isolated(|| {
                 if let Some(folder) = output.parent().filter(|folder| !folder.as_os_str().is_empty()) {
                     std::fs::create_dir_all(folder)
                         .with_context(|| format!("cannot create {}", folder.display()))?;

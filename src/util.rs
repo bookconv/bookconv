@@ -1,8 +1,10 @@
 use anyhow::Context;
 use percent_encoding::percent_decode_str;
+use std::borrow::Cow;
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// Resolve `href` relative to the zip path of the file that contains it.
@@ -33,6 +35,42 @@ pub(crate) fn page_progression(value: &str) -> Option<&'static str> {
         "default" => Some("default"),
         _ => None,
     }
+}
+
+/// The primary part of a language tag: `en` for `en-GB`.
+pub(crate) fn primary_language(tag: &str) -> String {
+    let language = tag.split(['-', '_']).next().unwrap_or("").trim().to_ascii_lowercase();
+    // Some books use three letters where the standard asks for two.
+    match language.as_str() {
+        "ara" => "ar",
+        "chi" | "zho" => "zh",
+        "cze" | "ces" => "cs",
+        "dan" => "da",
+        "dut" | "nld" => "nl",
+        "eng" => "en",
+        "fin" => "fi",
+        "fre" | "fra" => "fr",
+        "ger" | "deu" => "de",
+        "gre" | "ell" => "el",
+        "heb" => "he",
+        "hin" => "hi",
+        "hun" => "hu",
+        "ita" => "it",
+        "jpn" => "ja",
+        "kor" => "ko",
+        "lat" => "la",
+        "nor" => "no",
+        "per" | "fas" => "fa",
+        "pol" => "pl",
+        "por" => "pt",
+        "rus" => "ru",
+        "spa" => "es",
+        "swe" => "sv",
+        "tur" => "tr",
+        "urd" => "ur",
+        _ => return language,
+    }
+    .to_owned()
 }
 
 pub(crate) fn text_direction(value: &str) -> Option<&'static str> {
@@ -184,4 +222,74 @@ impl Staged {
             .with_context(|| format!("cannot write {}", self.destination.display()))?;
         Ok(())
     }
+}
+
+/// A chapter's markup, readable by an XML parser.
+pub(crate) enum Xhtml<'a> {
+    Valid(Cow<'a, str>),
+    /// Valid after HTML names such as `&nbsp;` were replaced; holds the first one.
+    Entities(Cow<'a, str>, String),
+    /// Rebuilt from damaged markup; holds the parser's complaint.
+    Repaired(String, String),
+}
+
+impl Xhtml<'_> {
+    pub(crate) fn markup(&self) -> &str {
+        match self {
+            Xhtml::Valid(text) | Xhtml::Entities(text, _) => text,
+            Xhtml::Repaired(text, _) => text,
+        }
+    }
+}
+
+/// Replace the HTML character names that XML does not know, such as `&nbsp;`.
+/// Returns the first name replaced.
+pub(crate) fn named_characters(text: &str) -> (Cow<'_, str>, Option<String>) {
+    static NAME: LazyLock<regex::Regex> =
+        LazyLock::new(|| regex::Regex::new(r"(?s)<!\[CDATA\[.*?\]\]>|<!--.*?-->|&([A-Za-z][A-Za-z0-9]*;)").unwrap());
+    // A document may define its own names.
+    if !text.contains('&') || text.contains("<!ENTITY") {
+        return (Cow::Borrowed(text), None);
+    }
+    let mut first = None;
+    let replaced = NAME.replace_all(text, |found: &regex::Captures| {
+        let Some(name) = found.get(1).map(|name| name.as_str()) else {
+            return found[0].to_owned();
+        };
+        if matches!(name, "amp;" | "lt;" | "gt;" | "quot;" | "apos;") {
+            return found[0].to_owned();
+        }
+        match html5ever::data::NAMED_ENTITIES.get(name) {
+            Some(&(a, b)) if a != 0 => {
+                first.get_or_insert_with(|| name.trim_end_matches(';').to_owned());
+                [a, b]
+                    .into_iter()
+                    .filter(|&code| code != 0)
+                    .filter_map(char::from_u32)
+                    .map(|c| xml_escape(c.encode_utf8(&mut [0; 4])))
+                    .collect()
+            }
+            _ => found[0].to_owned(),
+        }
+    });
+    match first {
+        Some(_) => (Cow::Owned(replaced.into_owned()), first),
+        None => (Cow::Borrowed(text), None),
+    }
+}
+
+/// Make a chapter readable, changing as little of it as possible.
+pub(crate) fn readable_xhtml(text: &str) -> Xhtml<'_> {
+    let error = match crate::epub::parse_xml(text) {
+        Ok(_) => return Xhtml::Valid(Cow::Borrowed(text)),
+        Err(error) => error,
+    };
+    let (replaced, name) = named_characters(text);
+    if let Some(name) = name {
+        if crate::epub::parse_xml(&replaced).is_ok() {
+            return Xhtml::Entities(replaced, name);
+        }
+    }
+    let body = crate::mobi::xhtml::markdown_body_xhtml(text);
+    Xhtml::Repaired(crate::mobi::xhtml::wrap("", "und", &body, None), error.to_string())
 }

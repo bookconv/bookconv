@@ -2,7 +2,7 @@
 
 mod fonts;
 
-use crate::mdexport::writing;
+use crate::mdexport::{semantics::valid_language, writing};
 use crate::mobi::xhtml::{legacy_html_tag, markdown_body_xhtml};
 use crate::util::{content_uuid, page_progression, text_direction, utc_now_iso, xml_escape};
 use anyhow::Result;
@@ -10,10 +10,12 @@ use percent_encoding::percent_decode_str;
 use pulldown_cmark::{
     html, CowStr, Event, HeadingLevel, Options as MdOptions, Parser, Tag, TagEnd,
 };
+use regex::Regex;
 use std::collections::{HashMap, HashSet};
 use std::fs::File;
 use std::io::{Read, Write};
 use std::path::Path;
+use std::sync::LazyLock;
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipWriter};
 
@@ -109,6 +111,7 @@ fn front_matter(md: &str) -> (HashMap<String, Vec<String>>, &str) {
 
 enum LayoutChange {
     Direction(Option<&'static str>),
+    Language(Option<String>),
     Writing(writing::Layout),
     Family(usize),
 }
@@ -116,6 +119,7 @@ enum LayoutChange {
 #[derive(Default)]
 struct LayoutScope {
     direction: Option<&'static str>,
+    language: Option<String>,
     writing: writing::Layout,
     family: usize,
 }
@@ -124,6 +128,7 @@ impl LayoutScope {
     fn change(&mut self, change: LayoutChange) {
         match change {
             LayoutChange::Direction(value) => self.direction = value,
+            LayoutChange::Language(value) => self.language = value,
             LayoutChange::Writing(value) => self.writing = value,
             LayoutChange::Family(value) => self.family = value,
         }
@@ -136,6 +141,9 @@ impl LayoutScope {
         }
         if let Some(direction) = self.direction {
             attributes.push_str(&format!(" dir=\"{direction}\""));
+        }
+        if let Some(language) = &self.language {
+            attributes.push_str(&format!(" lang=\"{language}\""));
         }
         if self.writing != writing::Layout::default() {
             let mut css = self.writing.css();
@@ -160,6 +168,8 @@ fn layout_change(event: &Event<'_>) -> Option<LayoutChange> {
     match key {
         "dir" if value == "default" => Some(LayoutChange::Direction(None)),
         "dir" => text_direction(value).map(|dir| LayoutChange::Direction(Some(dir))),
+        "lang" if value == "default" => Some(LayoutChange::Language(None)),
+        "lang" => valid_language(value).then(|| LayoutChange::Language(Some(value.to_owned()))),
         "writing" => Some(LayoutChange::Writing(writing::inline(value))),
         "font-family" => value.parse().ok().map(LayoutChange::Family),
         _ => None,
@@ -231,6 +241,49 @@ fn needs_html_repair(doc: &roxmltree::Document<'_>) -> bool {
 }
 
 /// Markdown fragments share a document. EPUB fragments are scoped to each XHTML file.
+/// A heading inside a chapter, for the table of contents.
+struct Section {
+    level: u8,
+    id: String,
+    /// The text of the heading, already escaped.
+    label: String,
+}
+
+/// The two levels of headings below a chapter. Headings without an id get one.
+fn sections(chapter: &mut String, chapter_level: HeadingLevel) -> Vec<Section> {
+    static HEADING: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?s)<h([2-6])((?:\s[^<>]*)?)>(.*?)</h[2-6]>").unwrap());
+    static ID: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"\sid="([^"<>&\s]+)""#).unwrap());
+    static NOTE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"(?s)<sup class="footnote-reference">.*?</sup>|<rt\b.*?</rt>"#).unwrap());
+    static TAG: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"<[^<>]*>").unwrap());
+    let top = chapter_level as u8;
+    let mut sections: Vec<Section> = Vec::new();
+    let mut edits = Vec::new();
+    let mut number = 0;
+    for heading in HEADING.captures_iter(chapter) {
+        let level = heading[1].parse().unwrap_or(u8::MAX);
+        if level <= top || level > top + 2 {
+            continue;
+        }
+        let label = TAG.replace_all(&NOTE.replace_all(&heading[3], ""), "").split_whitespace().collect::<Vec<_>>().join(" ");
+        if label.is_empty() {
+            continue;
+        }
+        let id = ID.captures(&heading[2]).map(|id| id[1].to_owned()).unwrap_or_else(|| loop {
+            number += 1;
+            let id = format!("section-{number}");
+            if !chapter.contains(&format!("id=\"{id}\"")) {
+                edits.push((heading.get(2).unwrap().start(), format!(" id=\"{id}\"")));
+                break id;
+            }
+        });
+        sections.push(Section { level, id, label });
+    }
+    for (offset, id) in edits.into_iter().rev() {
+        chapter.insert_str(offset, &id);
+    }
+    sections
+}
+
 fn rewrite_chapters(
     bodies: &mut [String],
     mut package_image: impl FnMut(&str) -> Option<String>,
@@ -430,7 +483,7 @@ pub fn convert(
     let mut layout = LayoutScope::default();
     let mut layout_open = false;
     let mut depth = 0usize;
-    let has_layout = ["dir", "writing", "font-family"]
+    let has_layout = ["dir", "lang", "writing", "font-family"]
         .iter().any(|key| text.contains(&format!("<!-- bookconv:{key}=")));
     let events = events.into_iter().enumerate().flat_map(|(index, event)| {
         if has_layout && !html_block_boundary(&event) {
@@ -478,6 +531,12 @@ pub fn convert(
     if layout_open {
         rendered.push_str("</div>\n");
     }
+    // Name the notes and the links to them, so that a reader can show them in place.
+    if text.contains("[^") {
+        rendered = rendered
+            .replace("<sup class=\"footnote-reference\"><a href=", "<sup class=\"footnote-reference\"><a epub:type=\"noteref\" role=\"doc-noteref\" href=")
+            .replace("<div class=\"footnote-definition\" id=", "<div class=\"footnote-definition\" epub:type=\"footnote\" role=\"doc-footnote\" id=");
+    }
     let mut rendered: Vec<_> = rendered.split(&marker).map(str::to_owned).collect();
     debug_assert_eq!(rendered.len(), chapters.len());
     let targets = rewrite_chapters(&mut rendered, |src| {
@@ -517,6 +576,8 @@ pub fn convert(
         images.push((name.clone(), media, bytes));
         Some(name)
     });
+
+    let sections: Vec<_> = rendered.iter_mut().map(|chapter| sections(chapter, chapter_level)).collect();
 
     let front_sequence = |key| fm.get(key).map(Vec::as_slice).unwrap_or_default();
     let (font_css, font_files) = fonts::restore(
@@ -629,19 +690,41 @@ pub fn convert(
 <head><meta name=\"dtb:uid\" content=\"{uid}\"/></head>\n\
 <docTitle><text>{etitle}</text></docTitle>\n<navMap>\n"
     );
-    for (i, ch) in chapters.iter().enumerate() {
-        let t = xml_escape(&ch.title);
-        nav.push_str(&format!(
-            "<li><a href=\"ch{:04}.xhtml\">{}</a></li>\n",
-            i + 1,
-            t
-        ));
+    let mut depth = 0;
+    let mut points = 0;
+    let mut add = |level: usize, href: &str, label: &str| {
+        if level > depth {
+            nav.push_str("\n<ol>\n");
+        } else if points > 0 {
+            nav.push_str("</li>\n");
+            ncx.push_str("</navPoint>\n");
+            for _ in level..depth {
+                nav.push_str("</ol></li>\n");
+                ncx.push_str("</navPoint>\n");
+            }
+        }
+        depth = level;
+        points += 1;
+        nav.push_str(&format!("<li><a href=\"{href}\">{label}</a>"));
         ncx.push_str(&format!(
-            "<navPoint id=\"n{0}\" playOrder=\"{0}\"><navLabel><text>{1}</text></navLabel>\
-<content src=\"ch{0:04}.xhtml\"/></navPoint>\n",
-            i + 1,
-            t
+            "<navPoint id=\"n{points}\" playOrder=\"{points}\"><navLabel><text>{label}</text></navLabel><content src=\"{href}\"/>"
         ));
+    };
+    for (i, (chapter, sections)) in chapters.iter().zip(&sections).enumerate() {
+        let file = chapter_file(i);
+        add(0, &file, &xml_escape(&chapter.title));
+        let mut parents: Vec<u8> = Vec::new();
+        for section in sections {
+            parents.retain(|level| *level < section.level);
+            parents.push(section.level);
+            add(parents.len(), &format!("{file}#{}", section.id), &section.label);
+        }
+    }
+    nav.push_str("</li>\n");
+    ncx.push_str("</navPoint>\n");
+    for _ in 0..depth {
+        nav.push_str("</ol></li>\n");
+        ncx.push_str("</navPoint>\n");
     }
     nav.push_str("</ol></nav>\n");
     let mut pages = fm.get("page-list").into_iter().flatten().filter_map(|page| {

@@ -5,6 +5,7 @@ pub(crate) mod capitalization;
 pub(crate) mod fonts;
 pub(crate) mod list_style;
 pub(crate) mod pagination;
+pub(crate) mod semantics;
 pub(crate) mod visibility;
 pub(crate) mod verse;
 pub(crate) mod writing;
@@ -383,7 +384,6 @@ fn escape_attr(value: &str) -> String {
 
 /// Prepares chapter XHTML for conversion.
 pub struct Prep {
-    tag: &'static Regex,
     attr: &'static Regex,
     style: &'static Regex,
     token: &'static Regex,
@@ -398,8 +398,6 @@ impl Default for Prep {
 
 impl Prep {
     pub fn new() -> Self {
-        static TAG: LazyLock<Regex> =
-            LazyLock::new(|| Regex::new(r"<(/?)([A-Za-z][A-Za-z0-9:_-]*)([^<>]*)>").unwrap());
         static ATTR: LazyLock<Regex> = LazyLock::new(|| {
             Regex::new(r#"([A-Za-z_:][-A-Za-z0-9_:.]*)\s*=\s*(?:"([^"]*)"|'([^']*)')"#).unwrap()
         });
@@ -410,12 +408,33 @@ impl Prep {
         static STYLESHEET: LazyLock<Regex> =
             LazyLock::new(|| Regex::new(r"(?is)<link\b[^>]*>").unwrap());
         Prep {
-            tag: &TAG,
             attr: &ATTR,
             style: &STYLE,
             token: &TOKEN,
             stylesheet: &STYLESHEET,
         }
+    }
+
+    // Both passes need the same simple tag boundaries. As before, a nested
+    // '<' starts a new candidate, even inside a quoted attribute.
+    fn tags(body: &str) -> impl Iterator<Item = (usize, &str, bool, &str, &str)> {
+        let mut end = 0;
+        body.split_inclusive('>').filter_map(move |chunk| {
+            end += chunk.len();
+            let start = chunk.rfind('<')?;
+            let whole = &chunk[start..];
+            let inner = whole[1..].strip_suffix('>')?;
+            let closing = inner.starts_with('/');
+            let inner = inner.strip_prefix('/').unwrap_or(inner);
+            if !inner.as_bytes().first()?.is_ascii_alphabetic() {
+                return None;
+            }
+            let name_len = inner.bytes().take_while(|b| {
+                b.is_ascii_alphanumeric() || matches!(b, b':' | b'_' | b'-')
+            }).count();
+            let (name, attrs) = inner.split_at(name_len);
+            Some((end - whole.len(), whole, closing, name, attrs))
+        })
     }
 
     /// Stylesheets embedded in a chapter's `<head>`.
@@ -485,13 +504,13 @@ impl Prep {
         let mut order: Vec<String> = Vec::new();
         for (path, body) in bodies {
             order.push(path.to_string());
-            for m in self.tag.captures_iter(body) {
-                if &m[1] == "/" {
+            for (_, _, closing, name, attrs) in Self::tags(body) {
+                if closing || !attrs.contains('=') {
                     continue;
                 }
-                let is_a = m[2].eq_ignore_ascii_case("a");
-                let pagebreak = self.pagebreak(&m[3]);
-                for a in self.attr.captures_iter(&m[3]) {
+                let is_a = name.eq_ignore_ascii_case("a");
+                let pagebreak = self.pagebreak(attrs);
+                for a in self.attr.captures_iter(attrs) {
                     let key = a[1].to_ascii_lowercase();
                     let value = a.get(2).or(a.get(3)).map_or("", |v| v.as_str());
                     if key == "id" || (is_a && key == "name") {
@@ -584,13 +603,12 @@ impl Prep {
         let mut raw_html_depth = 0usize;
         let mut verse_tags = 0usize;
         let mut verse_tag = String::new();
-        for m in self.tag.captures_iter(body) {
-            let whole = m.get(0).unwrap();
-            out.push_str(&body[last..whole.start()]);
-            last = whole.end();
-            let name = m[2].to_ascii_lowercase();
+        for (start, whole, closing, name, rest) in Self::tags(body) {
+            out.push_str(&body[last..start]);
+            last = start + whole.len();
+            let name = name.to_ascii_lowercase();
             let raw_html = matches!(name.as_str(), "math" | "ruby" | "dl");
-            if &m[1] == "/" {
+            if closing {
                 if verse_tags > 0 && verse_tag == name {
                     verse_tags -= 1;
                 }
@@ -602,16 +620,15 @@ impl Prep {
                 }
                 // `<br></br>` is one break in XHTML but two to an HTML parser.
                 if !matches!(name.as_str(), "br" | "hr" | "img") {
-                    out.push_str(whole.as_str());
+                    out.push_str(whole);
                 }
                 continue;
             }
-            let rest = m.get(3).unwrap();
-            let self_closing = rest.as_str().trim_end().ends_with('/');
+            let self_closing = rest.trim_end().ends_with('/');
             if !self_closing {
                 if verse_tags > 0 && verse_tag == name {
                     verse_tags += 1;
-                } else if verse_tags == 0 && rest.as_str().starts_with(verse::MARKER_ATTR) {
+                } else if verse_tags == 0 && rest.starts_with(verse::MARKER_ATTR) {
                     verse_tag.clone_from(&name);
                     verse_tags = 1;
                 }
@@ -628,18 +645,19 @@ impl Prep {
                 continue;
             }
 
-            let pagebreak = self.pagebreak(rest.as_str());
+            let pagebreak = self.pagebreak(rest);
             let mut edits: Vec<(usize, usize, String)> = Vec::new();
             let mut anchors: Vec<usize> = Vec::new();
             let mut svg_image: Option<String> = None;
             let mut has_href = false;
             let mut class = None;
             let mut style = None;
-            for a in self.attr.captures_iter(rest.as_str()) {
+            for a in self.attr.captures_iter(rest) {
                 let key = a[1].to_ascii_lowercase();
                 let v = a.get(2).or(a.get(3)).unwrap();
                 let value = v.as_str();
-                let span = (rest.start() + v.start(), rest.start() + v.end());
+                let offset = whole.len() - rest.len() - 1;
+                let span = (offset + v.start(), offset + v.end());
                 match (name.as_str(), key.as_str()) {
                     ("img", "src") => {
                         let src = unescape_attr(value.trim());
@@ -699,10 +717,10 @@ impl Prep {
                 continue;
             }
 
-            let mut tag = whole.as_str().to_string();
+            let mut tag = whole.to_string();
             edits.sort_by_key(|e| std::cmp::Reverse(e.0));
             for (start, end, new) in edits {
-                tag.replace_range(start - whole.start()..end - whole.start(), &new);
+                tag.replace_range(start..end, &new);
             }
             // An anchor on a link itself goes in front, not into the link text.
             let before = anchor_goes_before(&name) || (name == "a" && has_href);
@@ -1495,11 +1513,42 @@ fn has_writing_layout(node: &Node<'_>) -> bool {
     })
 }
 
+/// Emphasis that a class or inline style gives to a whole paragraph.
+fn paragraph_handler(styles: &Styles, handlers: &dyn Handlers, element: &Element) -> Option<HandlerResult> {
+    let result = block_layout_handler(handlers, element)?;
+    let Some(hint) = hint_for(styles, element).filter(|hint| hint.italic || hint.bold) else {
+        return Some(result);
+    };
+    let inner = result.content.trim();
+    if inner.is_empty()
+        || inner.contains("\n\n")
+        || inner.contains("BCNOTE")
+        || !matches!(escape_block_start(inner), std::borrow::Cow::Borrowed(_))
+        || inner.starts_with('<') && !inner.starts_with("<span") && !inner.starts_with("<a ")
+        || has_block(element.node)
+        || has_cell_image(element.node)
+        || has_ancestor(element.node, &["pre", "table", "i", "em", "cite", "b", "strong"])
+    {
+        return Some(result);
+    }
+    let marker = match (hint.italic, hint.bold) {
+        (true, true) => "***",
+        (true, false) => "*",
+        _ => "**",
+    };
+    let inner = if inner.contains('*') || markers_would_fail(element.node, inner) {
+        html_emphasis(inner, marker.len())
+    } else {
+        format!("{marker}{inner}{marker}")
+    };
+    Some(format!("\n\n{inner}\n\n").into())
+}
+
 fn block_layout_handler(handlers: &dyn Handlers, element: &Element) -> Option<HandlerResult> {
     if element.node.attr(verse::MARKER).is_some() || has_text_direction(element.node) || has_writing_layout(element.node) || is_pagebreak(element.node) {
         return Some(html_block(element.node));
     }
-    handlers.fallback(element)
+    semantics::note_handler(handlers, element).or_else(|| handlers.fallback(element))
 }
 
 fn html_block(node: &Node<'_>) -> HandlerResult {
@@ -1697,6 +1746,7 @@ pub fn strip_non_content(body: &str) -> std::borrow::Cow<'_, str> {
 
 pub fn converter(styles: Arc<Styles>) -> HtmlToMarkdown {
     let for_span = styles.clone();
+    let for_paragraphs = styles.clone();
     let for_blocks = styles;
     HtmlToMarkdown::builder()
         .options(Options {
@@ -1706,13 +1756,18 @@ pub fn converter(styles: Arc<Styles>) -> HtmlToMarkdown {
         .add_handler(vec!["dl"], |_: &dyn Handlers, element: &Element| {
             Some(html_block(element.node))
         })
-        .add_handler(vec!["div", "section", "blockquote", "p"], block_layout_handler)
+        .add_handler(vec!["section", "blockquote", "aside", "li", "ol", "ul"], block_layout_handler)
+        .add_handler(vec!["div", "p"], move |handlers: &dyn Handlers, element: &Element| {
+            paragraph_handler(&for_paragraphs, handlers, element)
+        })
         .add_handler(vec!["i", "em", "b", "strong"], emphasis_handler)
         .add_handler(vec!["pre", "code", "kbd", "samp", "tt"], styled_code)
         .add_handler(
             vec!["span"],
             move |handlers: &dyn Handlers, element: &Element| {
-                if has_text_direction(element.node) || has_writing_layout(element.node) || has_font_annotation(element.node) || is_pagebreak(element.node) {
+                if let Some(marked) = semantics::language_handler(handlers, element) {
+                    Some(marked)
+                } else if has_text_direction(element.node) || has_writing_layout(element.node) || has_font_annotation(element.node) || is_pagebreak(element.node) {
                     annotation_handler(handlers, element)
                 } else {
                     span_handler(&for_span, handlers, element)
@@ -1729,7 +1784,7 @@ pub fn converter(styles: Arc<Styles>) -> HtmlToMarkdown {
             if is_pagebreak(element.node) {
                 annotation_handler(handlers, element)
             } else {
-                handlers.fallback(element)
+                semantics::reference_handler(handlers, element).or_else(|| handlers.fallback(element))
             }
         })
         .add_handler(vec!["sup", "sub"], sup_sub_handler)
@@ -1783,6 +1838,19 @@ mod tests {
 
     fn convert(body: &str) -> String {
         convert_book(&[("c1.xhtml", body)], "", &[]).remove(0)
+    }
+
+    #[test]
+    fn tag_boundaries_match_the_original_pattern() {
+        let body = r#"π < 2 > <h2 id="é">a</h2><x:y_z-1/><bad <A href='x>y'>
+            <!doctype html><!-- <i> --><1><pλ> <<b><img src="a<b"> </unfinished"#;
+        let pattern = Regex::new(r"<(/?)([A-Za-z][A-Za-z0-9:_-]*)([^<>]*)>").unwrap();
+        let expected = pattern.captures_iter(body).map(|captures| {
+            let whole = captures.get(0).unwrap();
+            let [slash, name, attrs] = captures.extract().1;
+            (whole.start(), whole.as_str(), slash == "/", name, attrs)
+        });
+        assert!(Prep::tags(body).eq(expected));
     }
 
     #[test]

@@ -14,6 +14,7 @@ pub(super) struct PageStyles {
     backgrounds: Backgrounds,
     visibility: Vec<Arc<visibility::Sheet>>,
     pagination: Vec<Arc<visibility::Sheet>>,
+    emphasis: Vec<Arc<visibility::Sheet>>,
     has_pagination: bool,
     has_capitalization: bool,
 }
@@ -26,6 +27,7 @@ impl PageStyles {
             }
             self.has_capitalization |= sheet.screen.sets_capitalization();
             self.visibility.push(Arc::clone(&sheet.screen));
+            self.emphasis.push(Arc::clone(&sheet.emphasis));
         }
         if print {
             self.has_pagination |= sheet.print.sets_pagination();
@@ -46,6 +48,11 @@ impl PageStyles {
         } else {
             inherited
         }
+    }
+
+    /// Whether the stylesheet makes this element bold or italic, or neither.
+    pub(super) fn emphasis(&self, node: Node<'_, '_>) -> [Option<bool>; 2] {
+        visibility::emphasis(node, self.emphasis.iter().map(Arc::as_ref))
     }
 
     pub(super) fn page_breaks(&self, node: Node<'_, '_>, block: bool) -> [Option<Break>; 2] {
@@ -112,6 +119,7 @@ struct Sheet {
     background: Backgrounds,
     screen: Arc<visibility::Sheet>,
     print: Arc<visibility::Sheet>,
+    emphasis: Arc<visibility::Sheet>,
 }
 
 fn stylesheet(css: &str, path: &str) -> Sheet {
@@ -126,6 +134,7 @@ fn stylesheet(css: &str, path: &str) -> Sheet {
             keywords.contains("font-variant") || keywords.contains("text-transform"),
         )),
         print: Arc::new(visibility::Sheet::parse_pagination(css)),
+        emphasis: Arc::new(visibility::Sheet::parse_emphasis(css)),
     }
 }
 

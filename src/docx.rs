@@ -5,7 +5,7 @@ mod math;
 
 use crate::md2epub::Options;
 use crate::publication::{Part, Publication, Resource, Style, TocEntry};
-use crate::util::{resolve, xml_escape};
+use crate::util::{resolve, primary_language, xml_escape};
 use anyhow::{anyhow, ensure, Context, Result};
 use roxmltree::{Document, Node, NodeId};
 use std::collections::HashMap;
@@ -296,6 +296,8 @@ struct RunStyle<'a> {
     rtl: Option<bool>,
     uppercase: Option<bool>,
     small_caps: Option<bool>,
+    /// The paragraph already runs right to left, so its runs need no mark.
+    in_rtl_paragraph: bool,
 }
 
 impl<'a> RunStyle<'a> {
@@ -307,6 +309,7 @@ impl<'a> RunStyle<'a> {
             strike: toggle(properties, "strike"),
             underline: toggle(properties, "u"),
             rtl: toggle(properties, "rtl"),
+            in_rtl_paragraph: false,
             uppercase: toggle(properties, "caps"),
             small_caps: toggle(properties, "smallCaps"),
             vertical: match value(properties, "vertAlign") {
@@ -326,6 +329,7 @@ impl<'a> RunStyle<'a> {
             strike: next.strike.or(self.strike),
             underline: next.underline.or(self.underline),
             rtl: next.rtl.or(self.rtl),
+            in_rtl_paragraph: self.in_rtl_paragraph,
             uppercase: next.uppercase.or(self.uppercase),
             small_caps: next.small_caps.or(self.small_caps),
             vertical: next.vertical.or(self.vertical),
@@ -670,7 +674,26 @@ struct TableCell<'a, 'input> {
     rows: usize,
 }
 
+/// The language Word gives a run's text. A run can name one language each for
+/// Latin, East Asian, and right-to-left text; the script decides which applies.
+fn run_language<'a>(run: Node<'a, '_>) -> Option<&'a str> {
+    let languages = child(child(run, "rPr")?, "lang")?;
+    let letter = run
+        .children()
+        .filter(|node| word(*node, "t"))
+        .filter_map(|node| node.text())
+        .flat_map(str::chars)
+        .find(|c| c.is_alphabetic())?;
+    let name = match letter {
+        '\u{590}'..='\u{8ff}' | '\u{fb1d}'..='\u{fdff}' | '\u{fe70}'..='\u{fefc}' => "bidi",
+        '\u{1100}'..='\u{11ff}' | '\u{3040}'..='\u{9fff}' | '\u{ac00}'..='\u{d7af}' | '\u{f900}'..='\u{faff}' => "eastAsia",
+        _ => "val",
+    };
+    attr(languages, name).filter(|language| !language.is_empty())
+}
+
 struct Writer<'a> {
+    language: String,
     zip: &'a mut ZipArchive<File>,
     links: Relations,
     styles: WordStyles<'a>,
@@ -771,9 +794,10 @@ impl<'a> Writer<'a> {
         out: &mut String,
         in_main: bool,
         style: ParagraphStyle,
-        run: RunStyle<'a>,
+        mut run: RunStyle<'a>,
         page_start: Option<PageStart>,
     ) -> Result<()> {
+        run.in_rtl_paragraph = style.bidi == Some(true);
         let heading = style.heading.filter(|level| *level < 9);
         let mut heading_id = None;
         if let Some(depth) = heading.filter(|_| in_main) {
@@ -848,8 +872,17 @@ impl<'a> Writer<'a> {
                     }
                     run = run.overlay(RunStyle::from_xml(p));
                 }
-                if run.rtl == Some(true) {
-                    out.push_str(r#"<span dir="rtl">"#);
+                let right_to_left = run.rtl == Some(true) && !run.in_rtl_paragraph;
+                let language = run_language(node)
+                    .filter(|language| primary_language(language) != primary_language(&self.language));
+                if right_to_left || language.is_some() {
+                    out.push_str("<span");
+                    direction_attr(out, right_to_left.then_some(true));
+                    if let Some(language) = language {
+                        let language = xml_escape(language);
+                        write!(out, r#" lang="{language}" xml:lang="{language}""#).unwrap();
+                    }
+                    out.push('>');
                 }
                 let capitalization = run.capitalization_class();
                 if let Some(class) = capitalization {
@@ -865,7 +898,7 @@ impl<'a> Writer<'a> {
                 if capitalization.is_some() {
                     out.push_str("</span>");
                 }
-                if run.rtl == Some(true) {
+                if right_to_left || language.is_some() {
                     out.push_str("</span>");
                 }
             } else if word(node, "dir") || word(node, "bdo") {
@@ -1392,6 +1425,7 @@ pub fn read(input: &Path, opts: &Options) -> Result<Publication> {
         toc: Vec::new(),
         heading_levels: Vec::new(),
         section_page_starts: section_page_starts(body),
+        language: language.clone(),
         next_section_start: None,
         notes,
         note_order: Vec::new(),
@@ -1414,7 +1448,11 @@ pub fn read(input: &Path, opts: &Options) -> Result<Publication> {
         .author
         .as_deref()
         .or_else(|| core("creator"))
+        // Word separates the authors of a document with semicolons.
         .into_iter()
+        .flat_map(|names| names.split(';'))
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
         .map(str::to_owned)
         .collect();
     let lang = xml_escape(&language);

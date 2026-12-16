@@ -226,6 +226,7 @@ impl Comic {
             &self.book,
             temp.as_file_mut(),
             Some(&self.layout),
+            zip::CompressionMethod::Deflated,
             |i, out| {
                 let page = &self.pages[i];
                 let entry = self.archive.by_index(page.index)?;
