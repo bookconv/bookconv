@@ -1,4 +1,7 @@
 // A topic is also a bookmarkable page. Search matches the visible copy and examples.
+import config from "./config.js";
+
+const sync = config.supabaseUrl && config.supabaseKey;
 const topics = [
   ["start", "Getting started", "Convert your first book",
     ["Use a file", "Open Converter and choose one or more books. You can also drop files onto the window or paste copied files with Ctrl+V or ⌘V."],
@@ -31,13 +34,15 @@ const topics = [
     ["Find a result", "Downloads lists completed results from this queue. Search by name or extension. The filter changes the list only. Download all still includes all completed books."],
     ["Keep a copy", "Downloads does not read your computer’s Downloads folder. Refreshing, closing the tab or removing a book discards its in-memory result.", "#/downloads", "Open downloads"]],
   ["privacy", "Privacy and storage", "What stays on your device",
-    ["Browser conversion", "Bookconv runs in your browser using WebAssembly. Books are never uploaded. You do not need an account."],
+    ["Browser conversion", "Bookconv runs in your browser using WebAssembly. " + (sync
+      ? "Conversion runs locally without an account. Signing in stores new Library books in your account."
+      : "Books are never uploaded. You do not need an account.")],
     ["This tab", "Refreshing clears drafts, the queue and Downloads. Your theme and Library setting are saved in this browser."],
     ["Saved books", "Turn on Keep my books in this browser in Library to save new conversions. Turning it off leaves saved books in place.", "#/library", "Open Library"]],
   ["library", "Library", "Keep converted books",
     ["Save new results", "Saving is off by default. When enabled, Library keeps converted files in this browser across visits. Download a separate copy before clearing site data."],
     ["Find a book", "Search by title, author, file name or format. Select Preview to read the text or Download to save the file."],
-    ["Remove books", "Delete removes one saved book. Delete all removes every saved book, including those hidden by your search.", "#/library", "Open Library"]],
+    ["Remove books", "Delete removes one saved book. Delete all includes books hidden by your search." + (sync ? " When signed in, deleting synced books removes them across devices." : ""), "#/library", "Open Library"]],
   ["terminal", "Command examples", "Use the command line",
     ["Convert one book", "The output extension selects the target format. Quote paths that contain spaces.", "code", 'bookconv convert "A Journey.azw3" "A Journey.epub"'],
     ["Convert EPUB to Word", "Use .docx for Word.", "code", "bookconv convert book.epub book.docx"],

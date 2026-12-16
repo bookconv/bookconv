@@ -1,3 +1,4 @@
+import "./sync.js";
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { Worker } from 'node:worker_threads';

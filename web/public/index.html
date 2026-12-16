@@ -5,7 +5,7 @@
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' blob: data:; worker-src 'self'; connect-src 'self'">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>bookconv · Convert ebooks</title>
-  <meta name="description" content="Convert ebooks in your browser. Books stay on your device.">
+  <meta name="description" content="Convert ebooks locally in your browser.">
   <meta name="color-scheme" content="light dark">
   <meta name="theme-color" content="#ffffff">
   <link rel="icon" href="favicon.svg" type="image/svg+xml">
@@ -68,6 +68,7 @@
       <div class="utilities">
         <span class="device-dot" aria-hidden="true"></span>
         <span class="online">On your device</span>
+        <button class="btn btn-quiet" id="account" aria-haspopup="dialog" hidden><svg class="icon" aria-hidden="true"><use href="#i-lock"/></svg><span>Sign in</span></button>
         <button class="icon-btn" id="search" aria-label="Search documentation" title="Search documentation"><svg class="icon" aria-hidden="true"><use href="#i-search"/></svg></button>
         <button class="icon-btn" type="button" id="theme" aria-label="Dark mode" aria-pressed="false" title="Dark mode">
           <svg class="icon moon" aria-hidden="true" viewBox="0 0 24 24"><path d="M21 13A9 9 0 0 1 11 3a9 9 0 1 0 10 10Z"/></svg>
@@ -163,6 +164,15 @@
         <label><input id="keep-books" type="checkbox" role="switch" autocomplete="off">Keep my books in this browser</label>
         <span id="usage"></span>
       </div>
+      <section class="surface library-settings" id="sync-panel" aria-labelledby="sync-title" hidden>
+        <div>
+          <h3 id="sync-title">Library sync</h3>
+          <p id="sync-detail">Sign in to sync saved books across devices.</p>
+          <p id="sync-status" role="status"></p>
+        </div>
+        <button class="btn" id="sync-now" hidden><svg class="icon" aria-hidden="true"><use href="#i-retry"/></svg>Sync now</button>
+        <button class="btn" id="manage-account" aria-haspopup="dialog">Sign in</button>
+      </section>
       <p id="library-error" role="alert"></p>
       <div class="result-tools" id="library-tools" hidden>
         <input type="search" id="library-search" placeholder="Find a book" aria-label="Search library">
@@ -270,6 +280,32 @@
       </div>
     </section>
   </main>
+  <dialog id="account-dialog" aria-labelledby="account-title">
+    <div class="editor-bar">
+      <h2 id="account-title">Sign in</h2>
+      <button id="account-close" class="icon-btn" aria-label="Close account"><svg class="icon" aria-hidden="true"><use href="#i-x"/></svg></button>
+    </div>
+    <form id="sign-in">
+      <p class="note note-lg">New Library books will be stored in your account. Conversion stays on your device.</p>
+      <label class="draft-label" for="account-email">Email</label>
+      <input id="account-email" type="email" autocomplete="email" required>
+      <div id="code-field" hidden>
+        <label class="draft-label" for="account-code">Email code</label>
+        <input id="account-code" autocomplete="one-time-code" inputmode="numeric" pattern="[0-9]+" required disabled>
+      </div>
+      <div class="editor-bar">
+        <button class="btn btn-primary" id="account-submit">Send code</button>
+        <button class="btn btn-quiet" type="button" id="resend" hidden>Resend code</button>
+      </div>
+    </form>
+    <form id="sign-out" hidden>
+      <p id="account-address"></p>
+      <p class="note note-lg">Signing out keeps your books in this browser. Anyone using it can open them.</p>
+      <label><input id="remove-copies" type="checkbox" autocomplete="off"> Also remove synced books from this browser</label>
+      <button class="btn btn-primary">Sign out</button>
+    </form>
+    <p class="note note-lg" id="account-message" role="status"></p>
+  </dialog>
   <dialog id="reader" aria-labelledby="reader-title" hidden>
     <div class="reader-shell">
       <div class="editor-bar">
