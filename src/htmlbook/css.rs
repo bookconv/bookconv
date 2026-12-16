@@ -138,7 +138,15 @@ fn rewrite_block(
 fn append_url(out: &mut String, path: Option<String>) {
     if let Some(path) = path {
         out.push_str("url(\"");
-        out.push_str(&path);
+        for ch in path.chars() {
+            match ch {
+                '\\' => out.push_str("\\\\"),
+                '"' => out.push_str("\\\""),
+                '\n' => out.push_str("\\a "),
+                '\r' => out.push_str("\\d "),
+                _ => out.push(ch),
+            }
+        }
         out.push_str("\")");
     } else {
         out.push_str("none");
@@ -150,4 +158,16 @@ fn discard_nested(tokens: &mut Parser<'_, '_>) {
         while body.next_including_whitespace_and_comments().is_ok() {}
         Ok::<_, ParseError<'_, ()>>(())
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::append_url;
+
+    #[test]
+    fn append_url_escapes_quotes_and_backslashes() {
+        let mut out = String::new();
+        append_url(&mut out, Some("a\"b\\c\nd".to_string()));
+        assert_eq!(out, r#"url("a\"b\\c\a d")"#);
+    }
 }

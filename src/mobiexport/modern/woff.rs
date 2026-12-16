@@ -71,7 +71,7 @@ pub(super) fn unpack(bytes: &[u8], limit: usize) -> Option<Vec<u8>> {
 
     let mut last_tag = None;
     let mut head_adjustment = None;
-    for (index, entry) in directory.chunks_exact(ENTRY).enumerate() {
+    for (index, entry) in directory.as_chunks::<ENTRY>().0.iter().enumerate() {
         let tag = &entry[..4];
         if last_tag.is_some_and(|previous| previous >= tag) {
             return None;
@@ -84,7 +84,7 @@ pub(super) fn unpack(bytes: &[u8], limit: usize) -> Option<Vec<u8>> {
         let start = out.len();
         let end = start.checked_add(length)?;
         let padded_end = end.checked_add(3)? & !3;
-        if offset < tables_end || offset % 4 != 0 || compressed > length || padded_end > size {
+        if offset < tables_end || !offset.is_multiple_of(4) || compressed > length || padded_end > size {
             return None;
         }
         let data = bytes.get(offset..offset.checked_add(compressed)?)?;

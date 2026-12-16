@@ -155,7 +155,7 @@ dependencies = [
  "rayon",
  "regex",
  "resvg",
- "roxmltree 0.20.0",
+ "roxmltree 0.21.2",
  "serde_json",
  "sha1",
  "tempfile",

@@ -78,7 +78,14 @@ impl Source {
                 let resolved = match root.join(name).canonicalize() {
                     Ok(path) if path.starts_with(root) => path,
                     Ok(_) => return Ok(None),
-                    Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
+                    Err(error)
+                        if matches!(
+                            error.kind(),
+                            ErrorKind::NotFound | ErrorKind::NotADirectory | ErrorKind::InvalidInput
+                        ) =>
+                    {
+                        return Ok(None);
+                    }
                     Err(error) => return Err(error.into()),
                 };
                 if !resolved.is_file() {

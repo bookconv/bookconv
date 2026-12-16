@@ -12,7 +12,7 @@ use pulldown_cmark::{
 };
 use std::collections::{HashMap, HashSet};
 use std::fs::File;
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::Path;
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipWriter};
@@ -460,16 +460,27 @@ pub fn convert(
         if let Some(name) = image_names.get(src) {
             return Some(name.clone());
         }
+        const MAX_IMAGE_BYTES: u64 = 64 * 1024 * 1024;
         let decoded = percent_decode_str(src).decode_utf8_lossy();
         let path = base_dir.join(decoded.as_ref());
         let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_lowercase();
-        let found = std::fs::read(path).ok().and_then(|bytes| {
-            let (media, ext) = match media_type(&ext) {
-                Some(media) => (media, ext),
-                None => sniff_image(&bytes)?,
-            };
-            Some((media, ext, bytes))
-        });
+        let found = std::fs::metadata(&path)
+            .ok()
+            .filter(|m| m.is_file() && m.len() <= MAX_IMAGE_BYTES)
+            .and_then(|_| {
+                let mut bytes = Vec::new();
+                std::io::Read::take(File::open(&path).ok()?, MAX_IMAGE_BYTES + 1)
+                    .read_to_end(&mut bytes)
+                    .ok()?;
+                (bytes.len() as u64 <= MAX_IMAGE_BYTES).then_some(bytes)
+            })
+            .and_then(|bytes| {
+                let (media, ext) = match media_type(&ext) {
+                    Some(media) => (media, ext),
+                    None => sniff_image(&bytes)?,
+                };
+                Some((media, ext, bytes))
+            });
         let Some((media, ext, bytes)) = found else {
             missing.push(src.to_owned());
             return None;

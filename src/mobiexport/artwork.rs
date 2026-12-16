@@ -131,7 +131,7 @@ impl<'a> Frame<'a> {
             .rows(canvas, width)
             .zip(pixels.chunks_exact(self.width * channels))
         {
-            for (dst, src) in row.chunks_exact_mut(4).zip(pixels.chunks_exact(channels)) {
+            for (dst, src) in row.as_chunks_mut::<4>().0.iter_mut().zip(pixels.chunks_exact(channels)) {
                 if channels == 3 {
                     dst[..3].copy_from_slice(src);
                     dst[3] = 255;
@@ -248,7 +248,7 @@ impl ArtworkBudget {
                 let channels = if rgba { 4 } else { 3 };
                 for (out, src) in pixels
                     .chunks_exact_mut(channels)
-                    .zip(canvas.chunks_exact(4))
+                    .zip(canvas.as_chunks::<4>().0)
                 {
                     out.copy_from_slice(&src[..channels]);
                 }

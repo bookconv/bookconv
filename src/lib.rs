@@ -31,7 +31,7 @@ pub enum Format {
     Html,
     Htmlz,
     Cbz,
-    /// Kindle: MOBI, AZW, AZW3 (read only)
+    /// Kindle: MOBI, AZW, AZW3, PRC (read; .mobi and .azw3 also writable from EPUB/KEPUB)
     Kindle,
 }
 
@@ -180,19 +180,13 @@ pub fn convert_file(input: &Path, output: &Path, opts: &md2epub::Options) -> Res
         (Format::Kindle, Format::Markdown) => {
             // Go through a temporary EPUB so both paths share one Markdown exporter.
             let book = mobi::read(input)?;
-            let nanos = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|d| d.subsec_nanos())
-                .unwrap_or(0);
-            let tmp = std::env::temp_dir().join(format!(
-                "bookconv-{}-{}.epub",
-                std::process::id(),
-                nanos
-            ));
-            epubwrite::write(&book, &tmp)?;
-            let result = convert_file(&tmp, output, opts);
-            let _ = std::fs::remove_file(&tmp);
-            result
+            let tmp = tempfile::Builder::new()
+                .prefix("bookconv-")
+                .suffix(".epub")
+                .tempfile()
+                .context("cannot create temporary EPUB for Kindle to Markdown conversion")?;
+            epubwrite::write(&book, tmp.path())?;
+            convert_file(tmp.path(), output, opts)
         }
         (Format::Text, Format::Markdown) => bail!("TXT input currently supports EPUB output"),
         (format, Format::Text) if format != Format::Text => {
@@ -206,9 +200,14 @@ pub fn convert_file(input: &Path, output: &Path, opts: &md2epub::Options) -> Res
         (Format::Html | Format::Htmlz, Format::Markdown) => bail!("HTML input currently supports EPUB output"),
         (_, Format::Fb2) => bail!("writing FictionBook is not supported yet"),
         (Format::Fb2, Format::Markdown) => bail!("FB2 input currently supports EPUB output"),
-        (_, Format::Docx) => bail!("writing DOCX is not supported yet"),
+        (_, Format::Docx) => bail!("DOCX output currently requires EPUB or KEPUB input"),
         (Format::Docx, Format::Markdown) => bail!("DOCX input currently supports EPUB output"),
-        (_, Format::Kindle) => bail!("writing Kindle formats is not supported yet"),
+        (Format::Epub | Format::Kepub, Format::Kindle) => {
+            bail!("writing this Kindle extension is not supported yet (use .mobi or .azw3)")
+        }
+        (_, Format::Kindle) => {
+            bail!("Kindle output (.mobi, .azw3) currently requires EPUB or KEPUB input")
+        }
         _ => bail!(
             "nothing to do: input and output are both {}",
             from.extension()

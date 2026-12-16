@@ -257,8 +257,15 @@ pub(super) fn repair_document(document: &mut String, filename: &str, exists: &dy
             continue;
         }
         if name == "math" {
-            let at = node.range().start + 1 + name.len();
-            edits.push((at..at, format!(" xmlns=\"{MATHML}\"")));
+            if node.attribute("xmlns").is_none() {
+                let start = node.range().start.saturating_add(1).min(source.len());
+                let name_len = source.as_bytes()[start..]
+                    .iter()
+                    .position(|&b| b.is_ascii_whitespace() || b == b'/' || b == b'>')
+                    .unwrap_or(0);
+                let at = start + name_len;
+                edits.push((at..at, format!(" xmlns=\"{MATHML}\"")));
+            }
             continue;
         }
         if name == "hgroup" {
@@ -521,5 +528,22 @@ mod tests {
     fn drops_font_faces_without_a_source() {
         let css = "p{margin:0}\n@font-face {\n  font-family: \"X\";\n  src: url();\n}\n@font-face{font-family:Y;src:url(res0001.ttf)}\nq{}";
         assert_eq!(repair_css(css), "p{margin:0}\n@font-face{font-family:Y;src:url(res0001.ttf)}\nq{}");
+    }
+
+    #[test]
+    fn prefixed_or_declared_math_element_remains_well_formed() {
+        let out = repaired(
+            r#"<math xmlns="http://www.w3.org/1998/Math/MathML"><mi>b</mi></math>"#,
+            "",
+        );
+        assert!(
+            roxmltree::Document::parse_with_options(
+                &out,
+                roxmltree::ParsingOptions { allow_dtd: true, ..Default::default() },
+            )
+            .is_ok(),
+            "{out}"
+        );
+        assert_eq!(out.matches("http://www.w3.org/1998/Math/MathML").count(), 1, "{out}");
     }
 }

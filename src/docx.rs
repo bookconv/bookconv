@@ -86,9 +86,10 @@ fn xml_part(zip: &mut ZipArchive<File>, path: &str) -> Result<Option<String>> {
             {
                 ensure!(body.len() % 2 == 0, "invalid UTF-16 in DOCX part {path}");
                 let words: Vec<_> = body
-                    .chunks_exact(2)
-                    .map(|pair| {
-                        let pair = [pair[0], pair[1]];
+                    .as_chunks::<2>()
+                    .0
+                    .iter()
+                    .map(|&pair| {
                         if little {
                             u16::from_le_bytes(pair)
                         } else {

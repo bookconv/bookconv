@@ -295,7 +295,7 @@ fn inner(source: &str, node: Node<'_, '_>) -> Option<Range<usize>> {
     let range = node.range();
     let from = node
         .attributes()
-        .last()
+        .next_back()
         .map_or(range.start, |attr| attr.range().end);
     let open = source[from..range.end].find('>')? + from + 1;
     let close = source[open..range.end].rfind("</")? + open;
@@ -400,72 +400,6 @@ fn patches(
         }
     }
     patches
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn resolves_off_book_anchors_before_removing_the_html_base() {
-        let source = r##"<html xmlns="http://www.w3.org/1999/xhtml"><head>
-            <base target="_blank"/><base href="https://example.org/wiki/title"/>
-            <base href="https://ignored.example/"/></head><body id="main">
-            <a href="/wiki/edit?a=1&amp;b=2">web</a>
-            <a href="//other.example/path">protocol-relative</a>
-            <a href="https://explicit.example/path">explicit</a>
-            <a href="next.xhtml#target">next</a><a href="#main">local</a>
-            </body></html>"##;
-        let source_doc = parse_xml(source).unwrap();
-        let pages = HashMap::from([("book/first.xhtml".into(), 0), ("book/next.xhtml".into(), 1)]);
-        let edits = patches(source, &source_doc, "book/first.xhtml", &Assets::default(), &pages);
-        let rewritten = Rewritten::apply(source, edits);
-        assert!(!rewritten.text.contains("<base"));
-        assert!(rewritten.text.contains("https://example.org/wiki/edit?a=1&amp;b=2"));
-        assert!(rewritten.text.contains("https://other.example/path"));
-        assert!(rewritten.text.contains("https://explicit.example/path"));
-        assert_eq!(rewritten.links.len(), 2);
-        assert_eq!(rewritten.links[0].1.path, "book/next.xhtml");
-        assert_eq!(rewritten.links[0].1.fragment, "target");
-        assert_eq!(rewritten.links[1].1.path, "book/first.xhtml");
-        assert_eq!(rewritten.links[1].1.fragment, "main");
-    }
-
-    #[test]
-    fn svg_stylesheets_keep_order_and_preferences_in_both_representations() {
-        let source = r#"<?xml-stylesheet href="../css/a.css" type="text/css" media="screen"?>
-            <?xml-stylesheet title="Dark &amp; blue" href='../css/b.css' alternate='yes'?>
-            <?xml-stylesheet href="../css/missing.css"?>
-            <?xml-stylesheet href="../css/a.css" type="text/xsl"?>
-            <svg xmlns="http://www.w3.org/2000/svg"><title>Drawing</title></svg>
-            <?xml-stylesheet href="../css/a.css"?>"#;
-        let assets = Assets {
-            urls: HashMap::from([
-                ("css/a.css".into(), "kindle:flow:0001?mime=text/css".into()),
-                ("css/b.css".into(), "kindle:flow:0002?mime=text/css".into()),
-            ]),
-            ..Assets::default()
-        };
-        let path = "svg/page.svg";
-        let mut packed = Packed::new(false);
-        packed.add(source, path, &assets, &HashMap::new()).unwrap();
-        let head = packed.text.split_once("</head>").unwrap().0;
-        assert!(head.ends_with(concat!(
-            "<link rel=\"stylesheet\" type=\"text/css\" href=\"kindle:flow:0001?mime=text/css\" media=\"screen\"/>",
-            "<link rel=\"alternate stylesheet\" type=\"text/css\" href=\"kindle:flow:0002?mime=text/css\" title=\"Dark &amp; blue\"/>"
-        )));
-        let document = parse_xml(source).unwrap();
-        let edits = svg_stylesheets(&document, path, &assets)
-            .into_iter()
-            .map(|sheet| sheet.instruction)
-            .collect();
-        let standalone = Rewritten::apply(source, edits).text;
-        assert!(standalone.contains("href=\"kindle:flow:0001?mime=text/css\" type=\"text/css\" media=\"screen\""));
-        assert!(standalone.contains("title=\"Dark &amp; blue\" href='kindle:flow:0002?mime=text/css' alternate='yes'"));
-        assert!(standalone.contains("href=\"../css/missing.css\""));
-        assert!(standalone.contains("href=\"../css/a.css\" type=\"text/xsl\""));
-        assert!(standalone.ends_with("<?xml-stylesheet href=\"../css/a.css\"?>"));
-    }
 }
 
 struct Packed {
@@ -775,4 +709,70 @@ pub(super) fn export(input: &Path, output: &Path) -> Result<String> {
         assets.resources.len(),
         assets.flows.len()
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn resolves_off_book_anchors_before_removing_the_html_base() {
+        let source = r##"<html xmlns="http://www.w3.org/1999/xhtml"><head>
+            <base target="_blank"/><base href="https://example.org/wiki/title"/>
+            <base href="https://ignored.example/"/></head><body id="main">
+            <a href="/wiki/edit?a=1&amp;b=2">web</a>
+            <a href="//other.example/path">protocol-relative</a>
+            <a href="https://explicit.example/path">explicit</a>
+            <a href="next.xhtml#target">next</a><a href="#main">local</a>
+            </body></html>"##;
+        let source_doc = parse_xml(source).unwrap();
+        let pages = HashMap::from([("book/first.xhtml".into(), 0), ("book/next.xhtml".into(), 1)]);
+        let edits = patches(source, &source_doc, "book/first.xhtml", &Assets::default(), &pages);
+        let rewritten = Rewritten::apply(source, edits);
+        assert!(!rewritten.text.contains("<base"));
+        assert!(rewritten.text.contains("https://example.org/wiki/edit?a=1&amp;b=2"));
+        assert!(rewritten.text.contains("https://other.example/path"));
+        assert!(rewritten.text.contains("https://explicit.example/path"));
+        assert_eq!(rewritten.links.len(), 2);
+        assert_eq!(rewritten.links[0].1.path, "book/next.xhtml");
+        assert_eq!(rewritten.links[0].1.fragment, "target");
+        assert_eq!(rewritten.links[1].1.path, "book/first.xhtml");
+        assert_eq!(rewritten.links[1].1.fragment, "main");
+    }
+
+    #[test]
+    fn svg_stylesheets_keep_order_and_preferences_in_both_representations() {
+        let source = r#"<?xml-stylesheet href="../css/a.css" type="text/css" media="screen"?>
+            <?xml-stylesheet title="Dark &amp; blue" href='../css/b.css' alternate='yes'?>
+            <?xml-stylesheet href="../css/missing.css"?>
+            <?xml-stylesheet href="../css/a.css" type="text/xsl"?>
+            <svg xmlns="http://www.w3.org/2000/svg"><title>Drawing</title></svg>
+            <?xml-stylesheet href="../css/a.css"?>"#;
+        let assets = Assets {
+            urls: HashMap::from([
+                ("css/a.css".into(), "kindle:flow:0001?mime=text/css".into()),
+                ("css/b.css".into(), "kindle:flow:0002?mime=text/css".into()),
+            ]),
+            ..Assets::default()
+        };
+        let path = "svg/page.svg";
+        let mut packed = Packed::new(false);
+        packed.add(source, path, &assets, &HashMap::new()).unwrap();
+        let head = packed.text.split_once("</head>").unwrap().0;
+        assert!(head.ends_with(concat!(
+            "<link rel=\"stylesheet\" type=\"text/css\" href=\"kindle:flow:0001?mime=text/css\" media=\"screen\"/>",
+            "<link rel=\"alternate stylesheet\" type=\"text/css\" href=\"kindle:flow:0002?mime=text/css\" title=\"Dark &amp; blue\"/>"
+        )));
+        let document = parse_xml(source).unwrap();
+        let edits = svg_stylesheets(&document, path, &assets)
+            .into_iter()
+            .map(|sheet| sheet.instruction)
+            .collect();
+        let standalone = Rewritten::apply(source, edits).text;
+        assert!(standalone.contains("href=\"kindle:flow:0001?mime=text/css\" type=\"text/css\" media=\"screen\""));
+        assert!(standalone.contains("title=\"Dark &amp; blue\" href='kindle:flow:0002?mime=text/css' alternate='yes'"));
+        assert!(standalone.contains("href=\"../css/missing.css\""));
+        assert!(standalone.contains("href=\"../css/a.css\" type=\"text/xsl\""));
+        assert!(standalone.ends_with("<?xml-stylesheet href=\"../css/a.css\"?>"));
+    }
 }

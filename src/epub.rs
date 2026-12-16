@@ -295,14 +295,13 @@ impl Book {
     }
 
     pub(crate) fn read_bytes(&mut self, path: &str) -> Result<Vec<u8>> {
+        const MEMBER_LIMIT: usize = 64 * 1024 * 1024;
         let mut f = self
             .archive
             .by_name(path)
             .with_context(|| format!("file {path} is listed in the book but missing"))?;
-        let mut buf = Vec::with_capacity(f.size() as usize);
-        f.read_to_end(&mut buf)
-            .with_context(|| format!("file {path} is corrupt"))?;
-        Ok(buf)
+        read_member_limited(&mut f, path, MEMBER_LIMIT)
+            .with_context(|| format!("file {path} is corrupt or oversized"))
     }
 
     pub(crate) fn read_bytes_limited(&mut self, path: &str, limit: usize) -> Result<Vec<u8>> {
@@ -318,16 +317,21 @@ impl Book {
     }
 
     pub(crate) fn copy_member(&mut self, path: &str, mut output: impl Write) -> Result<()> {
+        const COPY_LIMIT: u64 = 256 * 1024 * 1024;
         let mut entry = self
             .archive
             .by_name(path)
             .with_context(|| format!("file {path} is listed in the book but missing"))?;
         anyhow::ensure!(
-            entry.is_file() && !entry.is_symlink() && entry.enclosed_name().is_some(),
-            "invalid EPUB file entry {path}"
+            entry.is_file()
+                && !entry.is_symlink()
+                && entry.enclosed_name().is_some()
+                && entry.size() <= COPY_LIMIT,
+            "invalid or oversized EPUB file entry {path}"
         );
-        std::io::copy(&mut entry, &mut output)
+        let copied = std::io::copy(&mut entry.by_ref().take(COPY_LIMIT + 1), &mut output)
             .with_context(|| format!("cannot copy EPUB file {path}"))?;
+        anyhow::ensure!(copied <= COPY_LIMIT, "oversized EPUB file entry {path}");
         Ok(())
     }
 
@@ -619,7 +623,7 @@ impl Book {
         for (path, is_chapter) in &reading_order {
             if !*is_chapter {
                 // A page that is only an image keeps its place in the book.
-                let base = path.rsplit('/').next().unwrap_or("image").to_string();
+                let base = sanitize_export_name(path);
                 let name = match names.get(path) {
                     Some(n) => n.clone(),
                     None => {
@@ -664,7 +668,7 @@ impl Book {
                 let name = match names.get(target) {
                     Some(n) => n.clone(),
                     None => {
-                        let base = target.rsplit('/').next().unwrap_or("image").to_string();
+                        let base = sanitize_export_name(target);
                         let n = if taken.contains(&base) {
                             format!("{}-{}", names.len(), base)
                         } else {
@@ -741,7 +745,7 @@ pub(crate) fn read_member_limited<R: Read>(
             && entry.size() <= limit as u64,
         "invalid or oversized EPUB entry: {path}"
     );
-    let mut bytes = Vec::with_capacity(entry.size() as usize);
+    let mut bytes = Vec::with_capacity(entry.size().min(1 << 20) as usize);
     entry
         .by_ref()
         .take(limit as u64 + 1)
@@ -750,10 +754,26 @@ pub(crate) fn read_member_limited<R: Read>(
     Ok(bytes)
 }
 
+fn sanitize_export_name(path: &str) -> String {
+    let raw = path
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or("image");
+    let cleaned: String = raw
+        .chars()
+        .filter(|c| !c.is_control() && !matches!(c, '/' | '\\' | ':'))
+        .collect();
+    if cleaned.is_empty() || cleaned == "." || cleaned == ".." {
+        "image".to_string()
+    } else {
+        cleaned
+    }
+}
+
 fn read_text(archive: &mut ZipArchive<File>, name: &str) -> Result<String> {
+    const TEXT_LIMIT: usize = 64 * 1024 * 1024;
     let mut f = archive.by_name(name)?;
-    let mut buf = Vec::new();
-    f.read_to_end(&mut buf)?;
+    let buf = read_member_limited(&mut f, name, TEXT_LIMIT)?;
     Ok(String::from_utf8_lossy(&buf).into_owned())
 }
 
@@ -855,4 +875,19 @@ fn body_of(html: &str) -> &str {
         return html;
     }
     &html[content_start..end]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::sanitize_export_name;
+
+    #[test]
+    fn sanitize_export_name_blocks_windows_and_unix_traversal() {
+        assert_eq!(sanitize_export_name("images/cover.png"), "cover.png");
+        assert_eq!(sanitize_export_name(r"..\..\evil.png"), "evil.png");
+        assert_eq!(sanitize_export_name(r"C:\secret\pic.jpg"), "pic.jpg");
+        assert_eq!(sanitize_export_name(".."), "image");
+        assert_eq!(sanitize_export_name("."), "image");
+        assert_eq!(sanitize_export_name(""), "image");
+    }
 }

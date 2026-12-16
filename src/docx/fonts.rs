@@ -78,7 +78,7 @@ fn decode(font: &mut [u8], key: Option<&str>) -> Option<&'static str> {
             if segment.len() != length {
                 return None;
             }
-            for pair in segment.chunks_exact(2) {
+            for pair in segment.as_chunks::<2>().0 {
                 let hex = |b: u8| (b as char).to_digit(16).map(|n| n as u8);
                 decoded[index] = hex(pair[0])? * 16 + hex(pair[1])?;
                 index += 1;

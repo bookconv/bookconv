@@ -154,7 +154,7 @@ fn background_path(declarations: &str, base: &str) -> Option<Option<String>> {
             });
             Some(asset)
         })
-        .last()
+        .next_back()
 }
 
 impl Backgrounds {
@@ -371,11 +371,11 @@ fn escape_attr(value: &str) -> String {
 
 /// Prepares chapter XHTML for conversion.
 pub struct Prep {
-    tag: Regex,
-    attr: Regex,
-    style: Regex,
-    token: Regex,
-    stylesheet: Regex,
+    tag: &'static Regex,
+    attr: &'static Regex,
+    style: &'static Regex,
+    token: &'static Regex,
+    stylesheet: &'static Regex,
 }
 
 impl Default for Prep {
@@ -386,13 +386,23 @@ impl Default for Prep {
 
 impl Prep {
     pub fn new() -> Self {
+        static TAG: LazyLock<Regex> =
+            LazyLock::new(|| Regex::new(r"<(/?)([A-Za-z][A-Za-z0-9:_-]*)([^<>]*)>").unwrap());
+        static ATTR: LazyLock<Regex> = LazyLock::new(|| {
+            Regex::new(r#"([A-Za-z_:][-A-Za-z0-9_:.]*)\s*=\s*(?:"([^"]*)"|'([^']*)')"#).unwrap()
+        });
+        static STYLE: LazyLock<Regex> =
+            LazyLock::new(|| Regex::new(r"(?is)<style\b[^>]*>(.*?)</style>").unwrap());
+        static TOKEN: LazyLock<Regex> =
+            LazyLock::new(|| Regex::new(r"BCANCHOR(\d+)Z").unwrap());
+        static STYLESHEET: LazyLock<Regex> =
+            LazyLock::new(|| Regex::new(r"(?is)<link\b[^>]*>").unwrap());
         Prep {
-            tag: Regex::new(r"<(/?)([A-Za-z][A-Za-z0-9:_-]*)([^<>]*)>").unwrap(),
-            attr: Regex::new(r#"([A-Za-z_:][-A-Za-z0-9_:.]*)\s*=\s*(?:"([^"]*)"|'([^']*)')"#)
-                .unwrap(),
-            style: Regex::new(r"(?is)<style\b[^>]*>(.*?)</style>").unwrap(),
-            token: Regex::new(r"BCANCHOR(\d+)Z").unwrap(),
-            stylesheet: Regex::new(r"(?is)<link\b[^>]*>").unwrap(),
+            tag: &TAG,
+            attr: &ATTR,
+            style: &STYLE,
+            token: &TOKEN,
+            stylesheet: &STYLESHEET,
         }
     }
 
@@ -766,8 +776,8 @@ impl Prep {
                 .map(|c| (c, marker.chars().take_while(|&x| x == c).count()))
                 .filter(|&(_, length)| length >= 3);
             let fence = match (run, in_fence) {
-                (Some(open), false) => {
-                    open_fence = open;
+                (Some((c, length)), false) if c != '`' || !marker[length..].contains('`') => {
+                    open_fence = (c, length);
                     true
                 }
                 (Some((c, length)), true) => {
@@ -775,7 +785,7 @@ impl Prep {
                         && length >= open_fence.1
                         && marker[length..].trim().is_empty()
                 }
-                (None, _) => false,
+                _ => false,
             };
             if fence {
                 in_fence = !in_fence;
@@ -864,25 +874,82 @@ fn split_quote_prefix(line: &str, max: usize) -> (&str, &str) {
 }
 
 /// `\&` is only needed in front of something that reads as an entity.
+/// Leaves fenced code blocks and inline backtick code spans untouched.
 fn unescape_ampersands(md: &str) -> String {
     if !md.contains("\\&") {
         return md.to_string();
     }
     let mut out = String::with_capacity(md.len());
-    let mut rest = md;
-    while let Some(at) = rest.find("\\&") {
-        out.push_str(&rest[..at]);
-        let after = &rest[at + 2..];
-        let name = after
-            .bytes()
-            .take_while(|b| b.is_ascii_alphanumeric() || *b == b'#')
-            .count();
-        let escaped_backslash = rest[..at].bytes().rev().take_while(|b| *b == b'\\').count() % 2 == 1;
-        let entity = name > 0 && after.as_bytes().get(name) == Some(&b';');
-        out.push_str(if entity || escaped_backslash { "\\&" } else { "&" });
-        rest = after;
+    let mut in_fence = false;
+    let mut open_fence = ('`', 0usize);
+    for (idx, line) in md.split('\n').enumerate() {
+        if idx > 0 {
+            out.push('\n');
+        }
+        let marker = line.trim_start();
+        let run = marker
+            .chars()
+            .next()
+            .filter(|c| matches!(c, '`' | '~'))
+            .map(|c| (c, marker.chars().take_while(|&x| x == c).count()))
+            .filter(|&(_, length)| length >= 3);
+        let fence = match (run, in_fence) {
+            (Some((c, length)), false) if c != '`' || !marker[length..].contains('`') => {
+                open_fence = (c, length);
+                true
+            }
+            (Some((c, length)), true) => {
+                c == open_fence.0
+                    && length >= open_fence.1
+                    && marker[length..].trim().is_empty()
+            }
+            _ => false,
+        };
+        if fence {
+            in_fence = !in_fence;
+            out.push_str(line);
+            continue;
+        }
+        if in_fence || !line.contains("\\&") {
+            out.push_str(line);
+            continue;
+        }
+        let bytes = line.as_bytes();
+        let mut i = 0;
+        let mut code_ticks = 0usize;
+        while i < bytes.len() {
+            if bytes[i] == b'`' {
+                let start = i;
+                while i < bytes.len() && bytes[i] == b'`' {
+                    i += 1;
+                }
+                let run_len = i - start;
+                if code_ticks == 0 {
+                    code_ticks = run_len;
+                } else if run_len == code_ticks {
+                    code_ticks = 0;
+                }
+                out.push_str(&line[start..i]);
+                continue;
+            }
+            if code_ticks == 0 && bytes[i] == b'\\' && bytes.get(i + 1) == Some(&b'&') {
+                let after = &line[i + 2..];
+                let name = after
+                    .bytes()
+                    .take_while(|b| b.is_ascii_alphanumeric() || *b == b'#')
+                    .count();
+                let escaped_backslash =
+                    line[..i].bytes().rev().take_while(|b| *b == b'\\').count() % 2 == 1;
+                let entity = name > 0 && after.as_bytes().get(name) == Some(&b';');
+                out.push_str(if entity || escaped_backslash { "\\&" } else { "&" });
+                i += 2;
+                continue;
+            }
+            let ch = line[i..].chars().next().unwrap();
+            out.push(ch);
+            i += ch.len_utf8();
+        }
     }
-    out.push_str(rest);
     out
 }
 
@@ -1019,7 +1086,13 @@ fn emphasis_handler(handlers: &dyn Handlers, element: &Element) -> Option<Handle
     let result = handlers.fallback(element)?;
     let content = result.content.as_str();
     let trimmed = content.trim();
-    let marker = trimmed.bytes().take_while(|b| *b == b'*').count();
+    let expected = match element.tag {
+        "b" | "strong" => 2,
+        _ => 1,
+    };
+    let leading = trimmed.bytes().take_while(|b| *b == b'*').count();
+    let trailing = trimmed.bytes().rev().take_while(|b| *b == b'*').count();
+    let marker = leading.min(trailing).min(expected);
     if marker == 0 || trimmed.len() <= 2 * marker || content.len() != trimmed.len() {
         return Some(result);
     }
@@ -2022,6 +2095,23 @@ mod tests {
         let (fence_end, anchor) = (md[0].rfind("`````").unwrap(), md[0].find("<a id=\"after\"></a>").unwrap());
         assert!(fence_end < anchor, "{}", md[0]);
         assert!(md[0].ends_with("<a id=\"after\"></a>after"), "{}", md[0]);
+    }
+
+    #[test]
+    fn asymmetric_nested_emphasis_ending_in_multibyte_char_does_not_panic_or_truncate() {
+        let body = "<p><i><b>hello</b> world—</i></p><pre><i><b>hello</b> world</i></pre>";
+        let md = convert_book(&[("c.xhtml", body)], "", &[]);
+        assert!(md[0].contains("world—"), "{}", md[0]);
+        assert!(md[0].contains("world"), "{}", md[0]);
+    }
+
+    #[test]
+    fn unescape_ampersands_preserves_code_spans_and_fences() {
+        let input = "a \\& b\n\n`c \\& d`\n\n```\ne \\& f\n```";
+        assert_eq!(
+            unescape_ampersands(input),
+            "a & b\n\n`c \\& d`\n\n```\ne \\& f\n```"
+        );
     }
 
 }

@@ -170,9 +170,7 @@ impl Text {
             }
             return;
         }
-        for fragment in
-            text.split_inclusive(|c: char| matches!(c, ' ' | '\t' | '\n' | '\r' | '\u{c}'))
-        {
+        for fragment in text.split_inclusive([' ', '\t', '\n', '\r', '\u{c}']) {
             let content = fragment.trim_end_matches([' ', '\t', '\n', '\r', '\u{c}']);
             if !content.is_empty() {
                 self.flush();

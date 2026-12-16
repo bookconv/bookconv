@@ -229,3 +229,52 @@ fn markdown_repairs_legacy_table_attributes_and_duplicate_ids() {
         assert!(!table.contains(removed), "{table}");
     }
 }
+
+#[test]
+fn epubwrite_preserves_existing_output_on_failure() {
+    let dir = tempfile::tempdir().unwrap();
+    let out = dir.path().join("existing.epub");
+    std::fs::write(&out, b"keep-me").unwrap();
+    let empty = bookconv::publication::Publication {
+        title: String::new(),
+        authors: Vec::new(),
+        language: "en".to_string(),
+        identifier: None,
+        metadata: Default::default(),
+        parts: Vec::new(),
+        styles: Vec::new(),
+        resources: Vec::new(),
+        toc: Vec::new(),
+    };
+    assert!(bookconv::epubwrite::write(&empty, &out).is_err());
+    assert_eq!(std::fs::read(&out).unwrap(), b"keep-me");
+}
+
+#[test]
+fn cli_batch_rejects_colliding_outputs_and_info_rejects_markdown() {
+    let bin = env!("CARGO_BIN_EXE_bookconv");
+    let dir = tempfile::tempdir().unwrap();
+    let sub1 = dir.path().join("a");
+    let sub2 = dir.path().join("b");
+    let out = dir.path().join("out");
+    std::fs::create_dir_all(&sub1).unwrap();
+    std::fs::create_dir_all(&sub2).unwrap();
+    std::fs::write(sub1.join("same.md"), "# A\n\nOne.\n").unwrap();
+    std::fs::write(sub2.join("same.md"), "# B\n\nTwo.\n").unwrap();
+
+    let batch_out = std::process::Command::new(bin)
+        .args(["batch", dir.path().to_str().unwrap(), "--to", "epub", "--out", out.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(!batch_out.status.success());
+    let stderr = String::from_utf8_lossy(&batch_out.stderr);
+    assert!(stderr.contains("output path collision"), "{stderr}");
+
+    let info_out = std::process::Command::new(bin)
+        .args(["info", sub1.join("same.md").to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(!info_out.status.success());
+    let info_err = String::from_utf8_lossy(&info_out.stderr);
+    assert!(info_err.contains("Markdown"), "{info_err}");
+}

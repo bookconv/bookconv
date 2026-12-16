@@ -25,7 +25,7 @@ fn block(
             break;
         };
         format_hint = match &token {
-            Token::UnquotedUrl(url) => write_url(parser, start, &url, resolve, output),
+            Token::UnquotedUrl(url) => write_url(parser, start, url, resolve, output),
             Token::Function(function) if function.eq_ignore_ascii_case("url") => {
                 let quoted = parser.parse_nested_block(|body| {
                     Ok::<_, ParseError<'_, ()>>(body.expect_string_cloned()?)
@@ -52,7 +52,7 @@ fn block(
                 }
                 None
             }
-            Token::QuotedString(url) if import => write_url(parser, start, &url, resolve, output),
+            Token::QuotedString(url) if import => write_url(parser, start, url, resolve, output),
             Token::Function(_)
             | Token::CurlyBracketBlock
             | Token::ParenthesisBlock

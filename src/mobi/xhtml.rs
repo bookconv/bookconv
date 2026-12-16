@@ -101,7 +101,7 @@ fn parent_is(node: &Handle, tag: &str) -> bool {
     let hit = weak
         .as_ref()
         .and_then(|w| w.upgrade())
-        .map_or(false, |p| match &p.data {
+        .is_some_and(|p| match &p.data {
             NodeData::Element { name, .. } => &*name.local == tag,
             _ => false,
         });
@@ -401,7 +401,7 @@ fn tame_soup(html: &str) -> String {
 /// True for an image path this reader itself assigns: `images/imgNNNN.ext`.
 /// A book cannot use the internal attribute to point an image anywhere else.
 fn is_book_image(v: &str) -> bool {
-    v.strip_prefix("images/img").map_or(false, |rest| {
+    v.strip_prefix("images/img").is_some_and(|rest| {
         !rest.is_empty() && rest.chars().all(|c| c.is_ascii_alphanumeric() || c == '.') && !rest.contains("..")
     })
 }
@@ -761,6 +761,22 @@ pub(crate) fn serialize_body_with(
     out
 }
 
+pub fn wrap(title: &str, lang: &str, body: &str, css: Option<&str>) -> String {
+    let mut t = String::new();
+    push_escaped(&mut t, title, false);
+    let mut l = String::new();
+    push_escaped(&mut l, lang, true);
+    let link = match css {
+        Some(href) => format!("<link rel=\"stylesheet\" type=\"text/css\" href=\"{href}\"/>"),
+        None => String::new(),
+    };
+    format!(
+        "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<!DOCTYPE html>\n\
+<html xmlns=\"http://www.w3.org/1999/xhtml\" lang=\"{l}\">\n\
+<head><meta charset=\"utf-8\"/><title>{t}</title>{link}</head>\n<body>\n{body}\n</body>\n</html>\n"
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::body_xhtml;
@@ -785,20 +801,4 @@ mod tests {
         let styled = body_xhtml(r#"<i style="font-style:normal"><p>Plain verse</p></i>"#);
         assert!(styled.contains(r#"style="font-style:italic;font-style:normal""#), "{styled}");
     }
-}
-
-pub fn wrap(title: &str, lang: &str, body: &str, css: Option<&str>) -> String {
-    let mut t = String::new();
-    push_escaped(&mut t, title, false);
-    let mut l = String::new();
-    push_escaped(&mut l, lang, true);
-    let link = match css {
-        Some(href) => format!("<link rel=\"stylesheet\" type=\"text/css\" href=\"{href}\"/>"),
-        None => String::new(),
-    };
-    format!(
-        "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<!DOCTYPE html>\n\
-<html xmlns=\"http://www.w3.org/1999/xhtml\" lang=\"{l}\">\n\
-<head><meta charset=\"utf-8\"/><title>{t}</title>{link}</head>\n<body>\n{body}\n</body>\n</html>\n"
-    )
 }

@@ -86,8 +86,10 @@ fn kepub_spans_preserve_text_links_and_fixed_layout() {
     assert_eq!(chapter[..2], [0xff, 0xfe]);
     let text = String::from_utf16(
         &chapter[2..]
-            .chunks_exact(2)
-            .map(|chunk| u16::from_le_bytes(chunk.try_into().unwrap()))
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|&chunk| u16::from_le_bytes(chunk))
             .collect::<Vec<_>>(),
     )
     .unwrap();

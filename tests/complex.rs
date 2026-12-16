@@ -80,10 +80,10 @@ fn read_epub(path: &Path) -> (Vec<(String, String)>, String) {
 /// Every chapter parses as XML, no ID repeats within a chapter, and every
 /// link into the book has a target.
 fn assert_sound(pages: &[(String, String)]) {
-    let options = roxmltree::ParsingOptions { allow_dtd: true, ..Default::default() };
     let docs: Vec<(&str, roxmltree::Document)> = pages
         .iter()
         .map(|(name, content)| {
+            let options = roxmltree::ParsingOptions { allow_dtd: true, ..Default::default() };
             let doc = roxmltree::Document::parse_with_options(content, options)
                 .unwrap_or_else(|e| panic!("{name} is not well-formed: {e}\n{content}"));
             (name.as_str(), doc)
@@ -681,9 +681,12 @@ fn print_page_navigation_survives_markdown_and_back() {
             zip.by_name(member).unwrap().read_to_string(&mut xml).unwrap();
             xml
         };
-        let parsing = roxmltree::ParsingOptions { allow_dtd: true, ..Default::default() };
         let xml = read(&mut zip, "OEBPS/nav.xhtml");
-        let doc = roxmltree::Document::parse_with_options(&xml, parsing).unwrap();
+        let doc = roxmltree::Document::parse_with_options(
+            &xml,
+            roxmltree::ParsingOptions { allow_dtd: true, ..Default::default() },
+        )
+        .unwrap();
         let section = doc.descendants().find(|n| n.attribute((OPS, "type")) == Some("page-list")).unwrap();
         let pages: Vec<_> = section.descendants().filter(|n| n.has_tag_name("a"))
             .map(|link| (link.text().unwrap(), link.attribute("href").unwrap())).collect();
@@ -692,7 +695,11 @@ fn print_page_navigation_survives_markdown_and_back() {
         for (label, href) in pages {
             let (file, id) = href.split_once('#').unwrap();
             let chapter = read(&mut zip, &format!("OEBPS/{file}"));
-            let document = roxmltree::Document::parse_with_options(&chapter, parsing).unwrap();
+            let document = roxmltree::Document::parse_with_options(
+                &chapter,
+                roxmltree::ParsingOptions { allow_dtd: true, ..Default::default() },
+            )
+            .unwrap();
             let target = document.descendants().find(|n| n.attribute("id") == Some(id)).unwrap();
             match label {
                 "ii & more" => {
@@ -746,8 +753,11 @@ fn cfi_print_page_navigation_preserves_the_utf16_boundary() {
     convert_file(&markdown, &output, &Options::default()).unwrap();
 
     let chapter = &read_epub(&output).0[0].1;
-    let parsing = roxmltree::ParsingOptions { allow_dtd: true, ..Default::default() };
-    let document = roxmltree::Document::parse_with_options(chapter, parsing).unwrap();
+    let document = roxmltree::Document::parse_with_options(
+        chapter,
+        roxmltree::ParsingOptions { allow_dtd: true, ..Default::default() },
+    )
+    .unwrap();
     let a = document.descendants().find(|n| n.attribute("id") == Some("bookconv-page-1-")).unwrap();
     let b = document.descendants().find(|n| n.attribute("id") == Some("bookconv-page-2")).unwrap();
     assert_eq!(a.prev_sibling().and_then(|n| n.text()), Some("A😀&"));
@@ -760,7 +770,11 @@ fn cfi_print_page_navigation_preserves_the_utf16_boundary() {
     let mut zip = zip::ZipArchive::new(std::fs::File::open(&output).unwrap()).unwrap();
     let mut nav = String::new();
     zip.by_name("OEBPS/nav.xhtml").unwrap().read_to_string(&mut nav).unwrap();
-    let doc = roxmltree::Document::parse_with_options(&nav, parsing).unwrap();
+    let doc = roxmltree::Document::parse_with_options(
+        &nav,
+        roxmltree::ParsingOptions { allow_dtd: true, ..Default::default() },
+    )
+    .unwrap();
     let ops = "http://www.idpf.org/2007/ops";
     let pages: Vec<_> = doc.descendants().find(|n| n.attribute((ops, "type")) == Some("page-list"))
         .unwrap().descendants().filter(|n| n.has_tag_name("a"))

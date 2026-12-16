@@ -234,8 +234,8 @@ pub fn toc_order(entries: &[Entry]) -> Vec<(usize, usize)> {
             }
         }
     };
-    for i in 0..n {
-        let top = entries[i].tag(21, 0).is_none() && entries[i].tag(4, 0).unwrap_or(0) == 0;
+    for (i, entry) in entries.iter().enumerate() {
+        let top = entry.tag(21, 0).is_none() && entry.tag(4, 0).unwrap_or(0) == 0;
         if top {
             visit(i, &mut seen, &mut out);
         }
@@ -277,8 +277,8 @@ pub fn place_unlinked<P: Copy + Ord + Default>(
     // Children of each entry (and of the root, slot n), then a stable sort by position.
     let mut children: Vec<Vec<usize>> = vec![Vec::new(); n + 1];
     let mut open: Vec<usize> = Vec::new();
-    for k in 0..n {
-        open.truncate(order[k].1.min(open.len()));
+    for (k, &(_, depth)) in order.iter().enumerate() {
+        open.truncate(depth.min(open.len()));
         children[open.last().copied().unwrap_or(n)].push(k);
         open.push(k);
     }

@@ -90,7 +90,7 @@ fn dictionary_is_grouped_without_losing_entries() {
 fn old_palmdoc_converts_and_drm_samples_are_refused() {
     let Some(dir) = samples() else { return };
     let epub = convert(&dir.join("sample-textread.mobi"), &tmp("textread"));
-    assert!(Book::open(&epub).unwrap().spine.len() >= 1);
+    assert!(!Book::open(&epub).unwrap().spine.is_empty());
     let page = String::from_utf8(entry(&epub, "OEBPS/part0001.xhtml")).unwrap();
     assert!(page.contains("This is a sample for testing libmobi project."), "{page}");
     assert!(!page.contains("dc-metadata"), "OPF debris leaked into the page");

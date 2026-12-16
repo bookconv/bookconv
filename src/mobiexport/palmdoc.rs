@@ -3,7 +3,7 @@
 const WINDOW: usize = 2047;
 
 fn key(bytes: &[u8]) -> usize {
-    ((bytes[0] as usize * 31 ^ bytes[1] as usize) * 31 ^ bytes[2] as usize) & 0xfff
+    ((((bytes[0] as usize * 31) ^ bytes[1] as usize) * 31) ^ bytes[2] as usize) & 0xfff
 }
 
 pub(super) fn compress(bytes: &[u8]) -> Vec<u8> {

@@ -32,7 +32,7 @@ fn load(root: &Path, name: &str, budget: usize) -> Option<(Vec<u8>, &'static str
         return None;
     }
     let path = root.join(relative).canonicalize().ok()?;
-    if !path.starts_with(&root) {
+    if !path.starts_with(root) {
         return None;
     }
     let metadata = std::fs::metadata(&path).ok()?;

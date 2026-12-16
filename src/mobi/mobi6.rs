@@ -20,7 +20,8 @@ const CSS: &str = "body{line-height:1.4;margin:1em}img{max-width:100%;height:aut
 /// page break itself. Move such anchors to the top of the following page so
 /// links and contents entries open where the reader expects.
 fn move_trailing_anchors(bodies: &mut [String]) {
-    let token_re = Regex::new(r"<[^>]+>|[^<]+").unwrap();
+    static TOKEN_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"<[^>]+>|[^<]+").unwrap());
+    let token_re = &*TOKEN_RE;
     for i in 0..bodies.len().saturating_sub(1) {
         let body = &bodies[i];
         // Only the tail matters; start it on a tag so no tag is cut in half.
@@ -177,8 +178,12 @@ pub(super) fn build(c: &Container, h: &Header) -> Result<Publication> {
 
     // Every position something links to gets an anchor. `filepos` is only an
     // attribute inside a tag; the same letters in the book's prose are left alone.
-    let tag_bytes_re = bytes::Regex::new(r"<[^<>]*>").unwrap();
-    let filepos_re = bytes::Regex::new(r#"(?i)\bfilepos\s*=\s*["']?(\d+)["']?"#).unwrap();
+    static TAG_BYTES_RE: LazyLock<bytes::Regex> =
+        LazyLock::new(|| bytes::Regex::new(r"<[^<>]*>").unwrap());
+    static FILEPOS_RE: LazyLock<bytes::Regex> =
+        LazyLock::new(|| bytes::Regex::new(r#"(?i)\bfilepos\s*=\s*["']?(\d+)["']?"#).unwrap());
+    let tag_bytes_re = &*TAG_BYTES_RE;
+    let filepos_re = &*FILEPOS_RE;
     let mut targets: BTreeSet<usize> = toc_raw.iter().map(|t| t.1).collect();
     for tag in tag_bytes_re.find_iter(&raw) {
         for m in filepos_re.captures_iter(tag.as_bytes()) {
@@ -220,8 +225,10 @@ pub(super) fn build(c: &Container, h: &Header) -> Result<Publication> {
     marked.extend_from_slice(&raw[last..]);
     // In a tag that has `filepos`, that is the link: any `href` beside it is a
     // leftover file name, and the parser would keep whichever comes first.
-    let stale_href_re =
-        bytes::Regex::new(r#"(?i)\shref\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)"#).unwrap();
+    static STALE_HREF_RE: LazyLock<bytes::Regex> = LazyLock::new(|| {
+        bytes::Regex::new(r#"(?i)\shref\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)"#).unwrap()
+    });
+    let stale_href_re = &*STALE_HREF_RE;
     let marked = tag_bytes_re.replace_all(&marked, |t: &bytes::Captures| {
         let tag = &t[0];
         if !filepos_re.is_match(tag) {
@@ -240,15 +247,27 @@ pub(super) fn build(c: &Container, h: &Header) -> Result<Publication> {
     });
 
     let res = resources(c, first_resource(c, h, None), h.exth_u32(201));
-    let hires_re = Regex::new(r#"(?i)\s(?:hi|lo|low)recindex\s*=\s*["']?\d+["']?"#).unwrap();
-    let recindex_re = Regex::new(r#"(?i)\brecindex\s*=\s*["']?(\d+)["']?"#).unwrap();
-    let img_tag_re = Regex::new(r"(?i)<img\b[^<>]*>").unwrap();
-    let forged_re = Regex::new(&format!(
-        r#"(?i)\s{IMAGE_ATTR}\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)"#
-    ))
-    .unwrap();
-    let tag_re = Regex::new(r"<[^>]*>").unwrap();
-    let break_re = bytes::Regex::new(r"(?i)<\s*/?\s*mbp:pagebreak[^>]*>").unwrap();
+    static HIRES_RE: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r#"(?i)\s(?:hi|lo|low)recindex\s*=\s*["']?\d+["']?"#).unwrap());
+    static RECINDEX_RE: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r#"(?i)\brecindex\s*=\s*["']?(\d+)["']?"#).unwrap());
+    static IMG_TAG_RE: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"(?i)<img\b[^<>]*>").unwrap());
+    static FORGED_RE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(&format!(
+            r#"(?i)\s{IMAGE_ATTR}\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)"#
+        ))
+        .unwrap()
+    });
+    static TAG_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"<[^>]*>").unwrap());
+    static BREAK_RE: LazyLock<bytes::Regex> =
+        LazyLock::new(|| bytes::Regex::new(r"(?i)<\s*/?\s*mbp:pagebreak[^>]*>").unwrap());
+    let hires_re = &*HIRES_RE;
+    let recindex_re = &*RECINDEX_RE;
+    let img_tag_re = &*IMG_TAG_RE;
+    let forged_re = &*FORGED_RE;
+    let tag_re = &*TAG_RE;
+    let break_re = &*BREAK_RE;
 
     // Split into pages at page breaks; pages with nothing visible join the next one.
     let mut bodies: Vec<String> = Vec::new();
@@ -315,7 +334,8 @@ pub(super) fn build(c: &Container, h: &Header) -> Result<Publication> {
     // not only the anchors this reader inserted: a book may link to its own
     // `<a name>` on another page. A repeated id keeps its first occurrence.
     let part_name = |i: usize| format!("part{:04}.xhtml", i + 1);
-    let id_re = Regex::new(r#"\sid="([^"]*)""#).unwrap();
+    static ID_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"\sid="([^"]*)""#).unwrap());
+    let id_re = &*ID_RE;
     let mut home: HashMap<String, usize> = HashMap::new();
     for (i, b) in bodies.iter_mut().enumerate() {
         let mut seen: HashSet<String> = HashSet::new();
@@ -331,7 +351,9 @@ pub(super) fn build(c: &Container, h: &Header) -> Result<Publication> {
             *b = text;
         }
     }
-    let href_re = Regex::new(r##"\shref="#([^"]*)""##).unwrap();
+    static HREF_RE: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r##"\shref="#([^"]*)""##).unwrap());
+    let href_re = &*HREF_RE;
     let parts: Vec<Part> = bodies
         .iter()
         .enumerate()

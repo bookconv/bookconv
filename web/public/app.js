@@ -328,11 +328,9 @@ function addFiles(files, folders = []) {
   for (const folder of folders) {
     const name = folder.name || "the folder";
     let twins = 0;
-    let taken = 0;
     for (const file of folder.files) {
       const outcome = take(file, KIND_BY_EXT[extensionOf(file.name)]);
       if (outcome === "twin") twins += 1;
-      else if (outcome === "added") taken += 1;
     }
     const other = folder.unsupported;
     if (other) {
@@ -574,7 +572,7 @@ async function readInfo(row) {
     const fields = Array.isArray(info.fields)
       ? info.fields.filter((f) => f && typeof f.label === "string" && typeof f.value === "string")
       : [];
-    row.info = { fields, targets, format: String(info.format ?? row.kind) };
+    row.info = { fields, targets };
     if (!targets.includes(row.target)) row.target = targets[0] ?? null;
     const drm = fields.find((f) => f.label.toLowerCase() === "drm");
     row.status = drm && /^yes\b/i.test(drm.value) ? "blocked" : targets.length ? "ready" : "blocked";

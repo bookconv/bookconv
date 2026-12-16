@@ -1225,7 +1225,7 @@ fn alignment(node: Node<'_, '_>) -> Option<&'static str> {
                     .eq_ignore_ascii_case("text-align")
                     .then_some(value.trim())
             })
-            .last()
+            .next_back()
     });
     match style.or_else(|| node.attribute("align"))? {
         "left" | "start" => Some("left"),

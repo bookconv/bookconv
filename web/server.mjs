@@ -41,7 +41,7 @@ const MAX_NAME_CHARS = 1000;
 const MAX_SUMMARY_CHARS = 300;
 // Markdown with images is zipped in memory, so its total size is bounded.
 const MAX_ZIP_BYTES = 1024 * 1024 * 1024;
-const QUERY_KEYS = ["name", "to", "title", "author", "lang"];
+const QUERY_KEYS = ["name", "to", "title", "author", "lang", "omitImageDescriptions"];
 const LOCAL_IMAGES_MESSAGE =
   "This Markdown file refers to image files on this computer. The web app converts the text only; " +
   "use the bookconv command line to include local images.";
@@ -233,37 +233,48 @@ function receiveBody(req, dest) {
   return new Promise((resolve, reject) => {
     const out = createWriteStream(dest, { flags: "wx", mode: 0o600 });
     let bytes = 0;
-    let settled = false;
-    const finish = (err) => {
-      if (settled) return;
-      settled = true;
+    let done = false;
+    let finishing = false;
+    const detachReq = () => {
       req.off("data", onData);
       req.off("end", onEnd);
       req.off("close", onClose);
       req.off("error", onError);
-      if (err) {
-        req.pause();
-        if (out.closed) reject(err);
-        else {
-          out.once("close", () => reject(err));
-          out.destroy();
-        }
-      } else {
-        out.end(() => resolve(bytes));
+    };
+    const fail = (err) => {
+      if (done) return;
+      done = true;
+      detachReq();
+      req.pause();
+      if (out.closed) reject(err);
+      else {
+        out.once("close", () => reject(err));
+        out.destroy();
       }
+    };
+    const succeed = () => {
+      if (done || finishing) return;
+      finishing = true;
+      detachReq();
+      out.end(() => {
+        if (!done) {
+          done = true;
+          resolve(bytes);
+        }
+      });
     };
     const onData = (chunk) => {
       bytes += chunk.length;
-      if (bytes > MAX_BODY_BYTES) return finish(tooLarge());
+      if (bytes > MAX_BODY_BYTES) return fail(tooLarge());
       if (!out.write(chunk)) {
         req.pause();
-        out.once("drain", () => !settled && req.resume());
+        out.once("drain", () => !done && !finishing && req.resume());
       }
     };
-    const onEnd = () => finish();
-    const onClose = () => finish(req.complete ? undefined : new ClientAbort("client went away"));
-    const onError = () => finish(new ClientAbort("client went away"));
-    out.on("error", (e) => finish(e));
+    const onEnd = () => succeed();
+    const onClose = () => (req.complete ? succeed() : fail(new ClientAbort("client went away")));
+    const onError = () => fail(new ClientAbort("client went away"));
+    out.on("error", (e) => fail(e));
     req.on("data", onData);
     req.on("end", onEnd);
     req.on("close", onClose);
@@ -384,8 +395,11 @@ function execBinary(args, { dir, signal, timeout = EXEC_TIMEOUT_MS } = {}) {
 function binaryFailure(result, replacements, dir, uploadName) {
   const { error, stderr } = result;
   if (error.name === "AbortError" || error.code === "ABORT_ERR") return new ClientAbort("client went away");
-  if (error.killed || error.signal) {
+  if (error.killed) {
     return new HttpError(504, `Conversion timed out after ${Math.round(EXEC_TIMEOUT_MS / 1000)} seconds.`);
+  }
+  if (error.signal) {
+    return new HttpError(500, "Conversion failed unexpectedly.");
   }
   if (typeof error.code !== "number") {
     return new HttpError(500, "The bookconv program could not be started.");
@@ -399,7 +413,7 @@ function binaryFailure(result, replacements, dir, uploadName) {
     }
   }
   // Kindle to Markdown goes through a scratch EPUB named by the binary; show the upload's name instead.
-  msg = msg.replace(/\bbookconv-\d+-\d+\.epub\b/g, uploadName);
+  msg = msg.replace(/\bbookconv-[A-Za-z0-9._-]+\.epub\b/g, uploadName);
   msg = msg.replace(/\s*\n\s*/g, " ").trim();
   if (msg.length > 1000) msg = msg.slice(0, 1000) + "…";
   // Last line of defence: if any trace of a server path survived, say nothing specific.
@@ -593,7 +607,7 @@ function parseUpload(query) {
     );
   }
   const base = safeBaseName(name);
-  return { name, ext, format, base, safeName: `${base}.${ext}` };
+  return { name, format, base, safeName: `${base}.${ext}` };
 }
 
 function textOption(query, key, label) {

@@ -149,9 +149,10 @@ describe("Markdown never pulls image files from this computer into the EPUB", ()
     assert.ok(chapter.includes(`<img src="file://${secretPng}"`), chapter);
   });
 
-  test("raw HTML <img> tags are passed through as text, not embedded", async () => {
-    const { chapter } = await textOnly(`# T\n\n<img src="${secretPng}">\n\n<p><img src='../../x.png'/></p>\n`, "html img");
-    assert.ok(chapter.includes(secretPng), chapter);
+  test("raw HTML <img> tags pointing to local files are refused, missing ones stay text", async () => {
+    await refused(`# T\n\n<img src="${secretPng}">\n`, "html img local");
+    const { chapter } = await textOnly("# T\n\n<p><img src='../../x.png'/></p>\n", "html img missing");
+    assert.ok(chapter.includes("../../x.png"), chapter);
   });
 
   test("a long or misleading list of missing images cannot break the summary header", async () => {

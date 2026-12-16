@@ -479,10 +479,20 @@ fn normalize_legacy_markup(
             let from = style.range_value().start;
             edits.push((from..from, css));
         } else {
-            let after_name = node.range().start + 1 + tag.len();
+            let after_name = tag_name_end(node.document().input_text(), node.range().start);
             edits.push((after_name..after_name, format!(" style=\"{css}\"")));
         }
     }
+}
+
+fn tag_name_end(source: &str, open_angle: usize) -> usize {
+    let start = open_angle.saturating_add(1).min(source.len());
+    let rest = &source.as_bytes()[start..];
+    let len = rest
+        .iter()
+        .position(|&b| b.is_ascii_whitespace() || b == b'/' || b == b'>')
+        .unwrap_or(0);
+    start + len
 }
 
 #[cfg(test)]
@@ -535,6 +545,14 @@ mod tests {
         let xhtml = normalize_document(document, "Test");
         assert!(xhtml.contains(r#"<meta charset="utf-8"/>"#));
         assert!(!xhtml.contains("http-equiv"));
+    }
+
+    #[test]
+    fn prefixed_legacy_table_inserts_style_after_qualified_name() {
+        let doc = r#"<html xmlns="http://www.w3.org/1999/xhtml"><head><title>T</title></head><body><img src="a.png"/><h:table xmlns:h="http://www.w3.org/1999/xhtml" cellspacing="0"><h:tr><h:td>A</h:td></h:tr></h:table></body></html>"#;
+        let out = normalize_document(doc, "T");
+        assert!(out.contains(r#"<h:table style="border-spacing:0px;""#), "{out}");
+        assert!(roxmltree::Document::parse(&out).is_ok(), "{out}");
     }
 
     #[test]
@@ -671,12 +689,13 @@ pub(super) fn build(c: &Container, main: &Header, h: &Header) -> Result<Publicat
     let part_name = |i: usize| format!("part{:04}.xhtml", i + 1);
 
     // Every id attribute in each part, by the position where it ends.
-    let anchor_re =
-        bytes::Regex::new(r#"<[^<>]*\sid\s*=\s*["']([^"']*)["']"#).unwrap();
+    static ANCHOR_RE: std::sync::LazyLock<bytes::Regex> = std::sync::LazyLock::new(|| {
+        bytes::Regex::new(r#"<[^<>]*\sid\s*=\s*["']([^"']*)["']"#).unwrap()
+    });
     let anchors: Vec<Vec<(usize, String)>> = parts
         .iter()
         .map(|p| {
-            anchor_re
+            ANCHOR_RE
                 .captures_iter(p)
                 .map(|m| {
                     (
@@ -715,8 +734,10 @@ pub(super) fn build(c: &Container, main: &Header, h: &Header) -> Result<Publicat
     let res = kf8_resources(c, main, h);
 
     let b32 = |s: &str| usize::from_str_radix(s, 32).unwrap_or(usize::MAX);
-    let flow_re = Regex::new(r#"kindle:flow:([0-9A-Va-v]+)(?:\?mime=([^"')\s?&;]*)[^"')\s]*)?"#)
-        .unwrap();
+    static FLOW_RE: std::sync::LazyLock<Regex> = std::sync::LazyLock::new(|| {
+        Regex::new(r#"kindle:flow:([0-9A-Va-v]+)(?:\?mime=([^"')\s?&;]*)[^"')\s]*)?"#).unwrap()
+    });
+    let flow_re = &*FLOW_RE;
 
     // Decide each extra flow's file name from how it is referenced, else from its content.
     let mut flow_ext: Vec<Option<&'static str>> = vec![None; flows.len()];
@@ -813,20 +834,30 @@ pub(super) fn build(c: &Container, main: &Header, h: &Header) -> Result<Publicat
         Some(format!("flow{i:04}.{ext}"))
     };
 
-    let pos_re = Regex::new(r"kindle:pos:fid:([0-9A-Va-v]+):off:([0-9A-Va-v]+)").unwrap();
-    let embed_re =
-        Regex::new(r#"kindle:embed:([0-9A-Va-v]+)(?:\?mime=[^"')\s]*)?"#).unwrap();
+    static POS_RE: std::sync::LazyLock<Regex> = std::sync::LazyLock::new(|| {
+        Regex::new(r"kindle:pos:fid:([0-9A-Va-v]+):off:([0-9A-Va-v]+)").unwrap()
+    });
+    static EMBED_RE: std::sync::LazyLock<Regex> = std::sync::LazyLock::new(|| {
+        Regex::new(r#"kindle:embed:([0-9A-Va-v]+)(?:\?mime=[^"')\s]*)?"#).unwrap()
+    });
     // A <meta> with only a content attribute is invalid and carries nothing.
-    let bare_meta_re = Regex::new(r#"<meta\s+content=(?:"[^"]*"|'[^']*')\s*/?>"#).unwrap();
-    let aid_re = Regex::new(r#"\s+(?:aid|cid)=(?:"[^"]*"|'[^']*')"#).unwrap();
+    static BARE_META_RE: std::sync::LazyLock<Regex> = std::sync::LazyLock::new(|| {
+        Regex::new(r#"<meta\s+content=(?:"[^"]*"|'[^']*')\s*/?>"#).unwrap()
+    });
+    static AID_RE: std::sync::LazyLock<Regex> = std::sync::LazyLock::new(|| {
+        Regex::new(r#"\s+(?:aid|cid)=(?:"[^"]*"|'[^']*')"#).unwrap()
+    });
     // An image whose resource could not be found has no valid form; drop the tag.
     // (normalize_document handles the rest of each page's head.)
-    let empty_img_re = Regex::new(r#"<img\b(?:[^>"']|"[^"]*"|'[^']*')*?\ssrc=""(?:[^>"']|"[^"]*"|'[^']*')*>"#).unwrap();
-    let normalize_shell = |t: &str| -> String { empty_img_re.replace_all(t, "").into_owned() };
+    static EMPTY_IMG_RE: std::sync::LazyLock<Regex> = std::sync::LazyLock::new(|| {
+        Regex::new(r#"<img\b(?:[^>"']|"[^"]*"|'[^']*')*?\ssrc=""(?:[^>"']|"[^"]*"|'[^']*')*>"#)
+            .unwrap()
+    });
+    let normalize_shell = |t: &str| -> String { EMPTY_IMG_RE.replace_all(t, "").into_owned() };
 
     let rewrite = |text: &str, strip_aid: bool| -> String {
-        let t = pos_re.replace_all(text, |m: &Captures| resolve(b32(&m[1]), b32(&m[2])));
-        let t = embed_re.replace_all(&t, |m: &Captures| {
+        let t = POS_RE.replace_all(text, |m: &Captures| resolve(b32(&m[1]), b32(&m[2])));
+        let t = EMBED_RE.replace_all(&t, |m: &Captures| {
             b32(&m[1])
                 .checked_sub(1)
                 .and_then(|i| res.names.get(i).cloned().flatten())
@@ -834,8 +865,8 @@ pub(super) fn build(c: &Container, main: &Header, h: &Header) -> Result<Publicat
         });
         let t = flow_re.replace_all(&t, |m: &Captures| flow_name(b32(&m[1])).unwrap_or_default());
         if strip_aid {
-            let t = aid_re.replace_all(&t, "");
-            normalize_shell(&bare_meta_re.replace_all(&t, ""))
+            let t = AID_RE.replace_all(&t, "");
+            normalize_shell(&BARE_META_RE.replace_all(&t, ""))
         } else {
             t.into_owned()
         }
@@ -857,7 +888,10 @@ pub(super) fn build(c: &Container, main: &Header, h: &Header) -> Result<Publicat
                 .then_some((name, raster))
         })
         .collect();
-    let svg_src = Regex::new(r#"(?i)(<img\b[^>]*?\ssrc\s*=\s*["'])(flow\d+\.svg)(["'])"#).unwrap();
+    static SVG_SRC: std::sync::LazyLock<Regex> = std::sync::LazyLock::new(|| {
+        Regex::new(r#"(?i)(<img\b[^>]*?\ssrc\s*=\s*["'])(flow\d+\.svg)(["'])"#).unwrap()
+    });
+    let svg_src = &*SVG_SRC;
     let out_parts: Vec<Part> = decoded_parts
         .iter()
         .enumerate()
@@ -921,10 +955,8 @@ pub(super) fn build(c: &Container, main: &Header, h: &Header) -> Result<Publicat
                     None if depth > 0 && trail.len() >= depth => trail[depth - 1].clone(),
                     None => continue,
                 };
+                let depth = depth.min(trail.len());
                 trail.truncate(depth);
-                while trail.len() < depth {
-                    trail.push(href.clone());
-                }
                 trail.push(href.clone());
                 toc.push(TocEntry {
                     label,

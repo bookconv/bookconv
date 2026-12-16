@@ -81,7 +81,7 @@ impl Container {
 
     /// True for plain PalmDoc text files, which have no MOBI header at all.
     fn is_plain_text(&self) -> bool {
-        self.record(0).map_or(false, |r| r.get(16..20) != Some(b"MOBI"))
+        self.record(0).is_ok_and(|r| r.get(16..20) != Some(b"MOBI"))
             && &self.data[60..68] == b"TEXtREAd"
     }
 
@@ -504,8 +504,8 @@ pub(crate) fn kf8_resources(c: &Container, main: &Header, h: &Header) -> Resourc
         ranges.iter().any(|&(first, end)| {
             i >= first
                 && i < end.min(c.count())
-                && (first..=i).all(|k| c.record(k).map_or(false, |r| !r.starts_with(b"BOUNDARY")))
-        }) && c.record(i).map_or(false, |r| sniff(r).is_some())
+                && (first..=i).all(|k| c.record(k).is_ok_and(|r| !r.starts_with(b"BOUNDARY")))
+        }) && c.record(i).is_ok_and(|r| sniff(r).is_some())
     };
     let cover = cover_offset.and_then(|o| {
         [own.saturating_add(o), shared.saturating_add(o)].into_iter().find(|&i| listed(i))
@@ -750,7 +750,7 @@ pub(crate) fn first_resource(c: &Container, main: &Header, kf8: Option<&Header>)
         return shared_start;
     }
     let looks_right = |i: usize| -> bool {
-        c.record(i).map_or(false, |r| {
+        c.record(i).is_ok_and(|r| {
             sniff(r).is_some()
                 || [&b"FONT"[..], b"RESC", b"FLIS", b"FCIS", b"DATP", b"SRCS", b"CMET"]
                     .iter()
@@ -987,6 +987,6 @@ mod resource_tests {
     fn unknown_media_payloads_are_skipped() {
         assert!(media(&media_record(b"VIDE", b"not a known container"), 1).is_none());
         assert!(media(b"VIDE", 1).is_none()); // truncated header
-        assert!(media(&media_record(b"VIDE", b"")[..8].to_vec(), 1).is_none());
+        assert!(media(&media_record(b"VIDE", b"")[..8], 1).is_none());
     }
 }

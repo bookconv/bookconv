@@ -4,6 +4,7 @@ version = "0.1.0"
 edition = "2021"
 description = "Fast native ebook conversion CLI"
 license = "MIT"
+exclude = ["/bench", "/corpus", "/docs", "/scripts", "/web"]
 
 [dependencies]
 anyhow = "1"
@@ -16,7 +17,7 @@ percent-encoding = "2"
 pulldown-cmark = { version = "0.12", default-features = false, features = ["html"] }
 rayon = "1"
 regex = "1"
-roxmltree = "0.20"
+roxmltree = "0.21"
 zip = { version = "2", default-features = false, features = ["deflate"] }
 base64 = "0.22"
 encoding_rs = "0.8"

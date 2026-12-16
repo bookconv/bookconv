@@ -391,7 +391,7 @@ pub(crate) fn export(input: &Path, output: &Path) -> Result<String> {
         .unwrap_or("")
         .split_ascii_whitespace()
         .collect();
-    for pair in declarations.chunks_exact(2) {
+    for pair in declarations.as_chunks::<2>().0 {
         if let Some(prefix) = pair[0].strip_suffix(':') {
             if pair[1] == RENDITION {
                 rendition.insert(prefix);

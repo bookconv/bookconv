@@ -338,7 +338,7 @@ fn multiscripts<'a, 'i: 'a>(
             left = true;
             continue;
         }
-        let sup = rest.next_if(|node| name(*node) != "mprescripts" && name(*node) != "");
+        let sup = rest.next_if(|node| name(*node) != "mprescripts" && !name(*node).is_empty());
         let sub = (name(sub) != "none").then_some(sub);
         let sup = sup.filter(|node| name(*node) != "none");
         let tag = match (left, sub.is_some(), sup.is_some()) {

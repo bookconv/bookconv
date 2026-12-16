@@ -198,6 +198,15 @@ fn info(file: &Path) -> Result<()> {
         println!("Size:        {:.1} KB", size as f64 / 1024.0);
         return Ok(());
     }
+    let format = Format::from_path(file).with_context(|| {
+        format!(
+            "unsupported input type: {} (supported: .epub, .kepub.epub, .txt, .docx, .fb2, .fb2.zip, .html, .htmlz, .cbz, .mobi, .azw, .azw3, .prc)",
+            file.display()
+        )
+    })?;
+    if format == Format::Markdown {
+        bail!("info is not supported for Markdown files");
+    }
     let book = Book::open(file)?;
     let size = std::fs::metadata(file).map(|m| m.len()).unwrap_or(0);
     let dash = || "-".to_string();
@@ -230,10 +239,12 @@ fn collect(dir: &Path, want: &[Format], found: &mut Vec<PathBuf>) -> Result<()> 
     for entry in
         std::fs::read_dir(dir).with_context(|| format!("cannot read folder {}", dir.display()))?
     {
-        let path = entry?.path();
-        if path.is_dir() {
+        let entry = entry?;
+        let file_type = entry.file_type()?;
+        let path = entry.path();
+        if file_type.is_dir() {
             collect(&path, want, found)?;
-        } else if Format::from_path(&path).map_or(false, |f| want.contains(&f)) {
+        } else if !file_type.is_symlink() && Format::from_path(&path).is_some_and(|f| want.contains(&f)) {
             found.push(path);
         }
     }
@@ -286,49 +297,70 @@ fn batch(
         std::fs::create_dir_all(o).with_context(|| format!("cannot create {}", o.display()))?;
     }
 
+    let mut jobs = Vec::with_capacity(files.len());
+    let mut seen_outputs: std::collections::HashMap<PathBuf, &Path> =
+        std::collections::HashMap::with_capacity(files.len());
+    for input in &files {
+        let name = input.with_extension(target);
+        let output = match out {
+            Some(o) => o.join(name.file_name().unwrap_or_default()),
+            None => name,
+        };
+        if let Some(first) = seen_outputs.insert(output.clone(), input.as_path()) {
+            bail!(
+                "output path collision: both {} and {} map to {}",
+                first.display(),
+                input.display(),
+                output.display()
+            );
+        }
+        jobs.push((input.as_path(), output));
+    }
+
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum BatchOutcome {
+        Converted,
+        Skipped,
+        Failed,
+    }
+
     let start = Instant::now();
     let opts = Options::default();
-    // 0 = converted, 1 = skipped, 2 = failed
-    let results: Vec<u8> = files
+    let results: Vec<BatchOutcome> = jobs
         .par_iter()
-        .map(|input| {
-            let name = input.with_extension(target);
-            let output = match out {
-                Some(o) => o.join(name.file_name().unwrap_or_default()),
-                None => name,
-            };
+        .map(|(input, output)| {
             if output.exists() && !force {
                 println!("skip  {} (output exists; use --force)", input.display());
-                return 1;
+                return BatchOutcome::Skipped;
             }
             let result = if omit_image_descriptions {
-                plain::export(input, &output, plain::ImageDescriptions::Omit)
+                plain::export(input, output, plain::ImageDescriptions::Omit)
             } else {
-                convert_file(input, &output, &opts)
+                convert_file(input, output, &opts)
             };
             match result {
                 Ok(summary) => {
                     println!("ok    {} ({})", input.display(), summary);
-                    0
+                    BatchOutcome::Converted
                 }
                 Err(e) => {
                     eprintln!("FAIL  {}: {e:#}", input.display());
-                    2
+                    BatchOutcome::Failed
                 }
             }
         })
         .collect();
 
-    let count = |v: u8| results.iter().filter(|&&r| r == v).count();
+    let count = |v: BatchOutcome| results.iter().filter(|&&r| r == v).count();
     println!(
         "\n{} converted, {} skipped, {} failed in {:.2?}",
-        count(0),
-        count(1),
-        count(2),
+        count(BatchOutcome::Converted),
+        count(BatchOutcome::Skipped),
+        count(BatchOutcome::Failed),
         start.elapsed()
     );
-    if count(2) > 0 {
-        bail!("{} file(s) could not be converted", count(2));
+    if count(BatchOutcome::Failed) > 0 {
+        bail!("{} file(s) could not be converted", count(BatchOutcome::Failed));
     }
     Ok(())
 }
