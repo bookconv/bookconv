@@ -13,7 +13,7 @@ use crate::util::{raster_type, xml_escape};
 use anyhow::{ensure, Context, Result};
 use base64::prelude::{Engine, BASE64_STANDARD};
 use html5ever::tendril::TendrilSink;
-use html5ever::{parse_document, Attribute, ParseOpts};
+use html5ever::{namespace_url, ns, parse_document, Attribute, ParseOpts};
 use markup5ever_rcdom::{Handle, NodeData, RcDom};
 use percent_encoding::{percent_decode_str, utf8_percent_encode, AsciiSet, CONTROLS};
 use source::{decode_html, extension, is_html, location, resolve, Source};
@@ -40,6 +40,33 @@ fn tag(node: &Handle) -> &str {
         NodeData::Element { name, .. } if name.ns.as_ref() == XHTML => &name.local,
         _ => "",
     }
+}
+
+/// Whether this is a MathML equation. Anything in it that is not plain MathML,
+/// such as HTML annotations, links and event handlers, is removed.
+fn keep_equation(node: &Handle) -> bool {
+    let mathml = |node: &Handle| match &node.data {
+        NodeData::Element { name, .. } if name.ns == ns!(mathml) => Some(name.local.to_string()),
+        _ => None,
+    };
+    if mathml(node).as_deref() != Some("math") {
+        return false;
+    }
+    let mut stack = vec![node.clone()];
+    while let Some(node) = stack.pop() {
+        if let NodeData::Element { attrs, .. } = &node.data {
+            attrs.borrow_mut().retain(|attr| {
+                let name = attr.name.local.as_ref();
+                attr.name.ns == ns!() && !matches!(name, "href" | "src" | "altimg" | "actiontype") && !name.starts_with("on")
+            });
+        }
+        node.children.borrow_mut().retain(|child| {
+            matches!(child.data, NodeData::Text { .. })
+                || mathml(child).is_some_and(|name| !matches!(name.as_str(), "annotation" | "annotation-xml"))
+        });
+        stack.extend(node.children.borrow().iter().cloned());
+    }
+    true
 }
 
 fn html_children(node: &Handle) -> impl DoubleEndedIterator<Item = Handle> {
@@ -168,6 +195,9 @@ impl Page {
         for node in std::iter::once(body.clone()).chain(walk(&body)) {
             node.children.borrow_mut().retain(|item| {
                 if !matches!(item.data, NodeData::Element { .. }) || !tag(item).is_empty() {
+                    return true;
+                }
+                if keep_equation(item) {
                     return true;
                 }
                 if vector::is_inline_svg(item) {
@@ -516,7 +546,7 @@ fn valid_attribute(element: &str, attribute: &str) -> bool {
         "face" | "size" | "color" => element == "font",
         "border" | "cellpadding" | "cellspacing" => element == "table",
         "id" | "class" | "style" | "title" | "lang" | "dir" | "role" | "aria-label"
-        | "aria-hidden" | "aria-labelledby" | "aria-describedby" => true,
+        | "aria-hidden" | "aria-labelledby" | "aria-describedby" | "epub:type" => true,
         _ => false,
     }
 }
@@ -619,7 +649,8 @@ fn render_page(
             .filter(|lang| !lang.is_empty())
             .unwrap_or_else(|| language.to_owned()),
     );
-    Ok(format!("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE html>\n<html xmlns=\"{XHTML}\" lang=\"{lang}\" xml:lang=\"{lang}\"><head><meta charset=\"utf-8\"/><title>{title}</title>{links}</head><body{body_attributes}>{body}</body></html>"))
+    let epub = if body.contains(" epub:type=") { " xmlns:epub=\"http://www.idpf.org/2007/ops\"" } else { "" };
+    Ok(format!("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE html>\n<html xmlns=\"{XHTML}\"{epub} lang=\"{lang}\" xml:lang=\"{lang}\"><head><meta charset=\"utf-8\"/><title>{title}</title>{links}</head><body{body_attributes}>{body}</body></html>"))
 }
 
 fn replace_missing_images(body: &Handle) {

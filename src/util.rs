@@ -37,6 +37,11 @@ pub(crate) fn page_progression(value: &str) -> Option<&'static str> {
     }
 }
 
+/// The primary part of a language tag: `en` for `en-GB`.
+pub(crate) fn primary_language(tag: &str) -> String {
+    tag.split(['-', '_']).next().unwrap_or("").trim().to_ascii_lowercase()
+}
+
 pub(crate) fn text_direction(value: &str) -> Option<&'static str> {
     let value = value.trim();
     ["ltr", "rtl", "auto"]

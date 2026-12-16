@@ -6,7 +6,7 @@
 
 use crate::epub::{parse_xml, Book};
 use crate::mdexport::{Prep, Styles};
-use crate::util::{readable_xhtml, resolve, text_direction};
+use crate::util::{primary_language, readable_xhtml, resolve, text_direction};
 use crate::{convert_file, Format};
 use anyhow::{Context, Result};
 use regex::Regex;
@@ -145,11 +145,6 @@ fn is_a(node: Node<'_, '_>, types: &[&str], roles: &[&str]) -> bool {
     has(node.attribute((OPS, "type")), types) || has(node.attribute("role"), roles)
 }
 
-/// The primary part of a language tag: `en` for `en-GB`.
-fn primary(language: &str) -> String {
-    language.split(['-', '_']).next().unwrap_or("").trim().to_ascii_lowercase()
-}
-
 /// What applies to the text at one point of a chapter.
 #[derive(Clone, Copy, Default, PartialEq)]
 struct Formatting<'a> {
@@ -198,7 +193,7 @@ impl Reader<'_> {
                     self.inventory.add(kind, word.as_ref());
                 }
             }
-            if let Some(language) = context.language.map(primary) {
+            if let Some(language) = context.language.map(primary_language) {
                 if !language.is_empty() && language != "und" && language != self.book_language {
                     self.inventory.add("Words marked as another language", format!("{word} ({language})"));
                 }
@@ -259,7 +254,11 @@ impl Reader<'_> {
                     self.inventory.add("Table cells", text);
                 }
             }
-            "li" | "dt" | "dd" => self.inventory.add("List items", content(node)),
+            "li" | "dt" | "dd" => {
+                let own = node.children().filter(|child| !matches!(child.tag_name().name(), "ul" | "ol" | "dl"));
+                let text: String = own.map(|child| child.text().filter(|_| child.is_text()).map_or_else(|| raw_content(child), str::to_owned)).collect();
+                self.inventory.add("List items", condensed(&text));
+            }
             "math" if node.tag_name().namespace() == Some(MATHML) => self.inventory.add("Equations", ""),
             "rt" => {
                 let text = content(node);
@@ -377,7 +376,7 @@ pub fn inventory(path: &Path) -> Result<Inventory> {
         .and_then(|node| node.attribute("href"))
         .map(|href| resolve(&book.package_path, href));
     let files = book.archive.file_names().map(|name| (name.to_owned(), true)).collect();
-    let book_language = primary(book.language.as_deref().unwrap_or(""));
+    let book_language = primary_language(book.language.as_deref().unwrap_or(""));
     let prep = Prep::new();
     let mut sheets: HashMap<String, Option<String>> = HashMap::new();
     for index in book.spine.clone() {

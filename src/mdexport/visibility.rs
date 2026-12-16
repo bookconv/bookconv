@@ -495,6 +495,15 @@ impl Sheet {
         Self::parse_rules(css, false, false, false, Some(media))
     }
 
+    /// Only the rules that set a font's weight or slant.
+    pub(crate) fn parse_emphasis(css: &str) -> Self {
+        let mut sheet = Self::parse_font_styles(css, fonts::Media::Screen);
+        sheet.0.retain(|rule| {
+            rule.font.as_ref().is_some_and(|font| font.appearance[..2].iter().any(Option::is_some))
+        });
+        sheet
+    }
+
     fn parse_rules(
         css: &str,
         list_markers: bool,

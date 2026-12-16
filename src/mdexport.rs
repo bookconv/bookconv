@@ -5,6 +5,7 @@ pub(crate) mod capitalization;
 pub(crate) mod fonts;
 pub(crate) mod list_style;
 pub(crate) mod pagination;
+pub(crate) mod semantics;
 pub(crate) mod visibility;
 pub(crate) mod verse;
 pub(crate) mod writing;
@@ -1499,7 +1500,7 @@ fn block_layout_handler(handlers: &dyn Handlers, element: &Element) -> Option<Ha
     if element.node.attr(verse::MARKER).is_some() || has_text_direction(element.node) || has_writing_layout(element.node) || is_pagebreak(element.node) {
         return Some(html_block(element.node));
     }
-    handlers.fallback(element)
+    semantics::note_handler(handlers, element).or_else(|| handlers.fallback(element))
 }
 
 fn html_block(node: &Node<'_>) -> HandlerResult {
@@ -1706,13 +1707,15 @@ pub fn converter(styles: Arc<Styles>) -> HtmlToMarkdown {
         .add_handler(vec!["dl"], |_: &dyn Handlers, element: &Element| {
             Some(html_block(element.node))
         })
-        .add_handler(vec!["div", "section", "blockquote", "p"], block_layout_handler)
+        .add_handler(vec!["div", "section", "blockquote", "p", "aside", "li", "ol", "ul"], block_layout_handler)
         .add_handler(vec!["i", "em", "b", "strong"], emphasis_handler)
         .add_handler(vec!["pre", "code", "kbd", "samp", "tt"], styled_code)
         .add_handler(
             vec!["span"],
             move |handlers: &dyn Handlers, element: &Element| {
-                if has_text_direction(element.node) || has_writing_layout(element.node) || has_font_annotation(element.node) || is_pagebreak(element.node) {
+                if let Some(marked) = semantics::language_handler(handlers, element) {
+                    Some(marked)
+                } else if has_text_direction(element.node) || has_writing_layout(element.node) || has_font_annotation(element.node) || is_pagebreak(element.node) {
                     annotation_handler(handlers, element)
                 } else {
                     span_handler(&for_span, handlers, element)
@@ -1729,7 +1732,7 @@ pub fn converter(styles: Arc<Styles>) -> HtmlToMarkdown {
             if is_pagebreak(element.node) {
                 annotation_handler(handlers, element)
             } else {
-                handlers.fallback(element)
+                semantics::reference_handler(handlers, element).or_else(|| handlers.fallback(element))
             }
         })
         .add_handler(vec!["sup", "sub"], sup_sub_handler)
