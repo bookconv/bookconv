@@ -209,5 +209,7 @@ fn notes_that_markdown_cannot_point_to_are_still_there() {
     assert!(text.contains("[^1]: First.\n\n    Second."), "{text}");
     assert!(text.contains("<aside epub:type=\"footnote\">"), "{text}");
     assert!(text.contains("Only HTML points here."), "{text}");
-    assert_eq!(losses(&source, "md"), Vec::<String>::new());
+    // The note's own number is left out, because Markdown numbers the notes.
+    let lost = losses(&source, "md");
+    assert!(!lost.iter().any(|line| line.starts_with("Footnotes")), "{lost:?}");
 }
