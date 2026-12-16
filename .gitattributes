@@ -3,4 +3,10 @@ bench/** linguist-vendored
 corpus/** linguist-vendored
 scripts/** linguist-vendored
 tests/fixtures/** linguist-vendored
-tests/*.py linguist-vendored
+*.py linguist-vendored
+*.java linguist-vendored
+*.cs linguist-vendored
+*.mjs linguist-vendored
+*.html linguist-vendored
+*.xhtml linguist-vendored
+*.css linguist-vendored
