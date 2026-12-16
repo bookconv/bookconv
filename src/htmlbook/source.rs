@@ -21,6 +21,16 @@ pub(super) struct Source {
     bytes: u64,
 }
 
+fn canonical(path: &Path) -> std::io::Result<PathBuf> {
+    // The browser filesystem has no symlinks and WASI lacks realpath.
+    if cfg!(target_os = "wasi") && !path.components().any(|c| c == std::path::Component::ParentDir) {
+        path.metadata()?;
+        Ok(path.to_owned())
+    } else {
+        path.canonicalize()
+    }
+}
+
 impl Source {
     pub(super) fn open(path: &Path) -> Result<(Self, String)> {
         let (backend, entry) = if extension(&path.to_string_lossy()) == "htmlz" {
@@ -47,8 +57,7 @@ impl Source {
             };
             (Backend::Archive(archive), entry)
         } else {
-            let path = path
-                .canonicalize()
+            let path = canonical(path)
                 .with_context(|| format!("cannot open {}", path.display()))?;
             let entry = path
                 .file_name()
@@ -75,7 +84,7 @@ impl Source {
     pub(super) fn read(&mut self, name: &str, maximum: u64) -> Result<Option<Vec<u8>>> {
         match &mut self.backend {
             Backend::Directory(root) => {
-                let resolved = match root.join(name).canonicalize() {
+                let resolved = match canonical(&root.join(name)) {
                     Ok(path) if path.starts_with(root) => path,
                     Ok(_) => return Ok(None),
                     Err(error)

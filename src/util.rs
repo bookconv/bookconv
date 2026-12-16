@@ -151,7 +151,7 @@ pub(crate) fn temporary_output(path: &Path) -> anyhow::Result<Staged> {
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty())
         .unwrap_or_else(|| Path::new("."));
-    let mut builder = tempfile::Builder::new();
+    let builder = &mut tempfile::Builder::new();
     // Temporary files are private by default. A converted book should get the
     // permissions of any other new file, which the umask still narrows.
     #[cfg(unix)]

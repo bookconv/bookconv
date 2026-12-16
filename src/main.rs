@@ -73,11 +73,16 @@ fn main() {
     // Books are trees, and some of the code that walks them is recursive. The
     // default stacks (1 MiB for the main thread on Windows) are too small for a
     // badly nested book.
-    let result = std::thread::Builder::new()
-        .stack_size(STACK_SIZE)
-        .spawn(move || run(cli))
-        .context("cannot start the conversion thread")
-        .and_then(|worker| worker.join().unwrap_or_else(|_| std::process::exit(101)));
+    let result = if cfg!(target_os = "wasi") {
+        let _ = tempfile::env::override_temp_dir(Path::new("/tmp"));
+        run(cli)
+    } else {
+        std::thread::Builder::new()
+            .stack_size(STACK_SIZE)
+            .spawn(move || run(cli))
+            .context("cannot start the conversion thread")
+            .and_then(|worker| worker.join().unwrap_or_else(|_| std::process::exit(101)))
+    };
     if let Err(e) = result {
         eprintln!("error: {e:#}");
         std::process::exit(1);
@@ -355,41 +360,42 @@ fn batch(
 
     let start = Instant::now();
     let opts = Options::default();
-    let workers = rayon::ThreadPoolBuilder::new()
-        .stack_size(STACK_SIZE)
-        .build()
-        .context("cannot start worker threads")?;
-    let results: Vec<BatchOutcome> = workers.install(|| {
-        jobs.par_iter()
-        .map(|(input, output)| {
-            if output.exists() && !force {
-                println!("skip  {} ({} exists; use --force)", input.display(), output.display());
-                return BatchOutcome::Skipped;
+    let convert = |(input, output): &(&Path, PathBuf)| {
+        if output.exists() && !force {
+            println!("skip  {} ({} exists; use --force)", input.display(), output.display());
+            return BatchOutcome::Skipped;
+        }
+        let result = convert_isolated(|| {
+            if let Some(folder) = output.parent().filter(|folder| !folder.as_os_str().is_empty()) {
+                std::fs::create_dir_all(folder)
+                    .with_context(|| format!("cannot create {}", folder.display()))?;
             }
-            let result = convert_isolated(|| {
-                if let Some(folder) = output.parent().filter(|folder| !folder.as_os_str().is_empty()) {
-                    std::fs::create_dir_all(folder)
-                        .with_context(|| format!("cannot create {}", folder.display()))?;
-                }
-                if omit_image_descriptions {
-                    plain::export(input, output, plain::ImageDescriptions::Omit)
-                } else {
-                    convert_file(input, output, &opts)
-                }
-            });
-            match result {
-                Ok(summary) => {
-                    println!("ok    {} -> {} ({summary})", input.display(), output.display());
-                    BatchOutcome::Converted
-                }
-                Err(e) => {
-                    eprintln!("FAIL  {}: {e:#}", input.display());
-                    BatchOutcome::Failed
-                }
+            if omit_image_descriptions {
+                plain::export(input, output, plain::ImageDescriptions::Omit)
+            } else {
+                convert_file(input, output, &opts)
             }
-        })
-        .collect()
-    });
+        });
+        match result {
+            Ok(summary) => {
+                println!("ok    {} -> {} ({summary})", input.display(), output.display());
+                BatchOutcome::Converted
+            }
+            Err(e) => {
+                eprintln!("FAIL  {}: {e:#}", input.display());
+                BatchOutcome::Failed
+            }
+        }
+    };
+    let results: Vec<_> = if cfg!(target_os = "wasi") {
+        jobs.iter().map(convert).collect()
+    } else {
+        rayon::ThreadPoolBuilder::new()
+            .stack_size(STACK_SIZE)
+            .build()
+            .context("cannot start worker threads")?
+            .install(|| jobs.par_iter().map(convert).collect())
+    };
 
     let count = |v: BatchOutcome| results.iter().filter(|&&r| r == v).count();
     println!(
