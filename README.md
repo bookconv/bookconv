@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/banner.jpg" alt="PageMink: fast, local ebook conversion for EPUB, Kindle, Markdown, DOCX, KEPUB, FB2, HTML, CBZ, and TXT" width="100%">
+  <img src="docs/pagemink-banner.jpg" alt="PageMink: fast, local ebook conversion for EPUB, Kindle, Markdown, DOCX, KEPUB, FB2, HTML, CBZ, and TXT" width="100%">
 </p>
 
 <p align="center">
