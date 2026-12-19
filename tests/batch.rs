@@ -4,7 +4,7 @@ use std::path::Path;
 use std::process::{Command, Output};
 
 fn batch(dir: &Path, args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_bookconv")).arg("batch").arg(dir).args(args).output().unwrap()
+    Command::new(env!("CARGO_BIN_EXE_pagemink")).arg("batch").arg(dir).args(args).output().unwrap()
 }
 
 fn write(path: &Path, text: &str) {
@@ -13,7 +13,7 @@ fn write(path: &Path, text: &str) {
 }
 
 fn title(path: &Path) -> String {
-    bookconv::epub::Book::open(path).unwrap().title.unwrap()
+    pagemink::epub::Book::open(path).unwrap().title.unwrap()
 }
 
 #[test]
@@ -64,7 +64,7 @@ fn a_hostile_book_fails_alone() {
     zip.finish().unwrap();
     for name in ["a", "c", "d"] {
         write(&dir.join(format!("{name}.md")), "# Fine");
-        bookconv::convert_file(&dir.join(format!("{name}.md")), &dir.join(format!("{name}.epub")), &Default::default()).unwrap();
+        pagemink::convert_file(&dir.join(format!("{name}.md")), &dir.join(format!("{name}.epub")), &Default::default()).unwrap();
         std::fs::remove_file(dir.join(format!("{name}.md"))).unwrap();
     }
     let result = batch(dir, &["--to", "md"]);

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compare bookconv and Calibre on the pinned EPUB, Kindle, Markdown, DOCX, FictionBook, HTML, CBZ, or plain text inputs."""
+"""Compare pagemink and Calibre on the pinned EPUB, Kindle, Markdown, DOCX, FictionBook, HTML, CBZ, or plain text inputs."""
 
 import argparse
 import csv
@@ -172,7 +172,7 @@ def convert(tool, binary, book, input_path, scratch, run_dir, repeat, position, 
             plain_export=False, omit_image_descriptions=False, htmlz_export=False, mobi_export=False, azw3_export=False, docx_export=False, kepub_export=False, keep_outputs=False,
             calibre_epub_version=None):
     edition = book.get("edition")
-    markdown_output = {"bookconv": "output.md", "calibre": "output.txt"}
+    markdown_output = {"pagemink": "output.md", "calibre": "output.txt"}
     markdown_input = input_path.suffix == ".md"
     book_input = input_path.name.endswith((".docx", ".fb2", ".fb2.zip", ".htmlz", ".cbz", ".txt"))
     if edition or markdown_input or book_input:
@@ -189,7 +189,7 @@ def convert(tool, binary, book, input_path, scratch, run_dir, repeat, position, 
         output = scratch / ("input.kepub.epub" if tool == "calibre-kobo" else "output.kepub")
     else:
         output = scratch / ("output.txt" if plain_export else markdown_output[tool])
-    if tool == "bookconv":
+    if tool == "pagemink":
         command = [binary, "convert", str(input_path), str(output)]
         if omit_image_descriptions:
             command.append("--omit-image-descriptions")
@@ -294,19 +294,19 @@ def summarize_kindle(rows, tools, editions=KINDLE_EDITIONS):
             "tools": summarize(attempts, tools),
             "matched_successes": len(matched),
             "matched_wall_seconds": times,
-            "calibre_to_bookconv_wall_time_ratio": times["calibre"] / times["bookconv"] if matched else None,
+            "calibre_to_pagemink_wall_time_ratio": times["calibre"] / times["pagemink"] if matched else None,
         }
     return summary
 
 
-def markdown_inputs(books, books_dir, run_dir, bookconv):
+def markdown_inputs(books, books_dir, run_dir, pagemink):
     inputs = run_dir / "inputs"
     inputs.mkdir()
     derived = []
     for book in books:
         source = books_dir / book["filename"]
         output = inputs / source.with_suffix(".md").name
-        result = subprocess.run([bookconv, "convert", str(source), str(output)],
+        result = subprocess.run([pagemink, "convert", str(source), str(output)],
                                 capture_output=True, text=True, timeout=120)
         if result.returncode != 0 or not output.is_file() or not output.stat().st_size:
             raise ValueError(f"Could not derive {output.name}: {result.stderr}")
@@ -323,7 +323,7 @@ def markdown_inputs(books, books_dir, run_dir, bookconv):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--bookconv", default=str(ROOT / "target/release/bookconv"))
+    parser.add_argument("--pagemink", default=str(ROOT / "target/release/pagemink"))
     calibre = "/Applications/calibre.app/Contents/MacOS/ebook-convert"
     parser.add_argument("--calibre", default=shutil.which("ebook-convert") or calibre)
     parser.add_argument("--calibre-epub-version", choices=("2", "3"),
@@ -345,7 +345,7 @@ def main():
     route.add_argument("--txt-import", action="store_true", help="convert pinned plain text to EPUB")
     route.add_argument("--txt-export", action="store_true", help="convert the 12 paired EPUBs to plain text")
     route.add_argument("--txt-export-corpus", action="store_true", help="convert all 300 pinned EPUBs to plain text")
-    parser.add_argument("--omit-image-descriptions", action="store_true", help="omit Bookconv image descriptions on TXT export runs")
+    parser.add_argument("--omit-image-descriptions", action="store_true", help="omit PageMink image descriptions on TXT export runs")
     parser.add_argument("--books-dir", type=Path, help="override the input directory for the selected corpus")
     parser.add_argument("--out-dir", type=Path, help="new directory for this run (default: unique dir in bench/runs)")
     parser.add_argument("--timeout", type=float, default=120, help="seconds allowed per invocation")
@@ -368,7 +368,7 @@ def main():
         parser.error("timeout, repeats, and limit must be positive")
 
     try:
-        tools = {"bookconv": executable(args.bookconv), "calibre": executable(args.calibre)}
+        tools = {"pagemink": executable(args.pagemink), "calibre": executable(args.calibre)}
         if args.kepub_export:
             tools["calibre-kobo"] = executable(args.calibre_debug)
         identities = {tool: file_identity(binary) for tool, binary in tools.items()}
@@ -429,7 +429,7 @@ def main():
             runs.mkdir(exist_ok=True)
             run_dir = Path(tempfile.mkdtemp(prefix="run-", dir=runs))
         if args.markdown:
-            books, books_dir, derived_hash = markdown_inputs(books, books_dir, run_dir, tools["bookconv"])
+            books, books_dir, derived_hash = markdown_inputs(books, books_dir, run_dir, tools["pagemink"])
     except (ValueError, OSError, subprocess.SubprocessError) as error:
         parser.exit(2, f"{error}\n")
 
@@ -458,7 +458,7 @@ def main():
         metadata.update(input_format="Markdown", output_format="EPUB", derived_inputs_sha256=derived_hash)
     if plain_export:
         descriptions = "omitted" if args.omit_image_descriptions else "included"
-        metadata.update(input_format="EPUB", output_format="TXT", bookconv_image_descriptions=descriptions)
+        metadata.update(input_format="EPUB", output_format="TXT", pagemink_image_descriptions=descriptions)
     elif args.htmlz_export:
         metadata.update(input_format="EPUB", output_format="HTMLZ")
     elif args.mobi_export:

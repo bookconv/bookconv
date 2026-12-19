@@ -62,17 +62,17 @@ def page_for(texts, marker):
     return pages[0] if len(pages) == 1 else None
 
 
-def check_bookconv_markup(path):
+def check_pagemink_markup(path):
     with ZipFile(path) as archive:
         body = ET.fromstring(archive.read(spine(archive)[0].as_posix())).find("{*}body")
         css = archive.read("OEBPS/docx.css").decode()
     classes = {n.attrib["class"]: n for n in body.iter() if "class" in n.attrib}
-    assert classes["bookconv-page-odd"].text == "OddStart"
-    assert classes["bookconv-page-even"].text == "EvenStart"
+    assert classes["pagemink-page-odd"].text == "OddStart"
+    assert classes["pagemink-page-even"].text == "EvenStart"
     assert "break-before:recto" in css and "break-before:verso" in css
-    assert any(n.get("class") == "bookconv-page-before" for n in body.iterfind(".//{*}tr"))
+    assert any(n.get("class") == "pagemink-page-before" for n in body.iterfind(".//{*}tr"))
     linked = next(n for n in body.iterfind(".//{*}a")
-                  if n.find(".//{*}span[@class='bookconv-page-inline']") is not None)
+                  if n.find(".//{*}span[@class='pagemink-page-inline']") is not None)
     assert "".join(linked.itertext()) == "ManualBeforeManualAfter"
     assert "".join(text for n in linked.findall("{*}strong") for text in n.itertext()) == "ManualBeforeManualAfter"
 
@@ -97,11 +97,11 @@ def check_parity(path):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("proof", type=Path, help="Directory with baseline, calibre and bookconv outputs")
+    parser.add_argument("proof", type=Path, help="Directory with baseline, calibre and pagemink outputs")
     parser.add_argument("--parity", action="store_true", help="Check requested page sides in WeasyPrint")
     args = parser.parse_args()
     if args.parity:
-        check_parity(args.proof / "bookconv" / "authored.epub")
+        check_parity(args.proof / "pagemink" / "authored.epub")
         return
     writer = csv.writer(sys.stdout, lineterminator="\n")
     writer.writerow(("input", "converter", "check", "expected_page_delta", "first_page", "second_page", "matches"))
@@ -109,10 +109,10 @@ def main():
         browser = playwright.chromium.launch(channel="chrome", headless=True)
         page = browser.new_page()
         for name, checks in CASES.items():
-            for converter in ("bookconv", "calibre", "baseline"):
+            for converter in ("pagemink", "calibre", "baseline"):
                 path = args.proof / converter / f"{name}.epub"
-                if name == "authored" and converter == "bookconv":
-                    check_bookconv_markup(path)
+                if name == "authored" and converter == "pagemink":
+                    check_pagemink_markup(path)
                 texts = print_pages(page, path)
                 for check, before, after, expected in checks:
                     first, second = page_for(texts, before), page_for(texts, after)

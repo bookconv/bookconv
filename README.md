@@ -1,13 +1,13 @@
 <p align="center">
-  <img src="docs/banner.jpg" alt="Bookconv: fast, local ebook conversion for EPUB, Kindle, Markdown, DOCX, KEPUB, FB2, HTML, CBZ, and TXT" width="100%">
+  <img src="docs/banner.jpg" alt="PageMink: fast, local ebook conversion for EPUB, Kindle, Markdown, DOCX, KEPUB, FB2, HTML, CBZ, and TXT" width="100%">
 </p>
 
 <p align="center">
-  <a href="https://github.com/bookconv/bookconv/releases/tag/v0.2.0"><img alt="Release v0.2.0" src="https://img.shields.io/badge/release-v0.2.0-f97316?style=flat-square"></a>
+  <a href="https://github.com/pagemink/PageMink/releases/tag/v0.2.0"><img alt="Release v0.2.0" src="https://img.shields.io/badge/release-v0.2.0-f97316?style=flat-square"></a>
   <a href="LICENSE"><img alt="MIT License" src="https://img.shields.io/badge/license-MIT-blue?style=flat-square"></a>
   <img alt="Written in Rust" src="https://img.shields.io/badge/built_with-Rust-b7410e?style=flat-square&logo=rust&logoColor=white">
   <img alt="Platforms: macOS, Linux, Windows" src="https://img.shields.io/badge/platforms-macOS%20%7C%20Linux%20%7C%20Windows-475569?style=flat-square">
-  <a href="https://github.com/bookconv/bookconv/actions/workflows/conversion-checks.yml"><img alt="Conversion checks" src="https://github.com/bookconv/bookconv/actions/workflows/conversion-checks.yml/badge.svg"></a>
+  <a href="https://github.com/pagemink/PageMink/actions/workflows/conversion-checks.yml"><img alt="Conversion checks" src="https://github.com/pagemink/PageMink/actions/workflows/conversion-checks.yml/badge.svg"></a>
 </p>
 
 <p align="center">
@@ -29,24 +29,24 @@
 
 ## Highlights
 
-- **Fast and lightweight:** On a 300-book Project Gutenberg corpus, Bookconv runs **23× to 59× faster** than Calibre 9.20.0 with median peak RSS **under 12 MiB** (vs. 98–175 MiB).
+- **Fast and lightweight:** On a 300-book Project Gutenberg corpus, PageMink runs **23× to 59× faster** than Calibre 9.20.0 with median peak RSS **under 12 MiB** (vs. 98–175 MiB).
 - **Validated fidelity:** Zero EPUBCheck 5.4.0 errors or warnings across all 600 Kindle-to-EPUB outputs in the release audit; preserves print-page maps, MathML, ruby, RTL/vertical text, embedded fonts, and synchronized narration where Calibre drops them.
 - **In the browser too:** The [web app](web/README.md) runs the same converter in a browser tab. Books are not uploaded and no account is needed.
 - **Local by default:** Runs entirely on your machine as a single native binary with no runtime dependencies.
-- **Nothing lost quietly:** `--report` counts what a conversion kept and names what it lost. `bookconv check` finds missing pictures, broken links, and damaged files in an EPUB.
-- **Batch-ready:** `bookconv batch` converts entire directories in parallel.
+- **Nothing lost quietly:** `--report` counts what a conversion kept and names what it lost. `pagemink check` finds missing pictures, broken links, and damaged files in an EPUB.
+- **Batch-ready:** `pagemink batch` converts entire directories in parallel.
 
 ## Install
 
 ### Prebuilt binaries
 
-Download the archive for macOS (Apple silicon / Intel), Linux (ARM64 / x64), or Windows (x64) from the [v0.2.0 release](https://github.com/bookconv/bookconv/releases/tag/v0.2.0) (checksums in `SHA256SUMS.txt`). Extract it and run `./bookconv --help` (or `.\bookconv.exe --help` in PowerShell).
+Download the archive for macOS (Apple silicon / Intel), Linux (ARM64 / x64), or Windows (x64) from the [v0.2.0 release](https://github.com/pagemink/PageMink/releases/tag/v0.2.0) (checksums in `SHA256SUMS.txt`). Extract it and run `./pagemink --help` (or `.\pagemink.exe --help` in PowerShell).
 
 On macOS and Linux you can download and unpack it in one step. Replace `macos-arm64` with `macos-x64`, `linux-arm64`, or `linux-x64` as needed:
 
 ```sh
-curl -L https://github.com/bookconv/bookconv/releases/download/v0.2.0/bookconv-0.2.0-macos-arm64.tar.gz | tar xz
-./bookconv-0.2.0-macos-arm64/bookconv --help
+curl -L https://github.com/pagemink/PageMink/releases/download/v0.2.0/pagemink-0.2.0-macos-arm64.tar.gz | tar xz
+./pagemink-0.2.0-macos-arm64/pagemink --help
 ```
 
 The macOS binaries are not notarized. If you download the archive with a browser and macOS refuses to open it, use the command above instead.
@@ -57,37 +57,37 @@ Requires a stable Rust toolchain:
 
 ```sh
 cargo build --release --locked
-./target/release/bookconv --help
+./target/release/pagemink --help
 ```
 
 ## Usage
 
-From an extracted release folder, invoke `./bookconv` (macOS/Linux) or `.\bookconv.exe` (Windows).
+From an extracted release folder, invoke `./pagemink` (macOS/Linux) or `.\pagemink.exe` (Windows).
 
 ```sh
 # Single-file conversion
-bookconv convert book.epub book.md                       # EPUB → Markdown
-bookconv convert book.azw3 book.epub                     # Kindle → EPUB
-bookconv convert draft.md draft.epub --title "My Book"   # Markdown → EPUB
-bookconv convert book.epub book.azw3                     # EPUB → standalone KF8
-bookconv convert book.epub book.mobi                     # EPUB → legacy MOBI
-bookconv convert book.epub book.docx                     # EPUB → DOCX
-bookconv convert book.epub book.kepub.epub               # EPUB → Kobo KEPUB
-bookconv convert book.epub book.htmlz                    # EPUB → HTMLZ
-bookconv convert book.epub book.txt                      # EPUB → plain text
-bookconv convert manuscript.docx manuscript.epub         # DOCX / FB2 / HTML / CBZ / TXT → EPUB
+pagemink convert book.epub book.md                       # EPUB → Markdown
+pagemink convert book.azw3 book.epub                     # Kindle → EPUB
+pagemink convert draft.md draft.epub --title "My Book"   # Markdown → EPUB
+pagemink convert book.epub book.azw3                     # EPUB → standalone KF8
+pagemink convert book.epub book.mobi                     # EPUB → legacy MOBI
+pagemink convert book.epub book.docx                     # EPUB → DOCX
+pagemink convert book.epub book.kepub.epub               # EPUB → Kobo KEPUB
+pagemink convert book.epub book.htmlz                    # EPUB → HTMLZ
+pagemink convert book.epub book.txt                      # EPUB → plain text
+pagemink convert manuscript.docx manuscript.epub         # DOCX / FB2 / HTML / CBZ / TXT → EPUB
 
 # Inspect metadata
-bookconv info book.mobi
+pagemink info book.mobi
 
 # Convert a directory in parallel
-bookconv batch ./books --to epub --out ./converted
+pagemink batch ./books --to epub --out ./converted
 
 # Find problems in EPUB files
-bookconv check book.epub ./books
+pagemink check book.epub ./books
 
 # Convert, then list what was kept and lost
-bookconv convert book.epub book.docx --report
+pagemink convert book.epub book.docx --report
 ```
 
 **Options:**
@@ -111,11 +111,11 @@ bookconv convert book.epub book.docx --report
 | HTML (`.html`, `.htm`, `.xhtml`, `.htmlz`) | EPUB |
 | Comic Book ZIP (`.cbz`) | Fixed-layout EPUB |
 
-`bookconv info` inspects EPUB, KEPUB, TXT, DOCX, FictionBook, HTML/HTMLZ, CBZ, and Kindle files.
+`pagemink info` inspects EPUB, KEPUB, TXT, DOCX, FictionBook, HTML/HTMLZ, CBZ, and Kindle files.
 
 ## Check a book and a conversion
 
-### `bookconv check`
+### `pagemink check`
 
 Reads every file in an EPUB and lists:
 
@@ -126,7 +126,7 @@ Reads every file in an EPUB and lists:
 
 `--json` prints the results for scripts. The command fails if it finds an error, or with `--strict` a warning.
 
-It does not replace [EPUBCheck](https://www.w3.org/publishing/epubcheck/), which also checks the full EPUB rules. On 350 books (300 from Project Gutenberg, 49 with complex layouts, and one broken on purpose) the two agreed on 339. EPUBCheck alone found errors in the other 11, and `bookconv check` raised no false alarms.
+It does not replace [EPUBCheck](https://www.w3.org/publishing/epubcheck/), which also checks the full EPUB rules. On 350 books (300 from Project Gutenberg, 49 with complex layouts, and one broken on purpose) the two agreed on 339. EPUBCheck alone found errors in the other 11, and `pagemink check` raised no false alarms.
 
 ### `--report`
 
@@ -153,11 +153,11 @@ Measured with the v0.2.0 code on an Apple M4 (macOS 27.0), running one conversio
 %%{init: {"xyChart": {"width": 760, "height": 440, "showDataLabel": true}, "themeVariables": {"xyChart": {"plotColorPalette": "#f97316"}}}}%%
 xychart-beta horizontal
     x-axis ["EPUB → MOBI", "EPUB → AZW3", "EPUB → TXT", "Markdown → EPUB", "EPUB → DOCX", "EPUB → HTMLZ", "AZW3 → EPUB", "EPUB → Markdown", "EPUB → KEPUB", "MOBI → EPUB"]
-    y-axis "Calibre 9.20.0 time ÷ Bookconv time" 0 --> 60
+    y-axis "Calibre 9.20.0 time ÷ PageMink time" 0 --> 60
     bar [58.7, 58.6, 42.1, 41.1, 39.4, 31.2, 27.1, 26.3, 24.5, 23.0]
 ```
 
-| Route (300 books) | Bookconv | Calibre 9.20.0 | Speedup | Median Peak RSS (Bookconv / Calibre) |
+| Route (300 books) | PageMink | Calibre 9.20.0 | Speedup | Median Peak RSS (PageMink / Calibre) |
 | --- | ---: | ---: | ---: | ---: |
 | EPUB → legacy MOBI | 3.92 s | 230.24 s | **58.7×** | 7.9 / 169.6 MiB |
 | EPUB → AZW3 | 2.84 s | 166.56 s | **58.6×** | 6.4 / 151.7 MiB |
@@ -176,7 +176,7 @@ xychart-beta horizontal
 <summary><b>Fidelity highlights & verification</b></summary>
 <br>
 
-| Metric | Bookconv | Calibre 9.20.0 |
+| Metric | PageMink | Calibre 9.20.0 |
 | --- | ---: | ---: |
 | Print-page labels in AZW3 PAGE records (73 books) | 15,691 / 15,691 | 0 |
 | MathML equations (EPUB → Markdown → EPUB) | 10,281 / 10,281 | 0 |

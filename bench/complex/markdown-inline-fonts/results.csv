@@ -1,4 +1,4 @@
-input,sample,expected_face,bookconv,calibre,previous,second_pass
+input,sample,expected_face,pagemink,calibre,previous,second_pass
 progit,code,mplus1mn-regular,1,0,0,1
 progit,heading,mplus-1p-regular,1,0,0,1
 eloquent-javascript,heading,Cinzel-Bold,1,0,0,1

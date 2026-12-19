@@ -1,16 +1,16 @@
 {
   "platform": "macOS-27.0-arm64-arm-64bit-Mach-O",
   "versions": {
-    "bookconv": "bookconv 0.1.0",
+    "pagemink": "pagemink 0.1.0",
     "calibre": "ebook-convert (calibre 9.20.0)\nCreated by: Kovid Goyal <kovid@kovidgoyal.net>",
     "mobitool": "mobitool build: Dec 12 2026 21:44:03 (clang Apple LLVM 21.0.0 (clang-2100.3.34.2))\nlibmobi: 0.12",
-    "bookconv_epub": "bookconv 0.1.0"
+    "pagemink_epub": "pagemink 0.1.0"
   },
   "binary_sha256": {
-    "bookconv": "804673a284ea354e969460694b13899d4035a281cecb5a50ad8099fa7576704f",
+    "pagemink": "804673a284ea354e969460694b13899d4035a281cecb5a50ad8099fa7576704f",
     "calibre": "c6710891e5a2806300d398c0c4b7fba3724dacb521f06e07fa75b8c7bc13a195",
     "mobitool": "d82f601b833a12a423ba5d1dc7e1bca6ceb076985d6bb64ab2476846b1b519b1",
-    "bookconv_epub": "f98f6dce418103f020310929ab41df0be217bdd51103890e61f9b75da5df4926"
+    "pagemink_epub": "f98f6dce418103f020310929ab41df0be217bdd51103890e61f9b75da5df4926"
   },
   "manifest_sha256": {
     "manifest.csv": "0430d8e9cc769ca541b400b50d48bbc0379765087e64a532bb8370d37bc30870",

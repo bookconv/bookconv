@@ -97,9 +97,9 @@ def epub_content(path):
         return words(" ".join(text)), images
 
 
-def markdown_content(path, bookconv):
+def markdown_content(path, pagemink):
     source = path.read_text(encoding="utf-8-sig")
-    if bookconv:
+    if pagemink:
         source = regex.sub(r"\A---\r?\n.*?\r?\n---\r?\n", "", source, count=1, flags=regex.S)
     rendered = MarkdownIt("gfm-like", {"linkify": False}).render(source)
     document = load_html(("<html><body>" + rendered + "</body></html>").encode())
@@ -124,8 +124,8 @@ def phrases(tokens):
     return Counter(zip(tokens, tokens[1:], tokens[2:], tokens[3:], tokens[4:]))
 
 
-def score(route, book, source, bookconv, bookconv_epub, calibre, mobitool, previous_calibre=None):
-    with tempfile.TemporaryDirectory(prefix="bookconv-fidelity-") as directory:
+def score(route, book, source, pagemink, pagemink_epub, calibre, mobitool, previous_calibre=None):
+    with tempfile.TemporaryDirectory(prefix="pagemink-fidelity-") as directory:
         scratch = Path(directory)
         reference = source
         kindle = route != "EPUB"
@@ -135,16 +135,16 @@ def score(route, book, source, bookconv, bookconv_epub, calibre, mobitool, previ
         source_text, source_images = epub_content(reference)
         source_phrase_count = max(len(source_text) - 4, 0)
         results = []
-        for tool, binary in (("bookconv", bookconv if kindle else bookconv_epub), ("calibre", calibre)):
+        for tool, binary in (("pagemink", pagemink if kindle else pagemink_epub), ("calibre", calibre)):
             if tool == "calibre" and previous_calibre is not None:
                 reference = (len(source_text), source_phrase_count, len(source_images))
                 if tuple(previous_calibre[f"source_{key}"] for key in MEASURES) != reference:
                     raise ValueError("Calibre reference counts differ from the current reference")
                 results.append(previous_calibre)
                 continue
-            output = scratch / (tool + (".epub" if kindle else ".md" if tool == "bookconv" else ".txt"))
+            output = scratch / (tool + (".epub" if kindle else ".md" if tool == "pagemink" else ".txt"))
             command = [binary, str(source), str(output)]
-            if tool == "bookconv":
+            if tool == "pagemink":
                 command.insert(1, "convert")
             elif not kindle:
                 command.extend(["--txt-output-formatting", "markdown"])
@@ -153,7 +153,7 @@ def score(route, book, source, bookconv, bookconv_epub, calibre, mobitool, previ
                        source_images=len(source_images))
             try:
                 run(command)
-                text, images = epub_content(output) if kindle else markdown_content(output, tool == "bookconv")
+                text, images = epub_content(output) if kindle else markdown_content(output, tool == "pagemink")
                 shared_words, shared_phrases = len(source_text), source_phrase_count
                 if text != source_text:
                     shared_words = sum((Counter(source_text) & Counter(text)).values())
@@ -174,7 +174,7 @@ def summarize(rows):
         cohort = [row for row in rows if row["route"] == route]
         failures = {row["id"] for row in cohort if row["status"] != "ok"}
         summary[route] = tools = {}
-        for tool in ("bookconv", "calibre"):
+        for tool in ("pagemink", "calibre"):
             attempts = [row for row in cohort if row["tool"] == tool]
             matched = [row for row in attempts if row["id"] not in failures]
             tools[tool] = metrics = dict(attempts=len(attempts), matched=len(matched),
@@ -219,8 +219,8 @@ def load_calibre(directory, metadata):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--bookconv", default=str(ROOT / "target/release/bookconv"))
-    parser.add_argument("--bookconv-epub", help="use a different Bookconv executable for EPUB input")
+    parser.add_argument("--pagemink", default=str(ROOT / "target/release/pagemink"))
+    parser.add_argument("--pagemink-epub", help="use a different PageMink executable for EPUB input")
     parser.add_argument("--calibre", default="ebook-convert")
     parser.add_argument("--mobitool", default="mobitool")
     parser.add_argument("--workers", type=int, default=4)
@@ -230,8 +230,8 @@ def main():
     args = parser.parse_args()
     if args.workers < 1 or (args.limit is not None and args.limit < 1):
         parser.error("workers and limit must be positive")
-    tools = {name: executable(getattr(args, name)) for name in ("bookconv", "calibre", "mobitool")}
-    tools["bookconv_epub"] = executable(args.bookconv_epub) if args.bookconv_epub else tools["bookconv"]
+    tools = {name: executable(getattr(args, name)) for name in ("pagemink", "calibre", "mobitool")}
+    tools["pagemink_epub"] = executable(args.pagemink_epub) if args.pagemink_epub else tools["pagemink"]
     metadata = {
         "platform": platform.platform(),
         "versions": {name: version(path) if name != "mobitool" else

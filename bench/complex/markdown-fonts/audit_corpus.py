@@ -36,7 +36,7 @@ def audit(args, source):
         work = Path(temp)
         old = work / "old"
         old.mkdir()
-        current = roundtrip(args.bookconv, source, work)
+        current = roundtrip(args.pagemink, source, work)
         previous = roundtrip(args.prior, source, old)
         if entries(previous) == entries(current):
             return source.name, "identical", "", ""
@@ -52,7 +52,7 @@ def audit(args, source):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("bookconv", type=Path)
+    parser.add_argument("pagemink", type=Path)
     parser.add_argument("prior", type=Path)
     parser.add_argument("epubcheck", type=Path)
     parser.add_argument("corpus", type=Path)

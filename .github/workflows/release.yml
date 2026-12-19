@@ -51,7 +51,7 @@ jobs:
             export RUSTFLAGS="-C linker=rust-lld -C linker-flavor=ld.lld"
           fi
           cargo +stable test --locked --target "$RUST_TARGET"
-          cargo +stable build --release --locked --target "$RUST_TARGET" --bin bookconv
+          cargo +stable build --release --locked --target "$RUST_TARGET" --bin pagemink
 
       - name: Package and smoke-test
         shell: bash
@@ -67,8 +67,8 @@ jobs:
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: bookconv-${{ matrix.platform }}
-          path: dist/bookconv-*
+          name: pagemink-${{ matrix.platform }}
+          path: dist/pagemink-*
           if-no-files-found: error
           compression-level: 0
 
@@ -83,7 +83,7 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: dist
-          pattern: bookconv-*
+          pattern: pagemink-*
           merge-multiple: true
 
       - name: Draft release with archives and checksums
@@ -93,6 +93,6 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ github.ref_name }}
         run: |
-          sha256sum bookconv-* > SHA256SUMS.txt
-          gh release create "$TAG" bookconv-* SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" \
-            --verify-tag --draft --generate-notes --title "Bookconv $TAG"
+          sha256sum pagemink-* > SHA256SUMS.txt
+          gh release create "$TAG" pagemink-* SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" \
+            --verify-tag --draft --generate-notes --title "PageMink $TAG"

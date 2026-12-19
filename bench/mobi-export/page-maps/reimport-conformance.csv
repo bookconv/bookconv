@@ -1,4 +1,4 @@
-file,baseline_fatal,baseline_errors,baseline_warnings,bookconv_fatal,bookconv_errors,bookconv_warnings,calibre_fatal,calibre_errors,calibre_warnings,chapters_matched,matching_ids,body_hrefs_matched,page_links_matched
+file,baseline_fatal,baseline_errors,baseline_warnings,pagemink_fatal,pagemink_errors,pagemink_warnings,calibre_fatal,calibre_errors,calibre_warnings,chapters_matched,matching_ids,body_hrefs_matched,page_links_matched
 WCAG.epub,0,0,0,0,0,0,0,0,1,3,61,42,21
 childrens-literature.epub,0,1,0,0,0,0,0,1,1,3,117,21,92
 georgia-cfi.epub,0,0,0,0,0,0,0,0,1,2,33,25,7

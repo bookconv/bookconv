@@ -27,8 +27,8 @@
   "epubcheck": "5.4.0",
   "book_bytes": {
     "source": 1156166,
-    "previous_bookconv": 582977,
-    "bookconv": 4549281,
+    "previous_pagemink": 582977,
+    "pagemink": 4549281,
     "calibre": 12019
   }
 }

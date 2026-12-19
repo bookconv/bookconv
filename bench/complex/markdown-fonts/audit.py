@@ -14,7 +14,7 @@ from zipfile import ZipFile
 from playwright.sync_api import sync_playwright
 
 EDITIONS = ("otf", "otf-obf", "woff", "woff-obf")
-TOOLS = ("bookconv", "calibre", "baseline")
+TOOLS = ("pagemink", "calibre", "baseline")
 MARKERS = {
     "regular": "T.S. Eliot",
     "bold": "The Waste Land",
@@ -84,10 +84,10 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("proof", type=Path)
     parser.add_argument("corpus", type=Path)
-    parser.add_argument("--repeat", action="store_true", help="also audit Bookconv’s second round trip")
+    parser.add_argument("--repeat", action="store_true", help="also audit PageMink’s second round trip")
     args = parser.parse_args()
     out = csv.writer(sys.stdout, lineterminator="\n")
-    tools = (*TOOLS, "bookconv-repeat") if args.repeat else TOOLS
+    tools = (*TOOLS, "pagemink-repeat") if args.repeat else TOOLS
     out.writerow(("input", "measure", "expected", *tools))
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(channel="chrome")

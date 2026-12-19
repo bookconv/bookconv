@@ -1,4 +1,4 @@
-use bookconv::{convert_file, htmlbook, md2epub::Options};
+use pagemink::{convert_file, htmlbook, md2epub::Options};
 use std::io::Write;
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -33,7 +33,7 @@ fn html_preserves_linked_chapters_navigation_metadata_and_local_resources() {
         entries,
         [
             ("Upper river", "part-2.xhtml#upper", 0),
-            ("Bird count", "part-2.xhtml#bookconv-heading-1", 1),
+            ("Bird count", "part-2.xhtml#pagemink-heading-1", 1),
             ("Lower river", "part-3.xhtml", 0),
         ]
     );
@@ -63,7 +63,7 @@ fn html_preserves_linked_chapters_navigation_metadata_and_local_resources() {
 fn htmlz_uses_the_same_documents_and_resolves_assets_inside_the_archive() {
     static NEXT: AtomicUsize = AtomicUsize::new(0);
     let dir = std::env::temp_dir().join(format!(
-        "bookconv-htmlz-{}-{}",
+        "pagemink-htmlz-{}-{}",
         std::process::id(),
         NEXT.fetch_add(1, Ordering::Relaxed)
     ));

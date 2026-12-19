@@ -164,7 +164,7 @@ xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
 </container>""")
         archive.writestr("book.opf", f"""<package xmlns="http://www.idpf.org/2007/opf" version="3.0"
 unique-identifier="id" xml:lang="en"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
-<dc:identifier id="id">urn:bookconv-font-overrides</dc:identifier><dc:title>Font overrides</dc:title>
+<dc:identifier id="id">urn:pagemink-font-overrides</dc:identifier><dc:title>Font overrides</dc:title>
 <dc:language>en</dc:language><meta property="dcterms:modified">2025-01-01T00:00:00Z</meta>
 </metadata><manifest>{fonts}{pages}{sheets}<item id="nav" href="nav.xhtml" properties="nav"
 media-type="application/xhtml+xml"/></manifest><spine><itemref idref="one"/><itemref idref="two"/>
@@ -209,7 +209,7 @@ def check_indentation(path):
 
 def report(proof, corpus, names):
     writer = csv.writer(sys.stdout, lineterminator="\n")
-    writer.writerow(("input", "sample", "expected_face", "bookconv", "calibre", "previous", "second_pass"))
+    writer.writerow(("input", "sample", "expected_face", "pagemink", "calibre", "previous", "second_pass"))
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(channel="chrome")
         context = browser.new_context()

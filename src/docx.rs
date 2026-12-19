@@ -25,12 +25,12 @@ const MAX_IMAGES: usize = 256 * 1024 * 1024;
 const PAGE: &str = "document.xhtml";
 const CSS: &str = "img{max-width:100%;height:auto}table{border-collapse:collapse}td,th{border:1px solid;padding:.3em}p,li{white-space:pre-wrap}";
 const CAPITALIZATION_CSS: &str =
-    ".bookconv-uppercase{text-transform:uppercase}.bookconv-small-caps{font-variant:small-caps}";
+    ".pagemink-uppercase{text-transform:uppercase}.pagemink-small-caps{font-variant:small-caps}";
 const PAGINATION_CSS: &str = concat!(
-    ".bookconv-page-before{page-break-before:always;break-before:page}",
-    ".bookconv-page-odd{page-break-before:right;break-before:recto}",
-    ".bookconv-page-even{page-break-before:left;break-before:verso}",
-    ".bookconv-page-inline{display:block;page-break-after:always;break-after:page}",
+    ".pagemink-page-before{page-break-before:always;break-before:page}",
+    ".pagemink-page-odd{page-break-before:right;break-before:recto}",
+    ".pagemink-page-even{page-break-before:left;break-before:verso}",
+    ".pagemink-page-inline{display:block;page-break-after:always;break-after:page}",
 );
 
 fn word(node: Node<'_, '_>, name: &str) -> bool {
@@ -180,9 +180,9 @@ enum PageStart {
 impl PageStart {
     fn attr(self) -> &'static str {
         match self {
-            Self::Next => r#" class="bookconv-page-before""#,
-            Self::Odd => r#" class="bookconv-page-odd""#,
-            Self::Even => r#" class="bookconv-page-even""#,
+            Self::Next => r#" class="pagemink-page-before""#,
+            Self::Odd => r#" class="pagemink-page-odd""#,
+            Self::Even => r#" class="pagemink-page-even""#,
         }
     }
 }
@@ -355,9 +355,9 @@ impl<'a> RunStyle<'a> {
 
     fn capitalization_class(self) -> Option<&'static str> {
         if self.uppercase == Some(true) {
-            Some("bookconv-uppercase")
+            Some("pagemink-uppercase")
         } else if self.small_caps == Some(true) {
-            Some("bookconv-small-caps")
+            Some("pagemink-small-caps")
         } else {
             None
         }
@@ -940,7 +940,7 @@ impl<'a> Writer<'a> {
             } else if word(node, "tab") {
                 out.push('\t');
             } else if word(node, "br") && attr(node, "type") == Some("page") {
-                out.push_str(r#"<span class="bookconv-page-inline"></span>"#);
+                out.push_str(r#"<span class="pagemink-page-inline"></span>"#);
             } else if word(node, "br") || word(node, "cr") {
                 out.push_str("<br/>");
             } else if word(node, "noBreakHyphen") {
@@ -1460,12 +1460,12 @@ pub fn read(input: &Path, opts: &Options) -> Result<Publication> {
     let xhtml = format!("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE html>\n<html xmlns=\"http://www.w3.org/1999/xhtml\" xmlns:epub=\"http://www.idpf.org/2007/ops\" lang=\"{lang}\" xml:lang=\"{lang}\"><head><title>{escaped_title}</title><link rel=\"stylesheet\" href=\"docx.css\"/></head><body>{xhtml}</body></html>");
     let mut css = CSS.to_owned();
     css.push_str(&writer.fonts.css);
-    if xhtml.contains(r#"class="bookconv-small-caps""#)
-        || xhtml.contains(r#"class="bookconv-uppercase""#)
+    if xhtml.contains(r#"class="pagemink-small-caps""#)
+        || xhtml.contains(r#"class="pagemink-uppercase""#)
     {
         css.push_str(CAPITALIZATION_CSS);
     }
-    if xhtml.contains(r#"class="bookconv-page-"#) {
+    if xhtml.contains(r#"class="pagemink-page-"#) {
         css.push_str(PAGINATION_CSS);
     }
     Ok(Publication {

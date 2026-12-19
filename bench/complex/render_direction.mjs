@@ -49,7 +49,7 @@ with ZipFile(sys.argv[1]) as book:
             print(posixpath.normpath(posixpath.join(posixpath.dirname(package), unquote(item.get("href")))))
 `;
 
-const directory = await mkdtemp(join(tmpdir(), 'bookconv-direction-'));
+const directory = await mkdtemp(join(tmpdir(), 'pagemink-direction-'));
 try {
     const browser = await chromium.launch({ channel: 'chrome', headless: true });
     try {

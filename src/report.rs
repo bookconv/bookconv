@@ -446,10 +446,10 @@ fn as_epub(path: &Path, folder: &Path) -> Result<Inventory> {
 
 /// Compare a finished conversion with its source.
 ///
-/// Anything that is not an EPUB is read back through Bookconv's own importer, so
+/// Anything that is not an EPUB is read back through PageMink's own importer, so
 /// a loss here can come from writing the file or from reading it again.
 pub fn compare(original: &Path, result: &Path) -> Result<Vec<Line>> {
-    let folder = tempfile::Builder::new().prefix("bookconv-").tempdir().context("cannot create a temporary folder")?;
+    let folder = tempfile::Builder::new().prefix("pagemink-").tempdir().context("cannot create a temporary folder")?;
     let (first, second) = (folder.path().join("original"), folder.path().join("result"));
     std::fs::create_dir(&first)?;
     std::fs::create_dir(&second)?;

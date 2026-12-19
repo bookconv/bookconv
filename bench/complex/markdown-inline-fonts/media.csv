@@ -1,4 +1,4 @@
-input,sample,expected_face,bookconv,calibre,previous,second_pass
+input,sample,expected_face,pagemink,calibre,previous,second_pass
 media-screen,body,OldStandardTT-Regular,1,0,0,1
 media-screen,nested,OldStandardTT-Bold,1,0,0,1
 media-screen,import,OldStandardTT-Regular,1,0,0,1

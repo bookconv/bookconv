@@ -37,7 +37,7 @@ const EPUB_NS_DECL: &str = r#" xmlns:epub="http://www.idpf.org/2007/ops""#;
 const CSS: &str = "body{line-height:1.5;margin:1em}h1,h2,h3{line-height:1.2}\
 img{max-width:100%;height:auto}pre{white-space:pre-wrap;font-size:.9em}\
 blockquote{margin-left:1em;padding-left:1em;border-left:2px solid #999}\
-table{border-collapse:collapse}td,th{border:1px solid #999;padding:var(--bookconv-cell-padding,.3em .6em)}";
+table{border-collapse:collapse}td,th{border:1px solid #999;padding:var(--pagemink-cell-padding,.3em .6em)}";
 
 struct Chapter {
     title: String,
@@ -64,7 +64,7 @@ fn has_simple_key(line: &str) -> bool {
     })
 }
 
-/// Read the scalars and block sequences used in bookconv front matter.
+/// Read the scalars and block sequences used in pagemink front matter.
 fn front_matter(md: &str) -> (HashMap<String, Vec<String>>, &str) {
     let mut map: HashMap<String, Vec<String>> = HashMap::new();
     let Some(rest) = md
@@ -137,7 +137,7 @@ impl LayoutScope {
     fn open(&self) -> Option<Event<'static>> {
         let mut attributes = String::new();
         if self.family != 0 {
-            attributes.push_str(&format!(" class=\"bookconv-font-{}\"", self.family));
+            attributes.push_str(&format!(" class=\"pagemink-font-{}\"", self.family));
         }
         if let Some(direction) = self.direction {
             attributes.push_str(&format!(" dir=\"{direction}\""));
@@ -162,7 +162,7 @@ fn layout_change(event: &Event<'_>) -> Option<LayoutChange> {
     };
     let (key, value) = html
         .trim()
-        .strip_prefix("<!-- bookconv:")?
+        .strip_prefix("<!-- pagemink:")?
         .strip_suffix(" -->")?
         .split_once('=')?;
     match key {
@@ -469,7 +469,7 @@ pub fn convert(
 
     // One renderer keeps footnote numbers and reference definitions global.
     // A marker outside all open blocks identifies each XHTML page break.
-    let mut marker = "<!--bookconv-chapter-break-->".to_owned();
+    let mut marker = "<!--pagemink-chapter-break-->".to_owned();
     while text.contains(&marker) {
         marker.insert(marker.len() - 3, '-');
     }
@@ -484,7 +484,7 @@ pub fn convert(
     let mut layout_open = false;
     let mut depth = 0usize;
     let has_layout = ["dir", "lang", "writing", "font-family"]
-        .iter().any(|key| text.contains(&format!("<!-- bookconv:{key}=")));
+        .iter().any(|key| text.contains(&format!("<!-- pagemink:{key}=")));
     let events = events.into_iter().enumerate().flat_map(|(index, event)| {
         if has_layout && !html_block_boundary(&event) {
             if depth == 0 {

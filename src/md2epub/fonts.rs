@@ -1,4 +1,4 @@
-//! Restore the companion fonts referenced in Bookconv Markdown front matter.
+//! Restore the companion fonts referenced in PageMink Markdown front matter.
 
 use crate::mdexport::fonts::{self, FontRule};
 use std::collections::HashMap;
@@ -26,7 +26,7 @@ fn load(root: &Path, name: &str, budget: usize) -> Option<(Vec<u8>, &'static str
     }
     let (index, expected_extension) = file
         .to_str()?
-        .strip_prefix("bookconv-font-")?
+        .strip_prefix("pagemink-font-")?
         .split_once('.')?;
     if index.is_empty() || !index.bytes().all(|byte| byte.is_ascii_digit()) {
         return None;

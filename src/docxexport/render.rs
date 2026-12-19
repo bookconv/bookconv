@@ -442,7 +442,7 @@ impl Renderer<'_, '_> {
             return;
         };
         if self.emitted.insert(id) {
-            write!(p.runs, r#"<w:bookmarkStart w:id="{id}" w:name="Bookconv{id}"/><w:bookmarkEnd w:id="{id}"/>"#).unwrap();
+            write!(p.runs, r#"<w:bookmarkStart w:id="{id}" w:name="PageMink{id}"/><w:bookmarkEnd w:id="{id}"/>"#).unwrap();
         }
     }
 
@@ -549,7 +549,7 @@ impl Renderer<'_, '_> {
         }
         let target = destination(self.path, href)?;
         let id = self.export.bookmarks.get(&target)?;
-        Some(format!(r#"w:anchor="Bookconv{id}""#))
+        Some(format!(r#"w:anchor="PageMink{id}""#))
     }
 
     fn asset(

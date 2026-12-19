@@ -45,7 +45,7 @@ def write_epubcheck_report(items, outputs, report):
     with report.open("w", encoding="utf-8", newline="") as stream:
         writer = csv.writer(stream, lineterminator="\n")
         writer.writerow(("id", "tool", "version", "fatals", "errors", "warnings", "message_ids"))
-        for tool in ("bookconv", "calibre"):
+        for tool in ("pagemink", "calibre"):
             for item in sorted(items, key=lambda item: item["id"]):
                 name = item["id"]
                 path = outputs / tool / "epubcheck" / f"{name}.epub.json"
@@ -60,7 +60,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("texts", type=Path)
     parser.add_argument("epubs", type=Path)
-    parser.add_argument("outputs", type=Path, help="folder with bookconv/calibre import and export subfolders")
+    parser.add_argument("outputs", type=Path, help="folder with pagemink/calibre import and export subfolders")
     parser.add_argument("report", type=Path)
     parser.add_argument("--epubcheck-report", type=Path, help="summarize EPUBCheck JSON reports for both tools")
     args = parser.parse_args()
@@ -75,7 +75,7 @@ def main():
             text = (args.texts / item["filename"]).read_text(encoding="utf-8-sig")
             lines = [line for line in text.splitlines() if line.strip()]
             from_epub, _ = epub_content(args.epubs / f"{name}.epub")
-            for tool in ("bookconv", "calibre"):
+            for tool in ("pagemink", "calibre"):
                 epub = args.outputs / tool / "import" / f"{name}.epub"
                 exported = args.outputs / tool / "export" / f"{name}.txt"
                 decoded, _ = epub_content(epub)

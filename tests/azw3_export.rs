@@ -1,10 +1,10 @@
-use bookconv::{convert_file, md2epub::Options, mobi};
+use pagemink::{convert_file, md2epub::Options, mobi};
 use std::io::Write;
 use std::path::Path;
 use zip::{write::SimpleFileOptions, ZipWriter};
 
 const PNG: &[u8] = include_bytes!("fixtures/html-survey/illustrations/river.png");
-const FONT: &[u8] = include_bytes!("fixtures/bookconv-fixture.ttf");
+const FONT: &[u8] = include_bytes!("fixtures/pagemink-fixture.ttf");
 
 fn fixture(path: &Path, obfuscate_font: bool) {
     let mut zip = ZipWriter::new(std::fs::File::create(path).unwrap());
@@ -12,7 +12,7 @@ fn fixture(path: &Path, obfuscate_font: bool) {
     zip.start_file("mimetype", opts).unwrap();
     zip.write_all(b"application/epub+zip").unwrap();
     let container = br#"<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container" version="1.0"><rootfiles><rootfile full-path="book.opf" media-type="application/oebps-package+xml"/></rootfiles></container>"#;
-    let package = br#"<package xmlns="http://www.idpf.org/2007/opf" xmlns:dc="http://purl.org/dc/elements/1.1/" version="3.0" unique-identifier="id"><metadata><dc:title>River survey</dc:title><dc:creator>Mae Reed</dc:creator><dc:creator>Ivo Gale</dc:creator><dc:language>fr-CA</dc:language><dc:identifier id="id">urn:bookconv:fixture</dc:identifier><meta property="dcterms:modified">2026-01-01T00:00:00Z</meta></metadata><manifest>
+    let package = br#"<package xmlns="http://www.idpf.org/2007/opf" xmlns:dc="http://purl.org/dc/elements/1.1/" version="3.0" unique-identifier="id"><metadata><dc:title>River survey</dc:title><dc:creator>Mae Reed</dc:creator><dc:creator>Ivo Gale</dc:creator><dc:language>fr-CA</dc:language><dc:identifier id="id">urn:pagemink:fixture</dc:identifier><meta property="dcterms:modified">2026-01-01T00:00:00Z</meta></metadata><manifest>
         <item id="p1" href="chapters/one.xhtml" media-type="application/xhtml+xml"/>
         <item id="p2" href="chapters/caf%C3%A9.xhtml" media-type="application/xhtml+xml"/>
         <item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>
@@ -30,10 +30,10 @@ fn fixture(path: &Path, obfuscate_font: bool) {
     let mut font = FONT.to_vec();
     if obfuscate_font {
         package = package.replace(
-            "<dc:identifier id=\"id\">urn:bookconv:fixture</dc:identifier>",
-            "<dc:identifier>other</dc:identifier><dc:identifier id=\"id\"> urn:bookconv:\nfixture </dc:identifier>",
+            "<dc:identifier id=\"id\">urn:pagemink:fixture</dc:identifier>",
+            "<dc:identifier>other</dc:identifier><dc:identifier id=\"id\"> urn:pagemink:\nfixture </dc:identifier>",
         );
-        let key = b"\x55\x69\x34\x0c\xa1\xed\x28\x2f\xa2\x84\x99\x79\x9f\xd8\xe9\x17\x31\x0f\x30\x2e";
+        let key = b"\xcc\x76\xb5\x96\xb9\x20\x7a\xd7\xcb\x07\x91\x76\xb0\x7c\x3c\x92\x75\x31\xa7\x89";
         for (byte, mask) in font.iter_mut().take(1040).zip(key.iter().cycle()) {
             *byte ^= mask;
         }

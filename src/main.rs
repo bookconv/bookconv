@@ -1,5 +1,5 @@
 use anyhow::{bail, Context, Result};
-use bookconv::{
+use pagemink::{
     cbz, check, convert_file, docx, epub::Book, fb2, htmlbook, md2epub::Options, mobi, plain, report, util::name_key, Format,
 };
 use clap::{Parser, Subcommand, ValueEnum};
@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 #[derive(Parser)]
-#[command(name = "bookconv", version, about = "Fast native ebook conversion")]
+#[command(name = "pagemink", version, about = "Fast native ebook conversion")]
 struct Cli {
     #[command(subcommand)]
     cmd: Cmd,

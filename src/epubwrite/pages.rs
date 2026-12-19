@@ -180,7 +180,7 @@ pub(crate) fn collect<'a>(path: &str, xhtml: &'a str) -> Pages<'a> {
             Some(id) => Cow::Borrowed(id),
             None => {
                 let fresh = loop {
-                    let id = format!("bookconv-page-{next_id}");
+                    let id = format!("pagemink-page-{next_id}");
                     next_id += 1;
                     if !reserved.contains(id.as_str()) {
                         break id;

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Run bookconv over the complex-layout corpus and record every result.
+"""Run pagemink over the complex-layout corpus and record every result.
 
-usage: python3 bench/complex/run.py --out DIR [--bookconv target/release/bookconv]
+usage: python3 bench/complex/run.py --out DIR [--pagemink target/release/pagemink]
            [--epubcheck target/epubcheck/epubcheck-5.4.0/epubcheck.jar]
            [--corpus corpus/complex] [--workers 6]
 
@@ -15,7 +15,7 @@ Stages, each recorded per file:
 Every EPUBCheck message is written to messages.csv with `in_source`: yes when
 EPUBCheck raises the same message for the source EPUB (a defect the book
 already had), no when it appears only after conversion. For the Calibre-made
-Kindle files "no" means bookconv or Calibre introduced it; the two cannot be
+Kindle files "no" means pagemink or Calibre introduced it; the two cannot be
 told apart from the output alone.
 
 Nothing is filtered: a conversion that fails, times out or cannot be audited
@@ -117,10 +117,10 @@ def spine_characters(path):
     return parser.chars
 
 
-def convert(bookconv, source, target):
+def convert(pagemink, source, target):
     started = time.perf_counter()
     try:
-        run = subprocess.run([bookconv, "convert", str(source), str(target)],
+        run = subprocess.run([pagemink, "convert", str(source), str(target)],
                              capture_output=True, text=True, timeout=600)
     except subprocess.TimeoutExpired:
         return "timeout", "", 600.0
@@ -149,14 +149,14 @@ def counts(found, baseline):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--out", required=True)
-    parser.add_argument("--bookconv", default=str(ROOT / "target" / "release" / "bookconv"))
+    parser.add_argument("--pagemink", default=str(ROOT / "target" / "release" / "pagemink"))
     parser.add_argument("--epubcheck", default=str(ROOT / "target" / "epubcheck" / "epubcheck-5.4.0" / "epubcheck.jar"))
     parser.add_argument("--corpus", default=str(ROOT / "corpus" / "complex"))
     parser.add_argument("--workers", type=int, default=6)
-    parser.add_argument("--commit", help="commit the bookconv binary was built from (default: this checkout's HEAD)")
+    parser.add_argument("--commit", help="commit the pagemink binary was built from (default: this checkout's HEAD)")
     args = parser.parse_args()
-    corpus, out, bookconv, jar = Path(args.corpus), Path(args.out), args.bookconv, args.epubcheck
-    for needed in (Path(bookconv), Path(jar), corpus / "epub"):
+    corpus, out, pagemink, jar = Path(args.corpus), Path(args.out), args.pagemink, args.epubcheck
+    for needed in (Path(pagemink), Path(jar), corpus / "epub"):
         if not needed.exists():
             sys.exit(f"missing: {needed}")
     work = out / "work"
@@ -188,7 +188,7 @@ def main():
             row.update(source_check="ok", source_errors=errors, source_warnings=warnings, source_codes=codes)
             note("source", source.name, found, None)
         markdown = work / "md" / f"{name}.md"
-        status, detail, seconds = convert(bookconv, source, markdown)
+        status, detail, seconds = convert(pagemink, source, markdown)
         row.update(markdown=status, markdown_detail=detail, markdown_seconds=seconds)
         if status == "ok":
             try:
@@ -197,7 +197,7 @@ def main():
             except Exception as error:  # noqa: BLE001
                 row["markdown_detail"] = "audit_error: " + str(error)[:160]
             rebuilt = work / "roundtrip" / f"{name}.epub"
-            status, detail, seconds = convert(bookconv, markdown, rebuilt)
+            status, detail, seconds = convert(pagemink, markdown, rebuilt)
             row.update(roundtrip=status, roundtrip_detail=detail, roundtrip_seconds=seconds)
             if status == "ok":
                 found, problem = epubcheck(jar, rebuilt, work / "reports" / f"roundtrip-{name}.json")
@@ -214,11 +214,11 @@ def main():
     def kindle_row(job):
         path, origin, source = job
         row = {"file": path.name, "origin": origin, "source": source.name if source else ""}
-        info = subprocess.run([bookconv, "info", str(path)], capture_output=True, text=True, timeout=120)
+        info = subprocess.run([pagemink, "info", str(path)], capture_output=True, text=True, timeout=120)
         fields = dict(line.split(":", 1) for line in info.stdout.splitlines() if ":" in line)
         row["format"] = fields.get("Format", "").strip()
         target = work / "kindle" / f"{path.name}.epub"
-        status, detail, seconds = convert(bookconv, path, target)
+        status, detail, seconds = convert(pagemink, path, target)
         row.update(convert=status, detail=detail, seconds=seconds)
         if status == "ok":
             baseline = baselines.get(source.name) if source else None
@@ -237,7 +237,7 @@ def main():
                     row["text_retention"] = round(kept / total, 4) if total else ""
                 except Exception as error:  # noqa: BLE001
                     row["detail"] = "audit_error: " + str(error)[:160]
-        status, detail, _ = convert(bookconv, path, work / "kindle-md" / f"{path.name}.md")
+        status, detail, _ = convert(pagemink, path, work / "kindle-md" / f"{path.name}.md")
         row["markdown"] = status if status == "ok" else f"{status}: {detail}"
         return row
 
@@ -311,7 +311,7 @@ def main():
                 coverage[relative.as_posix()] = "verified"
     run = {
         "downloaded_input_coverage": coverage,
-        "bookconv_sha256": hashlib.sha256(Path(bookconv).read_bytes()).hexdigest(),
+        "pagemink_sha256": hashlib.sha256(Path(pagemink).read_bytes()).hexdigest(),
         "commit": args.commit or output(["git", "rev-parse", "HEAD"]),
         "uncommitted_source_changes": bool(subprocess.run(
             ["git", "status", "--porcelain", "--untracked-files=no", "--", "src", "Cargo.toml", "Cargo.lock"],

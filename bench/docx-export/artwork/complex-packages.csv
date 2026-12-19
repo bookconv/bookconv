@@ -1,4 +1,4 @@
-file,source_sha256,input_status,baseline_exit,bookconv_exit,normalized_package_entries_match
+file,source_sha256,input_status,baseline_exit,pagemink_exit,normalized_package_entries_match
 GhV-oeb-page.epub,c679ef8b13f12541927f0a292dc8ab72296151720ebd330c14475cbe4b4d4516,available,0,0,True
 WCAG.epub,19fe9e1e1c431c3b631877b54cfebba34b80aca87709c8e6162d07c465f05f5c,available,0,0,True
 accessible_epub_3.epub,67f75b8e3cd1abe4bb143d91d5424191d5af3115c9d26ff029a38e19f8d16feb,available,0,0,True

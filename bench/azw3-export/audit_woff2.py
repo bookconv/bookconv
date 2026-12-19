@@ -161,18 +161,18 @@ def names():
 
 def report(directory):
     writer = csv.writer(sys.stdout, lineterminator="\n")
-    writer.writerow(("input", "sha256", "expected", "bookconv_azw3", "bookconv_epub",
+    writer.writerow(("input", "sha256", "expected", "pagemink_azw3", "pagemink_epub",
                      "calibre_azw3", "calibre_epub", "previous_azw3", "previous_epub"))
     for seed, name, _ in names():
         source = directory / f"{name}.epub"
         expected = epub_fonts(source, (".woff2",))
         assert expected.total() == (3 if seed == "wasteland-otf" else 6)
         row = [name, sha256(source.read_bytes()).hexdigest(), expected.total()]
-        for tool in ("bookconv", "calibre", "baseline"):
+        for tool in ("pagemink", "calibre", "baseline"):
             raw = azw3_fonts(directory / tool / f"{name}.azw3")
             rebuilt = epub_fonts(directory / tool / f"{name}.epub", (".otf", ".ttf"))
             row.extend([(raw & expected).total(), (rebuilt & expected).total()])
-            if tool == "bookconv":
+            if tool == "pagemink":
                 assert raw == rebuilt == expected, (name, expected, raw, rebuilt)
         writer.writerow(row)
 
@@ -193,7 +193,7 @@ def browser_report(directory):
         },
     }
     writer = csv.writer(sys.stdout, lineterminator="\n")
-    writer.writerow(("input", "sample", "source_face", "bookconv_face", "calibre_face"))
+    writer.writerow(("input", "sample", "source_face", "pagemink_face", "calibre_face"))
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(channel="chrome")
         context = browser.new_context()
@@ -204,14 +204,14 @@ def browser_report(directory):
         for seed, name, _ in names():
             # The raw browser EPUB probe uses the corresponding plain WOFF2 edition.
             source = probe.render_faces(page, cdp, directory / f"{seed}-woff2.epub", markers[seed])
-            bookconv, calibre = [
+            pagemink, calibre = [
                 probe.render_faces(page, cdp, directory / tool / f"{name}.epub", markers[seed])
-                for tool in ("bookconv", "calibre")
+                for tool in ("pagemink", "calibre")
             ]
             assert source.keys() == markers[seed].keys() and all(source.values()), (name, source)
-            assert source == bookconv, (name, source, bookconv)
+            assert source == pagemink, (name, source, pagemink)
             for marker, faces in source.items():
-                writer.writerow((name, marker, ", ".join(faces), ", ".join(bookconv[marker]),
+                writer.writerow((name, marker, ", ".join(faces), ", ".join(pagemink[marker]),
                                  ", ".join(calibre.get(marker) or [])))
 
 
@@ -219,7 +219,7 @@ def regression(corpus, current, prior, workers):
     def compare(source):
         with TemporaryDirectory() as directory:
             directory = Path(directory)
-            before, after = directory / "prior.azw3", directory / "bookconv.azw3"
+            before, after = directory / "prior.azw3", directory / "pagemink.azw3"
             for binary, output in ((prior, before), (current, after)):
                 subprocess.run([binary, "convert", source, output], check=True, capture_output=True)
             original = sha256(before.read_bytes()).hexdigest()
@@ -227,7 +227,7 @@ def regression(corpus, current, prior, workers):
             return source.name, original, rebuilt, int(original == rebuilt)
 
     writer = csv.writer(sys.stdout, lineterminator="\n")
-    writer.writerow(("input", "previous_sha256", "bookconv_sha256", "identical"))
+    writer.writerow(("input", "previous_sha256", "pagemink_sha256", "identical"))
     with ThreadPoolExecutor(workers) as pool:
         writer.writerows(pool.map(compare, sorted(corpus.glob("*.epub"))))
 
@@ -237,8 +237,8 @@ if __name__ == "__main__":
     parser.add_argument("command", choices=("fixtures", "report", "browser", "regression"))
     parser.add_argument("directory", type=Path)
     parser.add_argument("--corpus", type=Path, default=Path("corpus/complex/epub"))
-    parser.add_argument("--bookconv", type=Path)
-    parser.add_argument("--prior-bookconv", type=Path)
+    parser.add_argument("--pagemink", type=Path)
+    parser.add_argument("--prior-pagemink", type=Path)
     parser.add_argument("--workers", type=int, default=3)
     args = parser.parse_args()
     if args.command == "fixtures":
@@ -250,6 +250,6 @@ if __name__ == "__main__":
     elif args.command == "browser":
         browser_report(args.directory)
     else:
-        if not args.bookconv or not args.prior_bookconv:
-            parser.error("regression requires --bookconv and --prior-bookconv")
-        regression(args.corpus, args.bookconv, args.prior_bookconv, args.workers)
+        if not args.pagemink or not args.prior_pagemink:
+            parser.error("regression requires --pagemink and --prior-pagemink")
+        regression(args.corpus, args.pagemink, args.prior_pagemink, args.workers)

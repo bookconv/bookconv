@@ -66,14 +66,14 @@ def reimported_vectors(path):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("outputs", type=Path, help="Directory with bookconv, calibre, prior, and roundtrip directories")
+    parser.add_argument("outputs", type=Path, help="Directory with pagemink, calibre, prior, and roundtrip directories")
     parser.add_argument("books", nargs="+", help="Input basenames without extension")
     args = parser.parse_args()
     table = csv.writer(sys.stdout, lineterminator="\n")
     table.writerow(("book", "converter", "conversion", "native_svg_drawings", "png_fallbacks",
                     "page_breaks", "same_svg_after_reimport"))
     for name in args.books:
-        for converter in ("bookconv", "calibre", "prior"):
+        for converter in ("pagemink", "calibre", "prior"):
             path = args.outputs / converter / (name + ".docx")
             if not path.is_file():
                 log = path.with_suffix(".log")
@@ -83,7 +83,7 @@ def main():
             vectors, fallbacks, breaks = word_images(path)
             rebuilt = args.outputs / "roundtrip" / (name + ".epub")
             matched = ""
-            if converter == "bookconv" and rebuilt.is_file():
+            if converter == "pagemink" and rebuilt.is_file():
                 reimported = list(reimported_vectors(rebuilt))
                 assert len(vectors) == len(reimported), name
                 matched = sum(sha256(a).hexdigest() == b for a, b in zip(vectors, reimported))

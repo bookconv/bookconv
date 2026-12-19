@@ -44,7 +44,7 @@ def matches(path, book):
 
 
 def download(path, book):
-    request = urllib.request.Request(book["url"], headers={"User-Agent": "bookconv-corpus/1.0"})
+    request = urllib.request.Request(book["url"], headers={"User-Agent": "pagemink-corpus/1.0"})
     # Publish only complete, verified bytes. The temporary directory is on the same filesystem.
     with tempfile.TemporaryDirectory(dir=path.parent) as scratch:
         partial = Path(scratch) / path.name

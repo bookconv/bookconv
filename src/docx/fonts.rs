@@ -170,7 +170,7 @@ impl Embedded {
                 let next_family = result.families.len() + 1;
                 let family = result.families.entry(name.clone()).or_insert(next_family);
                 let url = &resources[*index].name;
-                writeln!(result.css, "@font-face{{font-family:bookconv-word-{family};font-weight:{weight};font-style:{style};src:url({url})}}").unwrap();
+                writeln!(result.css, "@font-face{{font-family:pagemink-word-{family};font-weight:{weight};font-style:{style};src:url({url})}}").unwrap();
             }
         }
         (result, resources)
@@ -201,7 +201,7 @@ impl Embedded {
         };
         let write = |out: &mut String, text, face| {
             if let Some(face) = face {
-                write!(out, r#"<span style="font-family:bookconv-word-{face};font-weight:{weight};font-style:{slant}">"#).unwrap();
+                write!(out, r#"<span style="font-family:pagemink-word-{face};font-weight:{weight};font-style:{slant}">"#).unwrap();
             }
             out.push_str(&xml_escape(text));
             if face.is_some() {

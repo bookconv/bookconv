@@ -1,4 +1,4 @@
-# Bookconv web app
+# PageMink web app
 
 Converts books inside the browser, using the same Rust code as the command line compiled to WebAssembly. Books are not uploaded. No account is needed.
 
@@ -27,10 +27,10 @@ node --test web/test/
 
 Build, then upload `web/public/` to any static host over HTTPS. Two settings matter:
 
-- Serve `bookconv.wasm` as `application/wasm`.
+- Serve `pagemink.wasm` as `application/wasm`.
 - Compress it. It is about 8.7 MB, or 2.1 MB with Brotli.
 
-`web/public/bookconv.wasm` is not in Git, so build it before each upload.
+`web/public/pagemink.wasm` is not in Git, so build it before each upload.
 
 ## Optional sign-in
 

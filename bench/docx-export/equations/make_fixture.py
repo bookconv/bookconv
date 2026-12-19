@@ -12,7 +12,7 @@ CONTAINER = """<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container
 
 PACKAGE = """<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="id">
   <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
-    <dc:identifier id="id">urn:bookconv:equations</dc:identifier>
+    <dc:identifier id="id">urn:pagemink:equations</dc:identifier>
     <dc:title>Equation exercise</dc:title>
     <dc:language>en</dc:language>
     <meta property="dcterms:modified">2026-12-13T00:00:00Z</meta>

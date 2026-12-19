@@ -96,7 +96,7 @@ def target_matches(raw, offset, fragment, number):
         body = START_TAG.match(raw, opening) if opening >= 0 else None
         return body is not None and body.end() == offset
     if fragment.startswith("epubcfi("):
-        fragment = f"bookconv-page-{number}"
+        fragment = f"pagemink-page-{number}"
     tag = START_TAG.match(raw, offset)
     if not tag:
         return False

@@ -7,7 +7,7 @@
       {
         "file": "israelsailing.epub",
         "same_direction": 110,
-        "tool": "bookconv"
+        "tool": "pagemink"
       },
       {
         "file": "israelsailing.epub",
@@ -24,7 +24,7 @@
       {
         "file": "regime-anticancer-arabic.epub",
         "same_direction": 145,
-        "tool": "bookconv"
+        "tool": "pagemink"
       },
       {
         "file": "regime-anticancer-arabic.epub",
