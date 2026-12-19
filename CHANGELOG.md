@@ -2,6 +2,10 @@
 
 ## 0.2.0
 
+### Renamed
+
+- The project is now **PageMink** (formerly bookconv). The command is `pagemink`, and the markers written into Markdown and EPUB output use the new name, so Markdown exported by 0.1.0 should be re-exported before converting it back.
+
 ### New formats
 
 - **Output:** AZW3, legacy MOBI, DOCX, Kobo KEPUB, HTMLZ, and TXT from EPUB.
