@@ -7,7 +7,7 @@
   "calibre_sha256": "c6710891e5a2806300d398c0c4b7fba3724dacb521f06e07fa75b8c7bc13a195",
   "kindleunpack_commit": "bf0ca6ece4e73494625e7950be3e259b6260774c",
   "epubcheck_version": "5.4.0",
-  "bookconv_arguments": [
+  "pagemink_arguments": [
     "convert",
     "INPUT.epub",
     "OUTPUT.azw3"

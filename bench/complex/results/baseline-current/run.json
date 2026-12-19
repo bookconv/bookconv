@@ -52,7 +52,7 @@
     "kindle/eloquent-javascript.mobi": "verified",
     "kindle/progit.mobi": "verified"
   },
-  "bookconv_sha256": "3b5eed073813a0d8535e45db2e11d56af59f83a514a640207b8b02433ad8b55d",
+  "pagemink_sha256": "3b5eed073813a0d8535e45db2e11d56af59f83a514a640207b8b02433ad8b55d",
   "commit": "1519c70498878a458e563a42c412ab8d77d0c64b",
   "uncommitted_source_changes": false,
   "epubcheck": "epubcheck-5.4.0",

@@ -134,7 +134,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "bookconv"
+name = "pagemink"
 version = "0.2.0"
 dependencies = [
  "anyhow",

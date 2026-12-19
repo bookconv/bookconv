@@ -85,7 +85,7 @@ def audit(job):
     reference_phrases = phrases(tokens)
     sequence_count = sum(reference_phrases.values())
     rows = []
-    for tool in ("bookconv", "calibre"):
+    for tool in ("pagemink", "calibre"):
         path = outputs / tool / (epub.stem + ".htmlz")
         prefix = (book["id"], tool, len(members), len(spine), len(images), len(tokens), sequence_count)
         if not path.is_file():
@@ -95,7 +95,7 @@ def audit(job):
             index = load_html(archive.read("index.html"))
             files = set(archive.namelist())
             image_hashes = {digest(archive.read(name)) for name in files if Path(name).suffix.lower() in IMAGES}
-            if tool == "bookconv":
+            if tool == "pagemink":
                 ordered = [archive_path("index.html", path) for path in index.xpath("//nav[1]/ol/li/a/@href")]
                 exact_order = ordered == [f"book/{path}" for path in spine]
                 identical = sum(f"book/{path}" in files and digest(archive.read(f"book/{path}")) == value
@@ -116,7 +116,7 @@ def audit(job):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("books", type=Path)
-    parser.add_argument("outputs", type=Path, help="folder with bookconv and calibre subfolders")
+    parser.add_argument("outputs", type=Path, help="folder with pagemink and calibre subfolders")
     parser.add_argument("report", type=Path)
     parser.add_argument("--jobs", type=int, default=1)
     args = parser.parse_args()

@@ -1,4 +1,4 @@
-group,file,source_sha256,status,baseline_exit,bookconv_exit,normalized_entries_match
+group,file,source_sha256,status,baseline_exit,pagemink_exit,normalized_entries_match
 gutenberg,pg31479.epub,aedf6836b6294574f82528b67ecb7ca898e30df08e790b79768ae11255e70124,converted,0,0,True
 gutenberg,pg21709.epub,513e29937f714a822fb509da154e45537f36eb3bc1597d58d92e1088b6be1454,converted,0,0,True
 gutenberg,pg8108.epub,bedb5b251778c9fa57460dc5e1ac8f543886ab4c138f87123629f4a4d99f44b5,converted,0,0,True

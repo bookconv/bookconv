@@ -145,7 +145,7 @@ fn full_chapter_scope<'a, 'input>(body: Node<'a, 'input>) -> Option<Node<'a, 'in
     if !scope.has_tag_name("div") || children.next().is_some() {
         return None;
     }
-    let number = scope.attribute("class")?.strip_prefix("bookconv-font-")?;
+    let number = scope.attribute("class")?.strip_prefix("pagemink-font-")?;
     number.parse::<usize>().ok().filter(|number| *number != 0)?;
     Some(scope)
 }
@@ -300,7 +300,7 @@ impl Assets<'_> {
                 self.remaining = self.remaining.checked_sub(bytes.len())?;
                 let mut index = self.result.files.len() + 1;
                 let name = loop {
-                    let name = format!("bookconv-font-{index:04}.{ext}");
+                    let name = format!("pagemink-font-{index:04}.{ext}");
                     if self.reserved.insert(name.clone()) {
                         break name;
                     }
@@ -340,7 +340,7 @@ impl Assets<'_> {
                 .aliases
                 .entry(sources)
                 .or_insert_with_key(|sources| {
-                    let alias = format!("Bookconv Embedded {index}");
+                    let alias = format!("PageMink Embedded {index}");
                     let mut prefix = String::from("@font-face{font-family:");
                     serialize_string(&alias, &mut prefix).unwrap();
                     self.result

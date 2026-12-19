@@ -5,8 +5,8 @@ use cssparser::{
 };
 use roxmltree::Node;
 
-pub(super) const MARKER: &str = "data-bookconv-verse";
-pub(super) const MARKER_ATTR: &str = " data-bookconv-verse=\"\"";
+pub(super) const MARKER: &str = "data-pagemink-verse";
+pub(super) const MARKER_ATTR: &str = " data-pagemink-verse=\"\"";
 
 pub(super) fn root(node: Node<'_, '_>) -> bool {
     const EPUB_NS: &str = "http://www.idpf.org/2007/ops";

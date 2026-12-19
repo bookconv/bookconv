@@ -1,4 +1,4 @@
-input,sha256,expected,bookconv_azw3,bookconv_epub,calibre_azw3,calibre_epub,previous_azw3,previous_epub
+input,sha256,expected,pagemink_azw3,pagemink_epub,calibre_azw3,calibre_epub,previous_azw3,previous_epub
 wasteland-otf-woff2,a2df226ae7ccfd2931697c7022725b2683f8ff5456a65761b939f5c96874bda4,3,3,3,0,0,0,0
 wasteland-otf-woff2-obf,5894d0a3ecad035276e98b11cd4c7157bb28263c30388ed8e5ea1a35ed28cf79,3,3,3,0,0,0,0
 accessible_epub_3-woff2,6638c270eefd5c9b4ce186ddfd11f3b023fd4053a70db274c2111fb34d5972bd,6,6,6,0,0,0,0

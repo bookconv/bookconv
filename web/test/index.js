@@ -11,7 +11,7 @@ import { zip } from '../public/archive.js';
 
 let loads = 0;
 globalThis.fetch = async url => {
-  assert.equal(url.href, new URL('../public/bookconv.wasm', import.meta.url).href);
+  assert.equal(url.href, new URL('../public/pagemink.wasm', import.meta.url).href);
   loads++;
   return new Response(readFileSync(url));
 };
@@ -30,7 +30,7 @@ const md = fixture('cross-chapter.md');
 const file = (data, ext, stem = 'Sample') => new File([data], stem + '.' + ext);
 const convert = (data, from, to) => engine.convert(file(data, from), { to });
 const comic = zip([['page1.png', fixture('cbz/page1.png')]]);
-const dir = mkdtempSync(join(tmpdir(), 'bookconv-'));
+const dir = mkdtempSync(join(tmpdir(), 'pagemink-'));
 after(() => {
   engine.dispose();
   rmSync(dir, { recursive: true });
@@ -124,7 +124,7 @@ test('native byte parity for every EPUB export', async () => {
   const input = join(dir, 'Sample.epub');
   writeFileSync(input, new Uint8Array(await blob.arrayBuffer()));
   execFileSync('cargo', ['build', '--locked', '--offline']);
-  const binary = join(process.env.CARGO_TARGET_DIR || 'target', 'debug', 'bookconv');
+  const binary = join(process.env.CARGO_TARGET_DIR || 'target', 'debug', 'pagemink');
   const source = join(dir, 'Sample.md');
   const native = join(dir, 'native.epub');
   writeFileSync(source, md);

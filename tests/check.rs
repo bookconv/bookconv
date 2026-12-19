@@ -1,6 +1,6 @@
-//! `bookconv check`, `convert --report`, and round trips measured with them.
+//! `pagemink check`, `convert --report`, and round trips measured with them.
 
-use bookconv::{check, convert_file, md2epub::Options, report};
+use pagemink::{check, convert_file, md2epub::Options, report};
 use std::collections::HashSet;
 use std::io::Write;
 use std::path::Path;
@@ -103,7 +103,7 @@ fn check_command_fails_on_errors_and_prints_json() {
     let dir = tempfile::tempdir().unwrap();
     book(&dir.path().join("good.epub"), "<p>Fine</p>", &[]);
     let run = |args: &[&str]| {
-        Command::new(env!("CARGO_BIN_EXE_bookconv")).arg("check").arg(dir.path()).args(args).output().unwrap()
+        Command::new(env!("CARGO_BIN_EXE_pagemink")).arg("check").arg(dir.path()).args(args).output().unwrap()
     };
     assert!(run(&[]).status.success());
     book(&dir.path().join("plain.epub"), r#"<p><img src="dot.png"/></p>"#, &[]);
@@ -134,7 +134,7 @@ fn report_names_what_plain_text_loses() {
     let dir = tempfile::tempdir().unwrap();
     let source = dir.path().join("book.epub");
     book(&source, r#"<p>Some <i>slanted</i> words.</p><p><img src="dot.png" alt="A dot"/></p>"#, &[]);
-    let output = Command::new(env!("CARGO_BIN_EXE_bookconv"))
+    let output = Command::new(env!("CARGO_BIN_EXE_pagemink"))
         .args(["convert", "--report=json"])
         .arg(&source)
         .arg(dir.path().join("book.txt"))

@@ -1,4 +1,4 @@
-use bookconv::{convert_file, epub::Book, md2epub::Options};
+use pagemink::{convert_file, epub::Book, md2epub::Options};
 use std::io::Read;
 use std::path::Path;
 use zip::ZipArchive;
@@ -6,7 +6,7 @@ use zip::ZipArchive;
 #[test]
 fn docx_preserves_structure_notes_images_and_metadata() {
     let original = Path::new("tests/fixtures/field-journal.docx");
-    let output = std::env::temp_dir().join(format!("bookconv-docx-{}.epub", std::process::id()));
+    let output = std::env::temp_dir().join(format!("pagemink-docx-{}.epub", std::process::id()));
     convert_file(original, &output, &Options::default()).unwrap();
     let book = Book::open(&output).unwrap();
     assert_eq!(book.title.as_deref(), Some("Field journal"));

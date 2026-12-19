@@ -1,4 +1,4 @@
-use bookconv::{convert_file, epub::Book, md2epub::Options};
+use pagemink::{convert_file, epub::Book, md2epub::Options};
 use std::fs::{self, File};
 use std::io::{Read, Write};
 use std::process::Command;
@@ -91,7 +91,7 @@ fn exports_spine_order_without_hidden_content_or_markup() {
     );
 
     let body = directory.path().join("body.txt");
-    let cli = env!("CARGO_BIN_EXE_bookconv");
+    let cli = env!("CARGO_BIN_EXE_pagemink");
     let converted = Command::new(cli)
         .arg("convert")
         .arg(&epub)

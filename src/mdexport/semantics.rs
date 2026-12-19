@@ -14,10 +14,10 @@ use roxmltree::Node;
 use std::collections::{HashMap, HashSet};
 use std::sync::LazyLock;
 
-const NOTE: &str = "data-bookconv-note";
-const NOTE_LIST: &str = "data-bookconv-notes";
-const REFERENCE: &str = "data-bookconv-ref";
-const LANGUAGE: &str = "data-bookconv-lang";
+const NOTE: &str = "data-pagemink-note";
+const NOTE_LIST: &str = "data-pagemink-notes";
+const REFERENCE: &str = "data-pagemink-ref";
+const LANGUAGE: &str = "data-pagemink-lang";
 
 fn language<'a>(node: Node<'a, '_>) -> Option<&'a str> {
     node.attribute(("http://www.w3.org/XML/1998/namespace", "lang"))
@@ -230,8 +230,8 @@ pub(super) fn language_handler(handlers: &dyn Handlers, element: &Element) -> Op
 /// Remove the marks that are left in blocks kept as HTML.
 pub(crate) fn unmark(markdown: String) -> String {
     static MARKS: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r#" data-bookconv-(?:notes?|ref|lang)="[0-9]*""#).unwrap());
-    if markdown.contains(" data-bookconv-") {
+        LazyLock::new(|| Regex::new(r#" data-pagemink-(?:notes?|ref|lang)="[0-9]*""#).unwrap());
+    if markdown.contains(" data-pagemink-") {
         MARKS.replace_all(&markdown, "").into_owned()
     } else {
         markdown

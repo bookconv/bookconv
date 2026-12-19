@@ -1,7 +1,7 @@
 {
   "MOBI": {
     "tools": {
-      "bookconv": {
+      "pagemink": {
         "attempts": 37,
         "successes": 37,
         "failures": 0,
@@ -22,14 +22,14 @@
     },
     "matched_successes": 37,
     "matched_wall_seconds": {
-      "bookconv": 2.6916218357509933,
+      "pagemink": 2.6916218357509933,
       "calibre": 114.30731720826589
     },
-    "calibre_to_bookconv_wall_time_ratio": 42.46782207292238
+    "calibre_to_pagemink_wall_time_ratio": 42.46782207292238
   },
   "AZW3": {
     "tools": {
-      "bookconv": {
+      "pagemink": {
         "attempts": 36,
         "successes": 36,
         "failures": 0,
@@ -50,14 +50,14 @@
     },
     "matched_successes": 34,
     "matched_wall_seconds": {
-      "bookconv": 3.5545927069615573,
+      "pagemink": 3.5545927069615573,
       "calibre": 150.70925691298908
     },
-    "calibre_to_bookconv_wall_time_ratio": 42.39846005924385
+    "calibre_to_pagemink_wall_time_ratio": 42.39846005924385
   },
   "MOBI + KF8": {
     "tools": {
-      "bookconv": {
+      "pagemink": {
         "attempts": 37,
         "successes": 37,
         "failures": 0,
@@ -78,9 +78,9 @@
     },
     "matched_successes": 35,
     "matched_wall_seconds": {
-      "bookconv": 4.704200416919775,
+      "pagemink": 4.704200416919775,
       "calibre": 159.01397491816897
     },
-    "calibre_to_bookconv_wall_time_ratio": 33.80255108737234
+    "calibre_to_pagemink_wall_time_ratio": 33.80255108737234
   }
 }

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compare two Bookconv builds on one or more EPUB → Markdown → EPUB routes."""
+"""Compare two PageMink builds on one or more EPUB → Markdown → EPUB routes."""
 
 import argparse
 import csv

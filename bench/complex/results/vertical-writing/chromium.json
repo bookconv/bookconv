@@ -9,7 +9,7 @@
         "file": "horizontally-scrollable-emakimono.epub",
         "same_direction": 7,
         "matched_combined_groups": 1,
-        "tool": "bookconv"
+        "tool": "pagemink"
       },
       {
         "file": "horizontally-scrollable-emakimono.epub",
@@ -30,7 +30,7 @@
         "file": "kusamakura-japanese-vertical-writing.epub",
         "same_direction": 934,
         "matched_combined_groups": 25,
-        "tool": "bookconv"
+        "tool": "pagemink"
       },
       {
         "file": "kusamakura-japanese-vertical-writing.epub",
@@ -51,7 +51,7 @@
         "file": "kusamakura-preview-embedded.epub",
         "same_direction": 934,
         "matched_combined_groups": 25,
-        "tool": "bookconv"
+        "tool": "pagemink"
       },
       {
         "file": "kusamakura-preview-embedded.epub",
@@ -72,7 +72,7 @@
         "file": "kusamakura-preview.epub",
         "same_direction": 36,
         "matched_combined_groups": 6,
-        "tool": "bookconv"
+        "tool": "pagemink"
       },
       {
         "file": "kusamakura-preview.epub",
@@ -93,7 +93,7 @@
         "file": "mymedia_lite.epub",
         "same_direction": 60,
         "matched_combined_groups": 4,
-        "tool": "bookconv"
+        "tool": "pagemink"
       },
       {
         "file": "mymedia_lite.epub",

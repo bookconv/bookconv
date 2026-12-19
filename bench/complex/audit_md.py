@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compare an EPUB's spine content with bookconv's Markdown output.
+"""Compare an EPUB's spine content with pagemink's Markdown output.
 
 usage: audit_md.py book.epub book.md
 Prints one JSON line: counts of source features (tables, pre blocks, images,

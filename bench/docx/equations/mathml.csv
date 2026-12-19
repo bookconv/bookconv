@@ -1,13 +1,13 @@
 converter,equation,native_mathml,mathml_manifest,structure_matches,text_matches,visible_in_chrome,display_matches
-bookconv,inline,1,1,1,1,1,1
-bookconv,fraction with cube root,1,1,1,1,1,1
-bookconv,square root,1,1,1,1,1,1
-bookconv,matrix,1,1,1,1,1,1
-bookconv,summation,1,1,1,1,1,1
-bookconv,definite integral,1,1,1,1,1,1
-bookconv,function and accent,1,1,1,1,1,1
-bookconv,prescripts and binomial,1,1,1,1,1,1
-bookconv,equation array,1,1,1,1,1,1
+pagemink,inline,1,1,1,1,1,1
+pagemink,fraction with cube root,1,1,1,1,1,1
+pagemink,square root,1,1,1,1,1,1
+pagemink,matrix,1,1,1,1,1,1
+pagemink,summation,1,1,1,1,1,1
+pagemink,definite integral,1,1,1,1,1,1
+pagemink,function and accent,1,1,1,1,1,1
+pagemink,prescripts and binomial,1,1,1,1,1,1
+pagemink,equation array,1,1,1,1,1,1
 calibre,inline,0,0,0,0,0,0
 calibre,fraction with cube root,0,0,0,0,0,0
 calibre,square root,0,0,0,0,0,0

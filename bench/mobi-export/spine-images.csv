@@ -1,4 +1,4 @@
-file,source_sha256,route,bookconv_exit,baseline_exit,calibre_exit,ordered_image_pages,matching_toc_links,matching_print_page_links,libmobi_ordered_image_pages,epubcheck_fatal,epubcheck_errors,epubcheck_warnings
+file,source_sha256,route,pagemink_exit,baseline_exit,calibre_exit,ordered_image_pages,matching_toc_links,matching_print_page_links,libmobi_ordered_image_pages,epubcheck_fatal,epubcheck_errors,epubcheck_warnings
 haruko-jpeg.epub,5e9fc05e366d99607acc4b312c76b6e8928578ced0121fd5d8befa85e219703e,mobi,0,1,1,13,2,14,13,0,0,0
 haruko-jpeg.epub,5e9fc05e366d99607acc4b312c76b6e8928578ced0121fd5d8befa85e219703e,azw3,0,1,1,13,2,14,13,0,0,0
 page-blanche-bitmaps-in-spine.epub,343501373d73c660f5632a715e72ef11d305ae06402202f47b354abbafec7e90,mobi,0,1,1,9,2,8,9,0,0,0

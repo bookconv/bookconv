@@ -1,4 +1,4 @@
-use bookconv::{convert_file, md2epub::Options, mobi};
+use pagemink::{convert_file, md2epub::Options, mobi};
 use roxmltree::{Document, ParsingOptions};
 use std::io::{Read, Write};
 use std::path::Path;

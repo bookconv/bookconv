@@ -1,5 +1,5 @@
 use base64::prelude::{Engine, BASE64_STANDARD};
-use bookconv::{convert_file, fb2, md2epub::Options, Format};
+use pagemink::{convert_file, fb2, md2epub::Options, Format};
 use roxmltree::Document;
 use std::fs::File;
 use std::io::{Read, Write};
@@ -16,7 +16,7 @@ impl Scratch {
         static NEXT: AtomicUsize = AtomicUsize::new(0);
         let id = NEXT.fetch_add(1, Ordering::Relaxed);
         let directory =
-            std::env::temp_dir().join(format!("bookconv-fb2-{}-{id}", std::process::id()));
+            std::env::temp_dir().join(format!("pagemink-fb2-{}-{id}", std::process::id()));
         std::fs::create_dir(&directory).unwrap();
         Self(directory)
     }

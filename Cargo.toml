@@ -1,10 +1,10 @@
 [package]
-name = "bookconv"
+name = "pagemink"
 version = "0.2.0"
 edition = "2021"
 description = "Fast native ebook conversion CLI"
 license = "MIT"
-repository = "https://github.com/bookconv/bookconv"
+repository = "https://github.com/pagemink/PageMink"
 readme = "README.md"
 keywords = ["ebook", "epub", "kindle", "markdown", "converter"]
 categories = ["command-line-utilities", "text-processing"]

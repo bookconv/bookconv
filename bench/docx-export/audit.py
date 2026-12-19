@@ -48,15 +48,15 @@ def inspect(path):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--bookconv", default="target/release/bookconv")
+    parser.add_argument("--pagemink", default="target/release/pagemink")
     parser.add_argument("--calibre", default=shutil.which("ebook-convert") or "/Applications/calibre.app/Contents/MacOS/ebook-convert")
     parser.add_argument("--books-dir", type=Path, required=True)
     parser.add_argument("--limit", type=int)
     parser.add_argument("--openxml-validator", type=Path, help="optional path to Validate.dll from the Open XML SDK audit")
-    parser.add_argument("--bookconv-only", action="store_true")
+    parser.add_argument("--pagemink-only", action="store_true")
     args = parser.parse_args()
-    tools = {"bookconv": [executable(args.bookconv), "convert"]}
-    if not args.bookconv_only:
+    tools = {"pagemink": [executable(args.pagemink), "convert"]}
+    if not args.pagemink_only:
         tools["calibre"] = [executable(args.calibre)]
     writer = csv.DictWriter(sys.stdout, (
         "id", "tool", "status", "input_words", "output_words", "exact_words", "retained_words",
@@ -66,7 +66,7 @@ def main():
     writer.writeheader()
     failed = False
     with ExitStack() as stack:
-        directory = stack.enter_context(TemporaryDirectory(prefix="bookconv-docx-audit-"))
+        directory = stack.enter_context(TemporaryDirectory(prefix="pagemink-docx-audit-"))
         output = Path(directory) / "output.docx"
         validator = None
         if args.openxml_validator:
@@ -89,7 +89,7 @@ def main():
                     process = subprocess.run([*command, str(source), str(output)], capture_output=True, timeout=120)
                     if process.returncode != 0:
                         raise ValueError((process.stderr or process.stdout).decode(errors="replace").strip()[-500:])
-                    if validator is not None and tool == "bookconv":
+                    if validator is not None and tool == "pagemink":
                         validator.stdin.write(f"{output}\n")
                         validator.stdin.flush()
                         count = validator.stdout.readline().strip()

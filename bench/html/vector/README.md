@@ -4,8 +4,8 @@ The authored River Navigation Symbols fixture uses two local SVGs and reuses one
 
 | Converter | Input | SVGs packaged | Original bytes | Rendered pixels matched | EPUBCheck errors and warnings |
 | --- | --- | ---: | ---: | ---: | --- |
-| Bookconv | HTML | 2/2 | 2/2 | 2/2 | 0 errors, 0 warnings |
-| Bookconv | HTMLZ | 2/2 | 2/2 | 2/2 | 0 errors, 0 warnings |
+| PageMink | HTML | 2/2 | 2/2 | 2/2 | 0 errors, 0 warnings |
+| PageMink | HTMLZ | 2/2 | 2/2 | 2/2 | 0 errors, 0 warnings |
 | Calibre 9.20.0 | HTML | 2/2 | 0/2 | 2/2 | 1 error, 0 warnings |
 | Calibre 9.20.0 | HTMLZ | 2/2 | 0/2 | 2/2 | 1 error, 0 warnings |
 
@@ -31,7 +31,7 @@ PY
 
 for input in tests/fixtures/html-vector/index.html target/vector-proof/river-symbols.htmlz; do
     kind=${input##*.}
-    target/debug/bookconv convert "$input" "target/vector-proof/bookconv-$kind.epub"
+    target/debug/pagemink convert "$input" "target/vector-proof/pagemink-$kind.epub"
     ebook-convert "$input" "target/vector-proof/calibre-$kind.epub" \
         --epub-version 3 --no-default-epub-cover
 done
@@ -45,9 +45,9 @@ The generated HTMLZ SHA-256 is `5c6882f113c96b4be40331491b68c06021f1e601965ee5d4
 
 ## Inline SVG drawings
 
-The *Quayside diagrams* fixture has two inline drawings with visible SVG text, titles and descriptions, gradients, clipping, symbol references, and styling from both SVG and linked CSS. Bookconv writes these drawings in the XHTML with their SVG namespace, fragment targets, and package declaration. The same file set is tested as loose HTML and wrapped as HTMLZ. [Fixture](../../../tests/fixtures/html-inline-svg/) · [EPUB 3.3 embedded SVG rules](https://www.w3.org/TR/epub-33/#sec-xhtml-svg)
+The *Quayside diagrams* fixture has two inline drawings with visible SVG text, titles and descriptions, gradients, clipping, symbol references, and styling from both SVG and linked CSS. PageMink writes these drawings in the XHTML with their SVG namespace, fragment targets, and package declaration. The same file set is tested as loose HTML and wrapped as HTMLZ. [Fixture](../../../tests/fixtures/html-inline-svg/) · [EPUB 3.3 embedded SVG rules](https://www.w3.org/TR/epub-33/#sec-xhtml-svg)
 
-| Measure across both input formats | Bookconv | Calibre 9.20.0 | Bookconv at `e717861` |
+| Measure across both input formats | PageMink | Calibre 9.20.0 | PageMink at `e717861` |
 | --- | ---: | ---: | ---: |
 | Inline SVG drawings with exact vector text | 4/4 | 4/4 | 0/4 |
 | Drawing pixels and dimensions identical in Chrome 158 | 4/4 | 0/4 | 0/4 |

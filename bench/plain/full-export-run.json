@@ -6,7 +6,7 @@
       "source_commit": "0e018b3",
       "binary_sha256": "9d15425cce52133b6271a77c7c88ea77dd2dfa8eeeaa211e015aaa457844e8a8"
     },
-    "bookconv": {
+    "pagemink": {
       "source_commit": "b944afc189f8647f00fd7d48ba5f290b43c2806a",
       "binary_sha256": "552426d770f58abab333f554049c78887113e32532edbef206adba9f5e856da0"
     },

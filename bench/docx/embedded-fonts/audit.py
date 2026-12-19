@@ -215,8 +215,8 @@ def rendered_faces(page, cdp, filepath):
 
 def report(directory):
     out = csv.writer(sys.stdout, lineterminator="\n")
-    out.writerow(("check", "sample", "expected", "bookconv", "calibre", "prior"))
-    filenames = [directory / f"{tool}.epub" for tool in ("bookconv", "calibre", "prior")]
+    out.writerow(("check", "sample", "expected", "pagemink", "calibre", "prior"))
+    filenames = [directory / f"{tool}.epub" for tool in ("pagemink", "calibre", "prior")]
     outputs = []
     for filename in filenames:
         with ZipFile(filename) as archive:
@@ -281,7 +281,7 @@ def regression(corpus, current, prior):
     assert files, corpus
     out = csv.writer(sys.stdout, lineterminator="\n")
     out.writerow(("input_epub", "prior_exit", "prior_epub_sha256", "prior_error",
-                  "bookconv_exit", "bookconv_epub_sha256", "bookconv_error", "equivalent"))
+                  "pagemink_exit", "pagemink_epub_sha256", "pagemink_error", "equivalent"))
     with ThreadPoolExecutor(max_workers=3) as executor:
         for row in executor.map(compare, files):
             out.writerow(row)
@@ -295,7 +295,7 @@ if __name__ == "__main__":
         commands.add_parser(command).add_argument("directory", type=Path)
     corp = commands.add_parser("regression")
     corp.add_argument("corpus", type=Path)
-    corp.add_argument("bookconv", type=Path)
+    corp.add_argument("pagemink", type=Path)
     corp.add_argument("prior", type=Path)
     arguments = parser.parse_args()
     if arguments.command == "fixture":
@@ -304,4 +304,4 @@ if __name__ == "__main__":
     elif arguments.command == "report":
         report(arguments.directory)
     else:
-        regression(arguments.corpus, arguments.bookconv, arguments.prior)
+        regression(arguments.corpus, arguments.pagemink, arguments.prior)

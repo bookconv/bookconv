@@ -1,6 +1,6 @@
 # Gutenberg Kindle corpus and EPUBCheck
 
-The Kindle corpus uses both editions that Project Gutenberg publishes for each of the [300 pinned titles](../corpus/manifest.csv). It attempts 300 older-Kindle downloads and 300 KF8 downloads. The edition label tracks the download link. The conversion results record the actual container and compression that bookconv detected.
+The Kindle corpus uses both editions that Project Gutenberg publishes for each of the [300 pinned titles](../corpus/manifest.csv). It attempts 300 older-Kindle downloads and 300 KF8 downloads. The edition label tracks the download link. The conversion results record the actual container and compression that pagemink detected.
 
 For a wall-time and memory comparison with Calibre on these inputs, see the [MOBI and AZW3 to EPUB benchmark](README.md#mobi-and-azw3-to-epub).
 
@@ -22,7 +22,7 @@ A successful conversion produces a nonempty EPUB and exits zero. EPUBCheck resul
 
 ## Baseline results
 
-The run used bookconv 0.1.0 built from `1fbae64` and EPUBCheck 5.4.0 on macOS arm64. All 600 inputs were DRM-free and used PalmDOC compression. The older-Kindle downloads were legacy MOBI, and the newer downloads were standalone KF8/AZW3. The separate [libmobi fixtures](../tests/KINDLE.md) cover HUFF/CDIC, combo files, nested navigation and embedded fonts.
+The run used pagemink 0.1.0 built from `1fbae64` and EPUBCheck 5.4.0 on macOS arm64. All 600 inputs were DRM-free and used PalmDOC compression. The older-Kindle downloads were legacy MOBI, and the newer downloads were standalone KF8/AZW3. The separate [libmobi fixtures](../tests/KINDLE.md) cover HUFF/CDIC, combo files, nested navigation and embedded fonts.
 
 | Edition | Converted | Clean | Warnings only | Errors |
 | --- | ---: | ---: | ---: | ---: |
@@ -36,7 +36,7 @@ EPUBCheck reported no fatal errors. It flagged XHTML parsing or schema errors (`
 
 ## Conformance rerun
 
-Bookconv built from `d601f53` converted the same 600 pinned editions. Official EPUBCheck 5.4.0 reported zero errors and zero warnings on all 600 EPUBs.
+PageMink built from `d601f53` converted the same 600 pinned editions. Official EPUBCheck 5.4.0 reported zero errors and zero warnings on all 600 EPUBs.
 
 | Edition | Converted | Clean | Warnings only | Errors |
 | --- | ---: | ---: | ---: | ---: |
@@ -49,7 +49,7 @@ The legacy markup and TOC fixes brought the initial rerun to 597 clean EPUBs. Th
 
 ## Fidelity rerun
 
-The conversion fixes were checked against the pinned inputs with bookconv built from `e48da57`.
+The conversion fixes were checked against the pinned inputs with pagemink built from `e48da57`.
 
 | Check | Result |
 | --- | --- |
@@ -65,7 +65,7 @@ The [Calibre timings](README.md) describe the earlier benchmark builds. The fide
 
 ## Release candidate conformance audit
 
-Bookconv built from source commit `6ec21f9d9938f052042f246c8668725def8b8d48` converted all 600 pinned Kindle editions to EPUB. The binary SHA-256 was `4f54718c0d052d354b8fadb68dc6d020e261f53654e4ccb5421e2869c808aae9`. The frozen audit source has `src` Git tree `6cc77e81fe709a2f3b61df61263bfd183fc92679`. Official EPUBCheck 5.4.0 marked every output valid with **zero warnings, errors, or fatal errors**.
+PageMink built from source commit `6ec21f9d9938f052042f246c8668725def8b8d48` converted all 600 pinned Kindle editions to EPUB. The binary SHA-256 was `4f54718c0d052d354b8fadb68dc6d020e261f53654e4ccb5421e2869c808aae9`. The frozen audit source has `src` Git tree `6cc77e81fe709a2f3b61df61263bfd183fc92679`. Official EPUBCheck 5.4.0 marked every output valid with **zero warnings, errors, or fatal errors**.
 
 | Edition | Converted | EPUBCheck valid | Warnings | Errors |
 | --- | ---: | ---: | ---: | ---: |
@@ -78,13 +78,13 @@ Conversions and validation ran alongside other work. Their recorded elapsed time
 
 ## Integrated build
 
-Bookconv built from `bc8f0f4` converted all 600 pinned Kindle editions. EPUBCheck 5.4.0 reported zero warnings or errors in all 600 outputs. The cover check found all 300 KF8 covers pointing to the original packaged JPEG. The legacy MOBI source-offset audit found zero missing or misplaced anchors across 29,723 targets.
+PageMink built from `bc8f0f4` converted all 600 pinned Kindle editions. EPUBCheck 5.4.0 reported zero warnings or errors in all 600 outputs. The cover check found all 300 KF8 covers pointing to the original packaged JPEG. The legacy MOBI source-offset audit found zero missing or misplaced anchors across 29,723 targets.
 
 [Per-file EPUBCheck results](kindle-integrated/results.csv) · [Run metadata](kindle-integrated/run.json) · [Summary](kindle-integrated/summary.json) · [Integrated content fidelity results](FIDELITY.md#integrated-build)
 
 ## Kindle reader integration
 
-Bookconv built from `6ce1ae9` converted all 600 pinned inputs after integrating the Kindle resource bounds and legacy MOBI navigation fixes. EPUBCheck 5.4.0 found **zero errors and warnings** across all 600 outputs.
+PageMink built from `6ce1ae9` converted all 600 pinned inputs after integrating the Kindle resource bounds and legacy MOBI navigation fixes. EPUBCheck 5.4.0 found **zero errors and warnings** across all 600 outputs.
 
 | Check | Legacy MOBI | KF8/AZW3 |
 | --- | ---: | ---: |
@@ -96,7 +96,7 @@ Bookconv built from `6ce1ae9` converted all 600 pinned inputs after integrating 
 
 The preceding build came from `292dfb1` with the same conversion source as `b0ac5b8`. The audit hashes the text in reading order and compares each packaged manifest asset. It matches source-offset links by their containing document, position, and fragment, then checks changes to the destination document. The unit test for a target at a page boundary verifies that it lands on the following page. This link audit covers the EPUB content and navigation documents. The mixed-compression libmobi fixture checks also passed.
 
-Use `bookconv batch <kindle-dir> --to epub --out <previous-epubs>` with the preceding build. Use the corpus validation command above with the integrated build to produce `<current-run>/epubs`.
+Use `pagemink batch <kindle-dir> --to epub --out <previous-epubs>` with the preceding build. Use the corpus validation command above with the integrated build to produce `<current-run>/epubs`.
 
 ```sh
 python3 bench/kindle_links.py bench/kindle-baseline/inputs.csv \
@@ -107,22 +107,22 @@ python3 bench/kindle_links.py bench/kindle-baseline/inputs.csv \
 
 ## Embedded bitmap artwork
 
-The pinned libmobi fixture `sample-textread.mobi` contains a 239 × 239 paletted BMP. The decoder preserves every pixel in PNG, and Bookconv updates the manifest and XHTML reference. PNG is a [core EPUB media type](https://www.w3.org/TR/epub-33/#sec-core-media-types). EPUBCheck 5.4.0 flagged the original Bookconv and Calibre 9.20.0 outputs because both referenced BMP directly without a fallback. Bookconv from `68927a2` passes with zero errors and warnings.
+The pinned libmobi fixture `sample-textread.mobi` contains a 239 × 239 paletted BMP. The decoder preserves every pixel in PNG, and PageMink updates the manifest and XHTML reference. PNG is a [core EPUB media type](https://www.w3.org/TR/epub-33/#sec-core-media-types). EPUBCheck 5.4.0 flagged the original PageMink and Calibre 9.20.0 outputs because both referenced BMP directly without a fallback. PageMink from `68927a2` passes with zero errors and warnings.
 
 | Output | Artwork format | Decoded pixels match | EPUBCheck errors | Warnings |
 | --- | --- | ---: | ---: | ---: |
-| Bookconv before, `2b4493a` | BMP | Yes | 1 | 0 |
-| Bookconv after, `68927a2` | PNG | Yes | 0 | 0 |
+| PageMink before, `2b4493a` | BMP | Yes | 1 | 0 |
+| PageMink after, `68927a2` | PNG | Yes | 0 | 0 |
 | Calibre 9.20.0 | BMP | Yes | 1 | 1 |
 
-To reproduce, install Pillow for the independent pixel comparison, obtain the pinned [libmobi fixture](../tests/KINDLE.md), and set `BOOKCONV_BEFORE` and `EPUBCHECK_JAR` to the previous executable and the validator JAR.
+To reproduce, install Pillow for the independent pixel comparison, obtain the pinned [libmobi fixture](../tests/KINDLE.md), and set `PAGEMINK_BEFORE` and `EPUBCHECK_JAR` to the previous executable and the validator JAR.
 
 ```sh
 audit=target/bitmap-audit
 fixture=target/libmobi-reference/tests/samples/sample-textread.mobi
 mkdir -p "$audit/before" "$audit/after" "$audit/calibre"
-"$BOOKCONV_BEFORE" convert "$fixture" "$audit/before/sample-textread.epub"
-target/release/bookconv convert "$fixture" "$audit/after/sample-textread.epub"
+"$PAGEMINK_BEFORE" convert "$fixture" "$audit/before/sample-textread.epub"
+target/release/pagemink convert "$fixture" "$audit/after/sample-textread.epub"
 ebook-convert "$fixture" "$audit/calibre/sample-textread.epub" --epub-version 3 --no-default-epub-cover
 for tool in before after calibre; do
   java -cp "$EPUBCHECK_JAR" bench/EpubCheckBatch.java "$audit/$tool" "$audit/$tool" 0 1

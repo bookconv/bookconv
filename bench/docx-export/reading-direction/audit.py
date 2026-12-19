@@ -162,15 +162,15 @@ def main():
     for book in ("authored", "israelsailing", "regime-anticancer-arabic"):
         source = (args.proof if book == "authored" else args.corpus) / f"{book}.epub"
         expected = html_rtl(source)
-        for converter in ("bookconv", "calibre", "baseline"):
+        for converter in ("pagemink", "calibre", "baseline"):
             root, styles = word_document(args.proof / converter / f"{book}.docx")
             all_text = Counter(normalized(word_text(node)) for node in root.iter(WORD + "p"))
             word_match = (expected & Counter(word_rtl(root, styles))).total()
             rebuilt = args.proof / "roundtrip" / f"{book}.epub"
-            if converter == "bookconv" and book == "authored":
+            if converter == "pagemink" and book == "authored":
                 check_fixture(root, rebuilt)
             imported = {
-                "bookconv": rebuilt,
+                "pagemink": rebuilt,
                 "calibre": args.proof / "calibre-import" / f"{book}.epub",
                 "baseline": args.proof / "baseline-import" / f"{book}.epub",
             }[converter]

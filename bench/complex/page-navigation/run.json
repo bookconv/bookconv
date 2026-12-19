@@ -6,7 +6,7 @@
   "calibre_version": "ebook-convert (calibre 9.20.0)",
   "calibre_sha256": "c6710891e5a2806300d398c0c4b7fba3724dacb521f06e07fa75b8c7bc13a195",
   "epubcheck_version": "5.4.0",
-  "bookconv_arguments": [
+  "pagemink_arguments": [
     "convert",
     "INPUT",
     "OUTPUT.epub"

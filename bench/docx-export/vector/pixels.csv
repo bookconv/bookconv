@@ -1,5 +1,5 @@
 converter,illustration,width,height,pixels_equal
-bookconv,route.svg,240,120,1
-bookconv,beacon.svg,240,120,1
+pagemink,route.svg,240,120,1
+pagemink,beacon.svg,240,120,1
 calibre,route.svg,240,120,1
 calibre,beacon.svg,240,120,1

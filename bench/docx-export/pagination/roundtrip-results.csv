@@ -1,16 +1,16 @@
 input,converter,check,expected_page_delta,first_page,second_page,matches
-authored,bookconv,cached layout hint,0,1,1,true
-authored,bookconv,direct paragraph property,1,1,2,true
-authored,bookconv,manual break inside a link,1,2,3,true
-authored,bookconv,inherited paragraph style,1,3,4,true
-authored,bookconv,explicit false overrides style,0,4,4,true
-authored,bookconv,ordinary line break,0,4,4,true
-authored,bookconv,numbered item,1,4,5,true
-authored,bookconv,continuous section,0,5,5,true
-authored,bookconv,section beginning with a table,1,5,6,true
-authored,bookconv,subsequent table row,1,6,7,true
-authored,bookconv,odd-page section,1,7,8,true
-authored,bookconv,even-page section,1,8,9,true
+authored,pagemink,cached layout hint,0,1,1,true
+authored,pagemink,direct paragraph property,1,1,2,true
+authored,pagemink,manual break inside a link,1,2,3,true
+authored,pagemink,inherited paragraph style,1,3,4,true
+authored,pagemink,explicit false overrides style,0,4,4,true
+authored,pagemink,ordinary line break,0,4,4,true
+authored,pagemink,numbered item,1,4,5,true
+authored,pagemink,continuous section,0,5,5,true
+authored,pagemink,section beginning with a table,1,5,6,true
+authored,pagemink,subsequent table row,1,6,7,true
+authored,pagemink,odd-page section,1,7,8,true
+authored,pagemink,even-page section,1,8,9,true
 authored,calibre,cached layout hint,0,1,1,true
 authored,calibre,direct paragraph property,1,1,2,true
 authored,calibre,manual break inside a link,1,2,3,true
@@ -35,12 +35,12 @@ authored,baseline,section beginning with a table,1,1,1,false
 authored,baseline,subsequent table row,1,1,1,false
 authored,baseline,odd-page section,1,1,1,false
 authored,baseline,even-page section,1,1,1,false
-fdo74566,bookconv,standalone manual break,1,1,2,true
+fdo74566,pagemink,standalone manual break,1,1,2,true
 fdo74566,calibre,standalone manual break,1,1,1,false
 fdo74566,baseline,standalone manual break,1,1,1,false
-tdf140182_extraPagebreak,bookconv,adjacent manual and section breaks,1,1,2,true
+tdf140182_extraPagebreak,pagemink,adjacent manual and section breaks,1,1,2,true
 tdf140182_extraPagebreak,calibre,adjacent manual and section breaks,1,1,1,false
 tdf140182_extraPagebreak,baseline,adjacent manual and section breaks,1,1,1,false
-tdf89377_tableWithBreakBeforeParaStyle,bookconv,breaks on first rows of consecutive tables,1,2,3,true
+tdf89377_tableWithBreakBeforeParaStyle,pagemink,breaks on first rows of consecutive tables,1,2,3,true
 tdf89377_tableWithBreakBeforeParaStyle,calibre,breaks on first rows of consecutive tables,1,1,1,false
 tdf89377_tableWithBreakBeforeParaStyle,baseline,breaks on first rows of consecutive tables,1,1,1,false

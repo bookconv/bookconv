@@ -32,7 +32,7 @@ xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
 </container>""")
         archive.writestr("book.opf", f"""<package xmlns="http://www.idpf.org/2007/opf" version="3.0"
 unique-identifier="id" xml:lang="en"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
-<dc:identifier id="id">urn:bookconv-font-scope</dc:identifier><dc:title>Font scope</dc:title>
+<dc:identifier id="id">urn:pagemink-font-scope</dc:identifier><dc:title>Font scope</dc:title>
 <dc:language>en</dc:language><meta property="dcterms:modified">2025-01-01T00:00:00Z</meta>
 </metadata><manifest>{manifest}<item id="nav" href="nav.xhtml" properties="nav"
 media-type="application/xhtml+xml"/><item id="font" href="font.otf" media-type="font/otf"/>

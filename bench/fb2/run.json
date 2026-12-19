@@ -2,11 +2,11 @@
   "started_at_utc": "2026-12-12T20:39:55.235742+00:00",
   "platform": "macOS-27.0-arm64-arm-64bit-Mach-O",
   "tools": {
-    "bookconv": "bookconv 0.1.0",
+    "pagemink": "pagemink 0.1.0",
     "calibre": "ebook-convert (calibre 9.20.0)\nCreated by: Kovid Goyal <kovid@kovidgoyal.net>"
   },
   "binary_sha256": {
-    "bookconv": "9016c8b1688b1bd02135084d69936a374b876a0f8c47ed1e03be20a1be657b01",
+    "pagemink": "9016c8b1688b1bd02135084d69936a374b876a0f8c47ed1e03be20a1be657b01",
     "calibre": "c6710891e5a2806300d398c0c4b7fba3724dacb521f06e07fa75b8c7bc13a195"
   },
   "manifest_sha256": "27e693702e87cd268dc00a1330e8f5bf2ab2448d8925507738feb912bc76a1b5",

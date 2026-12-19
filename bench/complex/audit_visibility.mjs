@@ -11,7 +11,7 @@ if (!calibre) {
     throw new Error('Usage: node bench/complex/audit_visibility.mjs source.epub baseline.md candidate.md calibre.txt');
 }
 
-const directory = await mkdtemp(join(tmpdir(), 'bookconv-visibility-'));
+const directory = await mkdtemp(join(tmpdir(), 'pagemink-visibility-'));
 const files = ['first.xhtml', 'second.xhtml', 'base.css', 'alternate.css'];
 const marker = /\bMarker\d+/g;
 try {

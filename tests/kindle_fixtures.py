@@ -98,11 +98,11 @@ def check_xhtml_documents(book):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("samples", type=Path, help="libmobi tests/samples directory")
-    parser.add_argument("--bookconv", type=Path, default=Path("target/debug/bookconv"))
+    parser.add_argument("--pagemink", type=Path, default=Path("target/debug/pagemink"))
     parser.add_argument("--mobitool", type=Path, help="also compare libmobi split files and font extraction")
     args = parser.parse_args()
-    binary = args.bookconv.resolve()
-    with tempfile.TemporaryDirectory(prefix="bookconv-kindle-fixtures-") as work:
+    binary = args.pagemink.resolve()
+    with tempfile.TemporaryDirectory(prefix="pagemink-kindle-fixtures-") as work:
         inputs, outputs, infos = {}, {}, {}
         for name, digest in FIXTURES.items():
             sample = args.samples / f"{name}.mobi"

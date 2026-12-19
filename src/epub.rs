@@ -226,7 +226,7 @@ impl Book {
         let encryption = read_text(&mut archive, "META-INF/encryption.xml").ok();
         if encryption.as_deref().is_some_and(|xml| xml.contains("xmlenc#aes")) {
             bail!(
-                "{} is DRM-protected; bookconv does not remove DRM",
+                "{} is DRM-protected; pagemink does not remove DRM",
                 path.display()
             );
         }
@@ -833,28 +833,28 @@ fn document_direction(html: &str) -> Option<&'static str> {
 fn write_font_change(out: &mut String, active: &mut Option<usize>, next: Option<usize>) {
     if *active != next {
         *active = next;
-        out.push_str(&format!("<!-- bookconv:font-family={} -->\n\n", next.unwrap_or(0)));
+        out.push_str(&format!("<!-- pagemink:font-family={} -->\n\n", next.unwrap_or(0)));
     }
 }
 
 fn write_direction_change(out: &mut String, active: &mut Option<&str>, next: Option<&'static str>) {
     if *active != next {
         *active = next;
-        out.push_str(&format!("<!-- bookconv:dir={} -->\n\n", next.unwrap_or("default")));
+        out.push_str(&format!("<!-- pagemink:dir={} -->\n\n", next.unwrap_or("default")));
     }
 }
 
 fn write_language_change<'a>(out: &mut String, active: &mut Option<&'a str>, next: Option<&'a str>) {
     if *active != next {
         *active = next;
-        out.push_str(&format!("<!-- bookconv:lang={} -->\n\n", next.unwrap_or("default")));
+        out.push_str(&format!("<!-- pagemink:lang={} -->\n\n", next.unwrap_or("default")));
     }
 }
 
 fn write_writing_change(out: &mut String, active: &mut writing::Layout, next: writing::Layout) {
     if *active != next {
         *active = next;
-        out.push_str(&format!("<!-- bookconv:writing={} -->\n\n", next.css()));
+        out.push_str(&format!("<!-- pagemink:writing={} -->\n\n", next.css()));
     }
 }
 
@@ -879,7 +879,7 @@ pub(crate) fn insert_page_anchors<'a>(
     let mut edits = Vec::new();
     for (index, point) in points {
         if let Some(offset) = point.xml_offset(xml, doc.root_element()) {
-            let mut id = format!("bookconv-page-{}", index + 1);
+            let mut id = format!("pagemink-page-{}", index + 1);
             while used.contains(id.as_str()) {
                 id.push('-');
             }

@@ -91,7 +91,7 @@ xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles>
         book.writestr("book.opf", f"""<package xmlns="http://www.idpf.org/2007/opf"
 version="3.0" unique-identifier="uid" xml:lang="en"><metadata
 xmlns:dc="http://purl.org/dc/elements/1.1/">
-<dc:identifier id="uid">urn:bookconv:webp-artwork</dc:identifier>
+<dc:identifier id="uid">urn:pagemink:webp-artwork</dc:identifier>
 <dc:title>WebP artwork</dc:title><dc:language>en</dc:language>
 <meta property="dcterms:modified">2025-01-01T00:00:00Z</meta>
 </metadata><manifest>{assets}
@@ -221,7 +221,7 @@ def report(directory):
             original = {key: rendition(source.read(f"images/{member}.webp"))
                         for key, member in measures.items()}
         for fmt in FORMATS:
-            for tool in ("bookconv", "calibre", "baseline"):
+            for tool in ("pagemink", "calibre", "baseline"):
                 path = directory / tool / fmt / f"{name}.epub"
                 with ZipFile(path) as output:
                     present = links(output)
@@ -230,7 +230,7 @@ def report(directory):
                         result = compare(expected, rendition(contents)) if contents else ("", "", "", "", "", "")
                         writer.writerow((name, fmt, tool, key, int(contents is not None), *result))
                         supported = fmt == "azw3" or key != "background"
-                        if tool == "bookconv" and supported:
+                        if tool == "pagemink" and supported:
                             assert contents and result[0] == "PNG", (name, fmt, key, result)
                             assert result[2] if key != "lossy" else result[3] <= 2, (name, fmt, key, result)
                             assert result[4:] == (1, 1), (name, fmt, key, result)
@@ -241,14 +241,14 @@ def regression(current, prior, corpus):
         source, fmt = pair
         with TemporaryDirectory() as tmp:
             values = []
-            for label, bin in (("prior", prior), ("bookconv", current)):
+            for label, bin in (("prior", prior), ("pagemink", current)):
                 output = Path(tmp) / f"{label}.{fmt}"
                 subprocess.run([bin, "convert", source, output], check=True, capture_output=True)
                 values.append(sha256(output.read_bytes()).hexdigest())
             return source.name, fmt, *values, int(values[0] == values[1])
 
     writer = csv.writer(sys.stdout, lineterminator="\n")
-    writer.writerow(("input", "format", "prior_sha256", "bookconv_sha256", "identical"))
+    writer.writerow(("input", "format", "prior_sha256", "pagemink_sha256", "identical"))
     with ThreadPoolExecutor(3) as pool:
         writer.writerows(pool.map(check, [(path, fmt) for path in sorted(corpus.glob("*.epub")) for fmt in FORMATS]))
 
@@ -260,7 +260,7 @@ if __name__ == "__main__":
         sub = commands.add_parser(command)
         sub.add_argument("directory", type=Path)
     sub = commands.add_parser("regression")
-    sub.add_argument("bookconv", type=Path)
+    sub.add_argument("pagemink", type=Path)
     sub.add_argument("prior", type=Path)
     sub.add_argument("corpus", type=Path)
     args = parser.parse_args()
@@ -272,4 +272,4 @@ if __name__ == "__main__":
     elif args.command == "report":
         report(args.directory)
     else:
-        regression(args.bookconv, args.prior, args.corpus)
+        regression(args.pagemink, args.prior, args.corpus)

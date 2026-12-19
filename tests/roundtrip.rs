@@ -1,9 +1,9 @@
-use bookconv::{convert_file, epub::Book, md2epub::Options};
+use pagemink::{convert_file, epub::Book, md2epub::Options};
 use std::io::Write;
 use std::path::PathBuf;
 
 fn tmp(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("bookconv-test-{}-{}", std::process::id(), name));
+    let dir = std::env::temp_dir().join(format!("pagemink-test-{}-{}", std::process::id(), name));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     dir
@@ -217,7 +217,7 @@ fn markdown_repairs_legacy_table_attributes_and_duplicate_ids() {
     let table = read("OEBPS/ch0002.xhtml");
     for expected in [
         "aria-label=\"Column values\"",
-        "--bookconv-cell-padding:2px",
+        "--pagemink-cell-padding:2px",
         "border-spacing:1px",
         "text-align:right",
         ">Second</td>",
@@ -235,7 +235,7 @@ fn epubwrite_preserves_existing_output_on_failure() {
     let dir = tempfile::tempdir().unwrap();
     let out = dir.path().join("existing.epub");
     std::fs::write(&out, b"keep-me").unwrap();
-    let empty = bookconv::publication::Publication {
+    let empty = pagemink::publication::Publication {
         title: String::new(),
         authors: Vec::new(),
         language: "en".to_string(),
@@ -246,7 +246,7 @@ fn epubwrite_preserves_existing_output_on_failure() {
         resources: Vec::new(),
         toc: Vec::new(),
     };
-    assert!(bookconv::epubwrite::write(&empty, &out).is_err());
+    assert!(pagemink::epubwrite::write(&empty, &out).is_err());
     assert_eq!(std::fs::read(&out).unwrap(), b"keep-me");
 }
 
@@ -255,7 +255,7 @@ fn info_explains_that_markdown_is_unsupported() {
     let dir = tempfile::tempdir().unwrap();
     let source = dir.path().join("book.md");
     std::fs::write(&source, "# A\n\nOne.\n").unwrap();
-    let output = std::process::Command::new(env!("CARGO_BIN_EXE_bookconv"))
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_pagemink"))
         .arg("info")
         .arg(&source)
         .output()

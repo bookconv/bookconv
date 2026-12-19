@@ -17,8 +17,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from fidelity import archive_path, epub_content
 from run import ROOT, read_manifest
 
-TOOLS = ("bookconv", "calibre-kobo", "calibre")
-# Match the Bookconv writer's generated markup. This audit covers the pinned UTF-8
+TOOLS = ("pagemink", "calibre-kobo", "calibre")
+# Match the PageMink writer's generated markup. This audit covers the pinned UTF-8
 # corpus. The authored Rust fixture separately covers prefixed XHTML and UTF-16.
 WRAPPER = re.compile(rb'(<div id="book-columns"><div id="book-inner">)(.*)(</div></div>)(?=</body>)', re.S)
 SPAN = re.compile(rb'<span class="koboSpan" id="kobo\.\d+\.\d+">(.*?)</span>', re.S)
@@ -26,7 +26,7 @@ STYLE = re.compile(rb'<style type="text/css">(?:#book-inner \{ margin-top: 0; ma
                    rb'\.koboSpan \{ -webkit-text-combine: inherit; \})</style>')
 
 
-def bookconv_xhtml(source, result, reading_paths):
+def pagemink_xhtml(source, result, reading_paths):
     exact, annotated, locations = 0, 0, 0
     for path in reading_paths:
         original = source.read(path)
@@ -95,7 +95,7 @@ def score(item, *, books_dir, outputs, source_reports, output_reports):
                     for member in toc_paths
                 )
                 exact_xhtml, annotated, locations = (
-                    bookconv_xhtml(source, result, reading_paths) if tool == "bookconv"
+                    pagemink_xhtml(source, result, reading_paths) if tool == "pagemink"
                     else (None, None, None)
                 )
             rows.append(dict(id=item["id"], tool=tool, exact_words=int(words == result_words),
