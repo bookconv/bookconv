@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' blob: data:; worker-src 'self'; connect-src 'self'">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>bookconv · Convert ebooks</title>
+  <title>pagemink · Convert ebooks</title>
   <meta name="description" content="Convert ebooks locally in your browser.">
   <meta name="color-scheme" content="light dark">
   <meta name="theme-color" content="#ffffff">
@@ -41,7 +41,7 @@
   <a class="skip" href="#tool">Skip to the converter</a>
   <header class="shell-head">
     <div class="rail" id="rail">
-      <p class="brand" translate="no"><svg width="32" height="26" viewBox="0 0 30 24" fill="currentColor" aria-hidden="true"><path d="M2 7 15 1l13 6-13 6zM2 12l3-1.5 10 4.6 10-4.6 3 1.5-13 6zM2 17l3-1.5 10 4.6 10-4.6 3 1.5-13 6z"/></svg>bookconv</p>
+      <p class="brand" translate="no"><svg width="32" height="26" viewBox="0 0 30 24" fill="currentColor" aria-hidden="true"><path d="M2 7 15 1l13 6-13 6zM2 12l3-1.5 10 4.6 10-4.6 3 1.5-13 6zM2 17l3-1.5 10 4.6 10-4.6 3 1.5-13 6z"/></svg>pagemink</p>
       <nav aria-label="Main navigation">
         <p>Workspace</p>
         <a href="#/converter"><svg class="icon" aria-hidden="true"><use href="#i-convert"/></svg>Converter</a>
@@ -55,7 +55,7 @@
 
       </nav>
       <div class="rail-bottom">
-        <a class="repo" href="https://github.com/bookconv/bookconv" rel="noreferrer">
+        <a class="repo" href="https://github.com/pagemink/PageMink" rel="noreferrer">
           <svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="currentColor"><path d="M12 .7a11.6 11.6 0 0 0-3.67 22.6c.58.1.79-.25.79-.56v-2.16c-3.23.7-3.91-1.37-3.91-1.37-.53-1.34-1.29-1.7-1.29-1.7-1.05-.72.08-.7.08-.7 1.16.08 1.78 1.2 1.78 1.2 1.03 1.77 2.7 1.26 3.36.96.1-.75.4-1.26.74-1.55-2.58-.29-5.29-1.29-5.29-5.74 0-1.27.46-2.31 1.2-3.13-.12-.29-.52-1.47.12-3.08 0 0 .98-.31 3.2 1.2a11 11 0 0 1 5.82 0c2.22-1.51 3.2-1.2 3.2-1.2.64 1.61.24 2.79.12 3.08.74.82 1.2 1.86 1.2 3.13 0 4.46-2.72 5.45-5.3 5.74.42.36.79 1.07.79 2.16v3.16c0 .31.21.67.8.56A11.6 11.6 0 0 0 12 .7Z"/></svg>
           GitHub
         <svg class="icon" aria-hidden="true"><use href="#i-arrow"/></svg></a>
@@ -64,7 +64,7 @@
     </div>
     <div class="toolbar">
       <button type="button" class="icon-btn" id="menu" aria-controls="rail" aria-label="Toggle navigation"><svg class="icon" aria-hidden="true"><use href="#i-panel"/></svg></button>
-      <span class="crumb">bookconv</span><svg class="icon" aria-hidden="true"><use href="#i-chevron"/></svg><strong id="current-page">Converter</strong>
+      <span class="crumb">pagemink</span><svg class="icon" aria-hidden="true"><use href="#i-chevron"/></svg><strong id="current-page">Converter</strong>
       <div class="utilities">
         <span class="device-dot" aria-hidden="true"></span>
         <span class="online">On your device</span>
@@ -205,7 +205,7 @@
       <div class="surface">
       <select id="benchmark" class="output" aria-label="Benchmark route"></select>
       <div id="comparison">
-        <div class="timing"><b>bookconv</b><progress aria-label="bookconv total seconds"></progress><span></span></div>
+        <div class="timing"><b>pagemink</b><progress aria-label="pagemink total seconds"></progress><span></span></div>
         <div class="timing"><b>Calibre</b><progress aria-label="Calibre total seconds"></progress><span></span></div>
       </div>
       <table class="tbl tbl-num">
@@ -219,14 +219,14 @@
     </section>
     <section class="page ref" data-page="cli" hidden>
       <h2>Command line</h2>
-      <p class="lede">Run bookconv from a terminal. Replace the sample paths with your own.</p>
+      <p class="lede">Run pagemink from a terminal. Replace the sample paths with your own.</p>
       <div class="surface">
         <ul class="cmds">
             <li>
               <p class="cmd-what">Convert one book</p>
               <div class="cmd">
-                <code translate="no">bookconv convert in.epub out.md</code>
-                <button type="button" class="btn btn-quiet btn-copy" data-copy="bookconv convert in.epub out.md" aria-label="Copy the convert command">
+                <code translate="no">pagemink convert in.epub out.md</code>
+                <button type="button" class="btn btn-quiet btn-copy" data-copy="pagemink convert in.epub out.md" aria-label="Copy the convert command">
                   <svg class="icon" aria-hidden="true"><use href="#i-copy"/></svg><span class="btn-label">Copy</span>
                 </button>
               </div>
@@ -234,8 +234,8 @@
             <li>
               <p class="cmd-what">Convert EPUB to Word</p>
               <div class="cmd">
-                <code translate="no">bookconv convert book.epub book.docx</code>
-                <button type="button" class="btn btn-quiet btn-copy" data-copy="bookconv convert book.epub book.docx" aria-label="Copy the Word command">
+                <code translate="no">pagemink convert book.epub book.docx</code>
+                <button type="button" class="btn btn-quiet btn-copy" data-copy="pagemink convert book.epub book.docx" aria-label="Copy the Word command">
                   <svg class="icon" aria-hidden="true"><use href="#i-copy"/></svg><span class="btn-label">Copy</span>
                 </button>
               </div>
@@ -243,8 +243,8 @@
             <li>
               <p class="cmd-what">Convert a folder to Markdown</p>
               <div class="cmd">
-                <code translate="no">bookconv batch ./books --to md</code>
-                <button type="button" class="btn btn-quiet btn-copy" data-copy="bookconv batch ./books --to md" aria-label="Copy the batch command">
+                <code translate="no">pagemink batch ./books --to md</code>
+                <button type="button" class="btn btn-quiet btn-copy" data-copy="pagemink batch ./books --to md" aria-label="Copy the batch command">
                   <svg class="icon" aria-hidden="true"><use href="#i-copy"/></svg><span class="btn-label">Copy</span>
                 </button>
               </div>
@@ -252,8 +252,8 @@
             <li>
               <p class="cmd-what">Show a book’s details</p>
               <div class="cmd">
-                <code translate="no">bookconv info in.epub</code>
-                <button type="button" class="btn btn-quiet btn-copy" data-copy="bookconv info in.epub" aria-label="Copy the info command">
+                <code translate="no">pagemink info in.epub</code>
+                <button type="button" class="btn btn-quiet btn-copy" data-copy="pagemink info in.epub" aria-label="Copy the info command">
                   <svg class="icon" aria-hidden="true"><use href="#i-copy"/></svg><span class="btn-label">Copy</span>
                 </button>
               </div>
@@ -263,7 +263,7 @@
       <a href="#/docs/terminal">More command examples and flags</a>
       <footer class="foot">
     <div class="wrap foot-in">
-      <p><span translate="no">bookconv</span> is developed at <a href="https://github.com/bookconv/bookconv" rel="noreferrer" translate="no">github.com/bookconv/bookconv</a></p>
+      <p><span translate="no">pagemink</span> is developed at <a href="https://github.com/pagemink/PageMink" rel="noreferrer" translate="no">github.com/pagemink/PageMink</a></p>
       <p>MIT licence</p>
     </div>
   </footer>

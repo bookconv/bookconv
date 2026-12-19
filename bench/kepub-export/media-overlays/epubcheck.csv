@@ -1,8 +1,8 @@
 tool,file,fatal_locations,error_locations,warning_locations,codes
-bookconv,kusamakura-japanese-vertical-writing.kepub.epub,0,0,7,OPF-086c
-bookconv,kusamakura-preview-embedded.kepub.epub,0,0,7,OPF-086c
-bookconv,kusamakura-preview.kepub.epub,0,0,6,OPF-086c
-bookconv,moby-dick-mo.kepub.epub,0,0,0,
+pagemink,kusamakura-japanese-vertical-writing.kepub.epub,0,0,7,OPF-086c
+pagemink,kusamakura-preview-embedded.kepub.epub,0,0,7,OPF-086c
+pagemink,kusamakura-preview.kepub.epub,0,0,6,OPF-086c
+pagemink,moby-dick-mo.kepub.epub,0,0,0,
 calibre,kusamakura-japanese-vertical-writing.kepub.epub,0,35,0,OPF-014;RSC-007
 calibre,kusamakura-preview-embedded.kepub.epub,0,35,0,OPF-014;RSC-007
 calibre,kusamakura-preview.kepub.epub,0,7,0,OPF-014;RSC-007

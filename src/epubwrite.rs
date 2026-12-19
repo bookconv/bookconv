@@ -501,7 +501,7 @@ mod tests {
                 entry("Second", "part0001.xhtml", 1),
             ],
         };
-        let path = std::env::temp_dir().join(format!("bookconv-epubwrite-{}.epub", std::process::id()));
+        let path = std::env::temp_dir().join(format!("pagemink-epubwrite-{}.epub", std::process::id()));
         write(&book, &path).unwrap();
         let mut zip = zip::ZipArchive::new(File::open(&path).unwrap()).unwrap();
         let mut read = |suffix: &str| {
@@ -538,7 +538,7 @@ mod tests {
             metadata: Default::default(),
             parts: vec![
                 part("start.xhtml", r#"
-                    <p id="bookconv-page-1">Before the first marker.
+                    <p id="pagemink-page-1">Before the first marker.
                     <span xmlns:e="http://www.idpf.org/2007/ops" e:type="pagebreak" id="p-iv" title="iv"/>
                     <span role="doc-pagebreak" aria-label="1 &amp; 2" title="ignored"/>
                     <span role="doc-pagebreak" id="unnamed"/>
@@ -571,12 +571,12 @@ mod tests {
             .collect();
         assert_eq!(links, [
             ("iv", "start.xhtml#p-iv"),
-            ("1 & 2", "start.xhtml#bookconv-page-2"),
+            ("1 & 2", "start.xhtml#pagemink-page-2"),
             ("3", "start.xhtml#p%25%C3%A9"),
             ("4", "last.xhtml#p4"),
         ]);
         let start = read("OEBPS/start.xhtml");
-        assert!(start.contains(r#"<span id="bookconv-page-2" role="doc-pagebreak" aria-label="1 &amp; 2" title="ignored"/>"#));
+        assert!(start.contains(r#"<span id="pagemink-page-2" role="doc-pagebreak" aria-label="1 &amp; 2" title="ignored"/>"#));
         assert_eq!(read("OEBPS/last.xhtml"), book.parts[1].xhtml);
     }
 }

@@ -1,4 +1,4 @@
-# Bookconv web app
+# PageMink web app
 
 Converts books inside the browser, using the same Rust code as the command line compiled to WebAssembly. Conversion does not upload books. No account is needed.
 
@@ -27,10 +27,10 @@ node --test web/test/
 
 Build, then upload `web/public/` to any static host over HTTPS. Two settings matter:
 
-- Serve `bookconv.wasm` as `application/wasm`.
+- Serve `pagemink.wasm` as `application/wasm`.
 - Compress it. It is about 8.7 MB, or 2.1 MB with Brotli.
 
-`web/public/bookconv.wasm` is not in Git, so build it before each upload.
+`web/public/pagemink.wasm` is not in Git, so build it before each upload.
 
 ## Optional sign-in
 
@@ -44,7 +44,7 @@ You need a [Supabase](https://supabase.com) project, the Supabase CLI, and a [Re
    ```sh
    cd web
    supabase link --project-ref your-project
-   supabase secrets set SITE_URL=https://your-site.example MAIL_FROM="Bookconv <code@your-domain.example>" RESEND_API_KEY=your-key
+   supabase secrets set SITE_URL=https://your-site.example MAIL_FROM="PageMink <code@your-domain.example>" RESEND_API_KEY=your-key
    supabase functions deploy gate send-email account
    ```
 

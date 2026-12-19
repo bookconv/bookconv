@@ -21,8 +21,8 @@
 
 ### Checks and reports
 
-- `bookconv check` finds missing or damaged pictures, missing files, broken links, and invalid pages in EPUB files.
-- `bookconv convert --report` lists what the conversion kept and lost. Both commands can print JSON.
+- `pagemink check` finds missing or damaged pictures, missing files, broken links, and invalid pages in EPUB files.
+- `pagemink convert --report` lists what the conversion kept and lost. Both commands can print JSON.
 
 ### Safer batches
 

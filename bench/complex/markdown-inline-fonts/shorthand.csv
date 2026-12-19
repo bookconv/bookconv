@@ -1,4 +1,4 @@
-input,sample,expected_face,bookconv,calibre,previous,second_pass
+input,sample,expected_face,pagemink,calibre,previous,second_pass
 shorthand,body,OldStandardTT-Bold,1,0,0,1
 shorthand,reset,OldStandardTT-Regular,1,0,0,1
 shorthand,slant,OldStandardTT-Italic,1,0,0,1

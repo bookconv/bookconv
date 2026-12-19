@@ -195,7 +195,7 @@ pub fn convert_file(input: &Path, output: &Path, opts: &md2epub::Options) -> Res
             // Go through a temporary EPUB so both paths share one Markdown exporter.
             let book = mobi::read(input)?;
             let tmp_dir = tempfile::Builder::new()
-                .prefix("bookconv-")
+                .prefix("pagemink-")
                 .tempdir()
                 .context("cannot create temporary directory for Kindle to Markdown conversion")?;
             let tmp_epub = tmp_dir.path().join("book.epub");

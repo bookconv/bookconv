@@ -5,7 +5,7 @@ let connection;
 export function open() {
   if (!connection) {
     connection = new Promise((resolve, reject) => {
-      const request = indexedDB.open("bookconv-library", 2);
+      const request = indexedDB.open("pagemink-library", 2);
       request.onupgradeneeded = event => {
         const db = request.result;
         if (event.oldVersion < 1) {

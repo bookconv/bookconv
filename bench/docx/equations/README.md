@@ -4,9 +4,9 @@ The [Worked equations fixture](../../../tests/fixtures/docx-equations/document.x
 
 | Converter | Equations with matching structure and tokens | Visible in Chrome in the expected inline or display mode | EPUBCheck 5.4.0 errors / warnings |
 | --- | ---: | ---: | ---: |
-| Bookconv | 9/9 | 9/9 | 0 / 0 |
+| PageMink | 9/9 | 9/9 | 0 / 0 |
 | Calibre 9.20.0 | 0/9 | 0/9 | 1 / 0 |
-| Bookconv 2ec4b12 | 0/9 | 0/9 | 0 / 0 |
+| PageMink 2ec4b12 | 0/9 | 0/9 | 0 / 0 |
 
 Calibre's validation error was an empty navigation list (`RSC-005`). The [per-equation measurements](mathml.csv) test structure and browser layout across the nine authored cases. The audit does not measure Word-specific typography, spacing, or page layout. [Office Math to MathML mapping](https://learn.microsoft.com/en-us/office/math/mathml#omml-to-mathml-element-mapping) · [MathML Core](https://www.w3.org/TR/mathml-core/)
 
@@ -14,7 +14,7 @@ The two [existing DOCX benchmark inputs](../inputs.csv) also produced matching E
 
 ## Reproduce locally
 
-From the repository root, use a current Bookconv build, Calibre 9.20.0, EPUBCheck 5.4.0, Google Chrome, and Python with Playwright installed. Build the DOCX by inserting the equation document body into the checked-in Field journal package.
+From the repository root, use a current PageMink build, Calibre 9.20.0, EPUBCheck 5.4.0, Google Chrome, and Python with Playwright installed. Build the DOCX by inserting the equation document body into the checked-in Field journal package.
 
 ```sh
 mkdir -p target/equation-proof
@@ -29,11 +29,11 @@ with ZipFile("tests/fixtures/field-journal.docx") as source:
             output.writestr(name, body if name == "word/document.xml" else source.read(name))
 PY
 cargo build --locked --release
-target/release/bookconv convert target/equation-proof/equations.docx target/equation-proof/bookconv.epub
+target/release/pagemink convert target/equation-proof/equations.docx target/equation-proof/pagemink.epub
 ebook-convert target/equation-proof/equations.docx target/equation-proof/calibre.epub \
   --epub-version 3 --flow-size 0 --no-default-epub-cover
-python3 bench/docx/equations/audit.py target/equation-proof/bookconv.epub target/equation-proof/calibre.epub
-java -jar "$EPUBCHECK_JAR" target/equation-proof/bookconv.epub
+python3 bench/docx/equations/audit.py target/equation-proof/pagemink.epub target/equation-proof/calibre.epub
+java -jar "$EPUBCHECK_JAR" target/equation-proof/pagemink.epub
 java -jar "$EPUBCHECK_JAR" target/equation-proof/calibre.epub
 ```
 

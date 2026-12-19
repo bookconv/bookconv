@@ -1,6 +1,6 @@
 //! Builds a tiny old-format MOBI file in memory and converts it.
 
-use bookconv::{convert_file, epub::Book, md2epub::Options, mobi};
+use pagemink::{convert_file, epub::Book, md2epub::Options, mobi};
 use std::io::Read;
 use std::path::PathBuf;
 
@@ -13,7 +13,7 @@ const PNG: &[u8] = &[
 ];
 
 fn tmp(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("bookconv-kindle-{}-{}", std::process::id(), name));
+    let dir = std::env::temp_dir().join(format!("pagemink-kindle-{}-{}", std::process::id(), name));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     dir
@@ -405,7 +405,7 @@ fn only_safe_links_and_resolved_images_survive() {
     assert_eq!(p.matches("<img").count(), 2, "{p}");
     assert_eq!(p.matches("src=\"images/img0001.png\"").count(), 2, "{p}");
     assert!(!p.contains("cover.jpg") && !p.contains("ghost") && !p.contains("no source"), "{p}");
-    assert!(!p.contains("data-bookconv-src"), "{p}");
+    assert!(!p.contains("data-pagemink-src"), "{p}");
 }
 
 #[test]
@@ -541,9 +541,9 @@ fn prose_containing_filepos_or_recindex_is_untouched() {
 fn a_book_cannot_point_an_image_outside_itself() {
     let (_, p) = convert_text(
         "inject",
-        b"<html><body><p><img data-bookconv-src=\"http://evil.example/t.png?id=1\">\
-<img data-bookconv-src=\"../../etc/passwd\"><img data-bookconv-src=\"images/../x.png\">\
-<img data-bookconv-src=\"http://evil.example/t.png\" recindex=\"1\"></p></body></html>",
+        b"<html><body><p><img data-pagemink-src=\"http://evil.example/t.png?id=1\">\
+<img data-pagemink-src=\"../../etc/passwd\"><img data-pagemink-src=\"images/../x.png\">\
+<img data-pagemink-src=\"http://evil.example/t.png\" recindex=\"1\"></p></body></html>",
     );
     assert!(!p.contains("evil.example") && !p.contains("passwd") && !p.contains(".."), "{p}");
     // The last image has a real resource; it resolves to that and nothing else.
@@ -705,7 +705,7 @@ fn nothing_in_a_converted_page_loads_from_outside_the_book() {
 <p><font face=\"x;background:url(http://evil.example/c)\">c</font></p>\
 <p><img recindex=\"1\" srcset=\"http://evil.example/d.png 2x\" lowsrc=\"http://evil.example/e\" \
 longdesc=\"http://evil.example/f\" style=\"content:url(http://evil.example/g)\"></p>\
-<p><img alt=\">\" data-bookconv-src=\"images/img9999.png\"></p></body></html>",
+<p><img alt=\">\" data-pagemink-src=\"images/img9999.png\"></p></body></html>",
     );
     assert!(!p.contains("evil.example"), "{p}");
     assert!(!p.contains("url("), "{p}");

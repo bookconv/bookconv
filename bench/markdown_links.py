@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compare resolution of chapter fragment links in two Bookconv EPUB output sets."""
+"""Compare resolution of chapter fragment links in two PageMink EPUB output sets."""
 
 import argparse
 import csv

@@ -14,12 +14,12 @@ async function drawing(env) {
   ctx.fillRect(2, 2, 20, 18);
   ctx.fillStyle = "#48c";
   ctx.font = "16px serif";
-  ctx.fillText("Bookconv", 5, 17);
+  ctx.fillText("PageMink", 5, 17);
   return hash(ctx.getImageData(0, 0, 96, 24).data);
 }
 
 export async function device(env = globalThis) {
-  const key = "bookconv-device";
+  const key = "pagemink-device";
   let id = env.localStorage.getItem(key);
   if (!/^[0-9a-f]{32}$/.test(id)) {
     id = hex(crypto.getRandomValues(new Uint8Array(16)));

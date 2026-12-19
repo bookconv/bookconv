@@ -30,7 +30,7 @@ def main():
         target = dest / row["kind"] / row["file"]
         target.parent.mkdir(parents=True, exist_ok=True)
         if not target.exists():
-            request = urllib.request.Request(row["url"], headers={"User-Agent": "bookconv-bench"})
+            request = urllib.request.Request(row["url"], headers={"User-Agent": "pagemink-bench"})
             try:
                 with urllib.request.urlopen(request, timeout=600) as response:
                     target.write_bytes(response.read())

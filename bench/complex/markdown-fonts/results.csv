@@ -1,4 +1,4 @@
-input,measure,expected,bookconv,calibre,baseline,bookconv-repeat
+input,measure,expected,pagemink,calibre,baseline,pagemink-repeat
 wasteland-otf.epub,font bytes,3,3,0,0,3
 wasteland-otf.epub,bold OldStandardTT-Bold,1,1,0,0,1
 wasteland-otf.epub,regular OldStandardTT-Regular,1,1,0,0,1

@@ -116,7 +116,7 @@ def audit(book, name, epubcheck, converter, command, output):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--bookconv", default=str(ROOT / "target" / "release" / "bookconv"))
+    parser.add_argument("--pagemink", default=str(ROOT / "target" / "release" / "pagemink"))
     parser.add_argument("--calibre", default="ebook-convert")
     parser.add_argument("--epubcheck", type=Path, required=True)
     parser.add_argument("--books-dir", type=Path, required=True)
@@ -126,7 +126,7 @@ def main():
         books = list(csv.DictReader(stream))
     args.out_dir.mkdir(parents=True)
     converters = {
-        "bookconv": (args.bookconv, lambda exe, source, out: [exe, "convert", str(source), str(out)]),
+        "pagemink": (args.pagemink, lambda exe, source, out: [exe, "convert", str(source), str(out)]),
         "calibre": (args.calibre, lambda exe, source, out: [
             exe, str(source), str(out), "--epub-version", "3", "--no-default-epub-cover",
         ]),

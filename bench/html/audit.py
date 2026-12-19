@@ -59,7 +59,7 @@ def audit(executable, tool, book, books_dir, output, epubcheck):
     stem = book["id"]
     converted = output / (stem + ".epub")
     args = [str(source), str(converted)]
-    args = ["convert", *args] if tool == "bookconv" else [*args, "--epub-version", "3", "--no-default-epub-cover"]
+    args = ["convert", *args] if tool == "pagemink" else [*args, "--epub-version", "3", "--no-default-epub-cover"]
     with (output / f"{stem}.convert.log").open("wb") as log:
         subprocess.run([executable, *args], stdout=log, stderr=subprocess.STDOUT, check=True, timeout=120)
     check = subprocess.run(["java", "-jar", str(epubcheck), str(converted)], text=True,
@@ -78,7 +78,7 @@ def audit(executable, tool, book, books_dir, output, epubcheck):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--bookconv", default=str(BENCH.parent / "target" / "release" / "bookconv"))
+    parser.add_argument("--pagemink", default=str(BENCH.parent / "target" / "release" / "pagemink"))
     parser.add_argument("--calibre", default="ebook-convert")
     parser.add_argument("--epubcheck", type=Path, required=True)
     parser.add_argument("--books-dir", type=Path, required=True)
@@ -90,7 +90,7 @@ def main():
         if not matches(args.books_dir / book["filename"], book):
             raise ValueError(f"Missing or changed input: {book['filename']}")
     args.out_dir.mkdir(parents=True)
-    tools = {"bookconv": args.bookconv, "calibre": args.calibre}
+    tools = {"pagemink": args.pagemink, "calibre": args.calibre}
     for tool in tools:
         (args.out_dir / tool).mkdir()
 

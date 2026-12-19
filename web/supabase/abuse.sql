@@ -297,7 +297,7 @@ grant execute on function public.gate_before_user_created(jsonb) to supabase_aut
 -- Old rows are also removed by each request. The schedule covers quiet days.
 do $$ begin
   create extension if not exists pg_cron;
-  perform cron.schedule('bookconv-forget-old', '17 3 * * *', 'select abuse.forget_old()');
+  perform cron.schedule('pagemink-forget-old', '17 3 * * *', 'select abuse.forget_old()');
 exception when others then
   raise notice 'pg_cron is not available: run "select abuse.forget_old()" every day yourself';
 end $$;

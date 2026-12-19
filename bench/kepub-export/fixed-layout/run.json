@@ -10,7 +10,7 @@
   "calibre_full_conversion": "ebook-convert INPUT.epub OUTPUT.kepub",
   "epubcheck": "5.4.0",
   "summary": {
-    "bookconv": {
+    "pagemink": {
       "books": 10,
       "paired": 96,
       "fixed": 96,
@@ -51,7 +51,7 @@
     "paired_attempts": 27,
     "host": "macOS 27.0, Apple M4",
     "tools": {
-      "bookconv": {
+      "pagemink": {
         "successful": 30,
         "attempts": 30,
         "paired_wall_seconds": 0.17331,

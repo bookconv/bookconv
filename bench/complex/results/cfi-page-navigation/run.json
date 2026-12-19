@@ -6,14 +6,14 @@
   ],
   "calibre_version": "ebook-convert (calibre 9.20.0)",
   "epubcheck_version": "5.4.0",
-  "bookconv_export": [
-    "bookconv",
+  "pagemink_export": [
+    "pagemink",
     "convert",
     "INPUT.epub",
     "OUTPUT.md"
   ],
-  "bookconv_import": [
-    "bookconv",
+  "pagemink_import": [
+    "pagemink",
     "convert",
     "OUTPUT.md",
     "REBUILT.epub"
@@ -41,7 +41,7 @@
   ],
   "input": "georgia-cfi.epub",
   "input_sha256": "85d17e1ee1d39d3e9f59ee959e92a808456c5c371036cba560634c01292c5e06",
-  "bookconv_baseline_commit": "8279a8a",
-  "bookconv_candidate_sha256": "827d4802457e03a84eecbe956ada5a53ccc593d183d6a1e611bfdb11b33537a8",
-  "bookconv_baseline_sha256": "c90d2144df7cfe587d6aa47b59cb490cd7324de1243789ce3de4206e015cb3df"
+  "pagemink_baseline_commit": "8279a8a",
+  "pagemink_candidate_sha256": "827d4802457e03a84eecbe956ada5a53ccc593d183d6a1e611bfdb11b33537a8",
+  "pagemink_baseline_sha256": "c90d2144df7cfe587d6aa47b59cb490cd7324de1243789ce3de4206e015cb3df"
 }

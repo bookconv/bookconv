@@ -8,7 +8,7 @@
     "input": "tests/fixtures/cross-chapter.md",
     "epubcheck_version": "5.4.0",
     "calibre_version": "9.20.0",
-    "bookconv": {
+    "pagemink": {
       "errors": 0,
       "warnings": 0
     },

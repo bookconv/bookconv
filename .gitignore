@@ -1,4 +1,4 @@
 /target
 __pycache__/
-/web/public/bookconv.wasm
+/web/public/pagemink.wasm
 /web/supabase/.temp/

@@ -1,6 +1,6 @@
 {
   "chromium": "160.0.8195.19",
-  "bookconv_sha256": "815845bb0a8c862cff0936446f2ba4114710668b230647d0025baa431ea83186",
+  "pagemink_sha256": "815845bb0a8c862cff0936446f2ba4114710668b230647d0025baa431ea83186",
   "pages": [
     {
       "source_epub": "svg-in-spine.epub",

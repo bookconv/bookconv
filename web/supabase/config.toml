@@ -1,5 +1,5 @@
 # Settings for `supabase db push`, `supabase config push`, and `supabase functions deploy`.
-project_id = "bookconv"
+project_id = "pagemink"
 
 # These check the caller themselves: the gate is open to people who are not
 # signed in, and Auth signs its requests to the hook.

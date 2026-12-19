@@ -1,4 +1,4 @@
-route,input,check,expected,bookconv,calibre,baseline
+route,input,check,expected,pagemink,calibre,baseline
 epub_to_docx,childrens-literature,caps,0,0,0,0
 epub_to_docx,childrens-literature,smallCaps,16,16,16,0
 epub_to_docx,moby-dick,caps,568,568,568,0

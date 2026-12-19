@@ -1,4 +1,4 @@
-use bookconv::{convert_file, md2epub::Options};
+use pagemink::{convert_file, md2epub::Options};
 use std::fs::{self, File};
 use std::io::{Read, Write};
 use zip::write::SimpleFileOptions;

@@ -2,11 +2,11 @@
   "started_at_utc": "2026-12-12T19:37:08.212712+00:00",
   "platform": "macOS-27.0-arm64-arm-64bit-Mach-O",
   "tools": {
-    "bookconv": "bookconv 0.1.0",
+    "pagemink": "pagemink 0.1.0",
     "calibre": "ebook-convert (calibre 9.20.0)\nCreated by: Kovid Goyal <kovid@kovidgoyal.net>"
   },
   "binary_sha256": {
-    "bookconv": "9a8e245e84916545badb1ecedb9f9f48661c0c15aa9966a100e1fa9826a3ccc2",
+    "pagemink": "9a8e245e84916545badb1ecedb9f9f48661c0c15aa9966a100e1fa9826a3ccc2",
     "calibre": "c6710891e5a2806300d398c0c4b7fba3724dacb521f06e07fa75b8c7bc13a195"
   },
   "manifest_sha256": "0430d8e9cc769ca541b400b50d48bbc0379765087e64a532bb8370d37bc30870",
@@ -16,7 +16,7 @@
   "input_format": "Markdown",
   "output_format": "EPUB",
   "derived_inputs_sha256": "7942cc1cadb21e5d0202e20c4dab2b38adaba6f1033962b9acb6aa20a0923a28",
-  "bookconv_source": "b24206aab97e27b2761cbf562f3c2b5604e98902",
+  "pagemink_source": "b24206aab97e27b2761cbf562f3c2b5604e98902",
   "cpu": "Apple M4",
   "background_load": "Variable. Other conversion and validation workloads ran on the host during portions of the benchmark."
 }

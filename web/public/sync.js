@@ -146,7 +146,7 @@ export function startSync(account, status, env = globalThis, db = library) {
   async function pass(signal) {
     signal.throwIfAborted();
     const owner = account.user.id;
-    const consent = "bookconv-asked:" + owner;
+    const consent = "pagemink-asked:" + owner;
     if (env.localStorage.getItem(consent) !== account.login) {
       const books = (await db.list()).filter(book => !book.owner);
       signal.throwIfAborted();
@@ -171,7 +171,7 @@ export function startSync(account, status, env = globalThis, db = library) {
       const { signal } = account;
       try {
         const locks = env.navigator.locks;
-        if (locks) await locks.request("bookconv-sync", { signal }, () => pass(signal));
+        if (locks) await locks.request("pagemink-sync", { signal }, () => pass(signal));
         else await fallbackLock(db, signal, pass);
       } catch (error) {
         if (signal.aborted) continue;

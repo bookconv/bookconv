@@ -560,7 +560,7 @@ fn check_drm(path: &Path, o: &Opened) -> Result<()> {
     let enc = o.kf8.as_ref().map(|h| h.encryption).unwrap_or(0) | o.main.encryption;
     if enc != 0 {
         bail!(
-            "{} is DRM-protected; bookconv does not remove DRM",
+            "{} is DRM-protected; pagemink does not remove DRM",
             path.display()
         );
     }
@@ -599,7 +599,7 @@ fn palmdoc(c: &Container, path: &Path) -> Result<Publication> {
     let h = palmdoc_header(c)?;
     if h.encryption != 0 {
         bail!(
-            "{} is DRM-protected; bookconv does not remove DRM",
+            "{} is DRM-protected; pagemink does not remove DRM",
             path.display()
         );
     }

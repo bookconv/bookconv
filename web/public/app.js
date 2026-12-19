@@ -35,7 +35,7 @@ const $ = (id) => document.getElementById(id);
 $("paste-key").textContent = appleKeyboard ? "⌘" : "Ctrl";
 const systemTheme = matchMedia("(prefers-color-scheme: dark)");
 let theme;
-try { theme = localStorage.getItem("bookconv-theme"); } catch { /* Storage may be disabled. */ }
+try { theme = localStorage.getItem("pagemink-theme"); } catch { /* Storage may be disabled. */ }
 
 function applyTheme() {
   const dark = theme ? theme === "dark" : systemTheme.matches;
@@ -49,7 +49,7 @@ systemTheme.addEventListener("change", applyTheme);
 $("theme").addEventListener("click", () => {
   theme = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
   applyTheme();
-  try { localStorage.setItem("bookconv-theme", theme); } catch { /* Use the current tab only. */ }
+  try { localStorage.setItem("pagemink-theme", theme); } catch { /* Use the current tab only. */ }
 });
 
 const dom = {
@@ -1174,7 +1174,7 @@ async function downloadAll() {
       archive = null; // a book could not be read back: fall through to the separate downloads
     }
     if (archive) {
-      const filename = `bookconv-${results.length}-books.zip`;
+      const filename = `pagemink-${results.length}-books.zip`;
       saveBlob(archive, filename);
       for (const result of results) result.downloaded = true;
       announce(`Downloading ${filename} with ${plural(results.length, "book", "books")}.`);
@@ -1466,7 +1466,7 @@ const account = setupAccount(() => {
   if (currentPage === "library") refreshLibrary();
 }, formatBytes);
 const keepBooks = $("keep-books");
-const preference = "bookconv-keep-books";
+const preference = "pagemink-keep-books";
 try { keepBooks.checked = localStorage.getItem(preference) === "true"; } catch { keepBooks.checked = false; }
 keepBooks.onchange = () => {
   try {
@@ -1612,7 +1612,7 @@ function route(initial = false) {
       link.setAttribute("aria-current","page");
       const name = link.childNodes[1].textContent.trim();
       $("current-page").textContent = name;
-      document.title = name + " · bookconv";
+      document.title = name + " · pagemink";
     } else link.removeAttribute("aria-current");
   }
   if (currentPage === "docs") showDocs(slug);

@@ -1,13 +1,13 @@
 file,source_sha256,tool,status,source_linked_chapters,output_linked_chapters,source_cues,output_resolved_cues,output_broken_cues,cues_matched,in_order_chapters_matched,smil_structure_matched,source_audio_assets,original_audio_matched,source_media_metadata,media_metadata_matched,epubcheck_errors,epubcheck_warnings,epubcheck_diagnostics,libmobi_extracted_chapters
 kusamakura-japanese-vertical-writing.epub,6d4d4ed5eda3f612e3263c54fa0f74ccfa87260f43e81bb58ea658636e52eeb7,source,ok,2,2,439,439,0,439,2,2,2,2,4,4,0,1,OPF-086c,
-kusamakura-japanese-vertical-writing.epub,6d4d4ed5eda3f612e3263c54fa0f74ccfa87260f43e81bb58ea658636e52eeb7,bookconv,ok,2,2,439,439,0,439,2,2,2,2,4,4,0,0,,16
+kusamakura-japanese-vertical-writing.epub,6d4d4ed5eda3f612e3263c54fa0f74ccfa87260f43e81bb58ea658636e52eeb7,pagemink,ok,2,2,439,439,0,439,2,2,2,2,4,4,0,0,,16
 kusamakura-japanese-vertical-writing.epub,6d4d4ed5eda3f612e3263c54fa0f74ccfa87260f43e81bb58ea658636e52eeb7,calibre,ok,2,0,439,0,0,0,0,0,2,0,4,0,6,0,RSC-004 RSC-005 RSC-007,
 kusamakura-preview-embedded.epub,3264675235acced8188969b55ba419f7355c4db61725a3cf2bf1470d2eb99dbe,source,ok,2,2,439,439,0,439,2,2,2,2,4,4,0,1,OPF-086c,
-kusamakura-preview-embedded.epub,3264675235acced8188969b55ba419f7355c4db61725a3cf2bf1470d2eb99dbe,bookconv,ok,2,2,439,439,0,439,2,2,2,2,4,4,0,0,,16
+kusamakura-preview-embedded.epub,3264675235acced8188969b55ba419f7355c4db61725a3cf2bf1470d2eb99dbe,pagemink,ok,2,2,439,439,0,439,2,2,2,2,4,4,0,0,,16
 kusamakura-preview-embedded.epub,3264675235acced8188969b55ba419f7355c4db61725a3cf2bf1470d2eb99dbe,calibre,ok,2,0,439,0,0,0,0,0,2,0,4,0,6,0,RSC-004 RSC-005 RSC-007,
 kusamakura-preview.epub,805582bc9680a92deef0bcfef218f5ed91b93c9a686db68c8b7431d97fc37a3b,source,ok,1,1,219,219,0,219,1,1,1,1,3,3,0,1,OPF-086c,
-kusamakura-preview.epub,805582bc9680a92deef0bcfef218f5ed91b93c9a686db68c8b7431d97fc37a3b,bookconv,ok,1,1,219,219,0,219,1,1,1,1,3,3,0,0,,3
+kusamakura-preview.epub,805582bc9680a92deef0bcfef218f5ed91b93c9a686db68c8b7431d97fc37a3b,pagemink,ok,1,1,219,219,0,219,1,1,1,1,3,3,0,0,,3
 kusamakura-preview.epub,805582bc9680a92deef0bcfef218f5ed91b93c9a686db68c8b7431d97fc37a3b,calibre,ok,1,0,219,0,0,0,0,0,1,0,3,0,6,0,RSC-004 RSC-005 RSC-007,
 moby-dick-mo.epub,749a9de094c26bc79351722a2bf320845dc5f6af2d5bf41a96d720d723b29a4c,source,ok,2,2,40,40,0,40,2,2,1,1,5,5,0,0,,
-moby-dick-mo.epub,749a9de094c26bc79351722a2bf320845dc5f6af2d5bf41a96d720d723b29a4c,bookconv,ok,2,2,40,40,0,40,2,2,1,1,5,5,0,0,,144
+moby-dick-mo.epub,749a9de094c26bc79351722a2bf320845dc5f6af2d5bf41a96d720d723b29a4c,pagemink,ok,2,2,40,40,0,40,2,2,1,1,5,5,0,0,,144
 moby-dick-mo.epub,749a9de094c26bc79351722a2bf320845dc5f6af2d5bf41a96d720d723b29a4c,calibre,ok,2,0,40,0,0,0,0,0,1,0,5,0,5,0,RSC-004 RSC-005,

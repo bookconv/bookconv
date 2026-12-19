@@ -109,10 +109,10 @@ def main():
     writer = csv.writer(sys.stdout, lineterminator="\n")
     writer.writerow(("input", "converter", "source_forced_starts", "matching_native_starts",
                      "authored_no_break_checks", "authored_link_break", "authored_parity_sections"))
-    for converter in ("bookconv", "calibre", "baseline"):
+    for converter in ("pagemink", "calibre", "baseline"):
         root, styles = read_word(args.proof / converter / "css-authored.docx")
         checks = authored_checks(root, Counter(word_starts(root, styles)))
-        assert converter != "bookconv" or checks == (8, 2, 1, 2), checks
+        assert converter != "pagemink" or checks == (8, 2, 1, 2), checks
         writer.writerow(("css-authored", converter, 8, *checks))
 
     with sync_playwright() as playwright:
@@ -122,7 +122,7 @@ def main():
         for name, source in (("pg98", args.gutenberg), ("pg1007", args.gutenberg),
                              ("childrens-literature", args.complex_corpus)):
             expected = forced_headings(page, source / f"{name}.epub")
-            for converter in ("bookconv", "calibre", "baseline"):
+            for converter in ("pagemink", "calibre", "baseline"):
                 root, styles = read_word(args.proof / converter / f"{name}.docx")
                 actual = Counter(word_starts(root, styles))
                 writer.writerow((name, converter, expected.total(), (expected & actual).total(), "", "", ""))

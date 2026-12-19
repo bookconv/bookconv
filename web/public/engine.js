@@ -17,9 +17,9 @@ export function detect(fileName) {
 }
 
 const messages = {
-  unsupported: 'Bookconv does not support this file type or conversion.',
+  unsupported: 'PageMink does not support this file type or conversion.',
   drm: 'This book is protected by DRM. Please choose a DRM-free copy.',
-  damaged: 'Bookconv could not read this book. Check the file format or try another copy.',
+  damaged: 'PageMink could not read this book. Check the file format or try another copy.',
   'too-large': 'Please choose a file no larger than 200 MiB.',
   aborted: 'Conversion cancelled.',
   crashed: 'The converter stopped unexpectedly. Please try again.',
@@ -35,7 +35,7 @@ export class ConversionError extends Error {
 
 let compiled;
 function load() {
-  return compiled ??= fetch(new URL('./bookconv.wasm', import.meta.url))
+  return compiled ??= fetch(new URL('./pagemink.wasm', import.meta.url))
     .then(response => {
       if (!response.ok) throw new Error(response.statusText);
       return response.arrayBuffer();

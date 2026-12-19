@@ -1,7 +1,7 @@
 {
   "MOBI": {
     "tools": {
-      "bookconv": {
+      "pagemink": {
         "attempts": 300,
         "successes": 300,
         "failures": 0,
@@ -22,14 +22,14 @@
     },
     "matched_successes": 299,
     "matched_wall_seconds": {
-      "bookconv": 8.299646465937258,
+      "pagemink": 8.299646465937258,
       "calibre": 190.85410379900713
     },
-    "calibre_to_bookconv_wall_time_ratio": 22.99544981612111
+    "calibre_to_pagemink_wall_time_ratio": 22.99544981612111
   },
   "AZW3": {
     "tools": {
-      "bookconv": {
+      "pagemink": {
         "attempts": 300,
         "successes": 300,
         "failures": 0,
@@ -50,9 +50,9 @@
     },
     "matched_successes": 300,
     "matched_wall_seconds": {
-      "bookconv": 6.66429071193852,
+      "pagemink": 6.66429071193852,
       "calibre": 180.71052654289815
     },
-    "calibre_to_bookconv_wall_time_ratio": 27.11624302630891
+    "calibre_to_pagemink_wall_time_ratio": 27.11624302630891
   }
 }

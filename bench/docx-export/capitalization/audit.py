@@ -16,7 +16,7 @@ from playwright.sync_api import sync_playwright
 W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
 MODES = ("caps", "smallCaps")
 BOOKS = ("childrens-literature", "moby-dick", "pg26639")
-TOOLS = ("bookconv", "calibre", "baseline")
+TOOLS = ("pagemink", "calibre", "baseline")
 WORDS = re.compile(r"[^\W\d_]+", flags=re.UNICODE)
 EPUB_CASES = {"Small One": "smallCaps", "Upper Two": "caps",
               "Inherited Three": "smallCaps", "Normal Four": "normal",
@@ -152,7 +152,7 @@ def report_cases(writer, route, cases, outputs):
     for phrase, mode in cases.items():
         writer.writerow((route, "authored", f"{phrase} ({mode})", 1,
                          *(score_cases(output, {phrase: mode}) for output in outputs)))
-    assert scores[0] == len(cases), f"Bookconv failed a case on {route}"
+    assert scores[0] == len(cases), f"PageMink failed a case on {route}"
 
 
 if __name__ == "__main__":

@@ -41,7 +41,7 @@ const SPACED: &[&str] = &[
 const SCHEMES: &[&str] = &["http:", "https:", "mailto:", "ftp:", "tel:"];
 /// Attribute carrying an image's resolved file name, set by the old-MOBI
 /// reader before parsing and turned into `src` here.
-pub(super) const IMAGE_ATTR: &str = "data-bookconv-src";
+pub(super) const IMAGE_ATTR: &str = "data-pagemink-src";
 /// The only elements written out. Anything else is unwrapped: its content is
 /// kept and the unknown tag itself is dropped, so the page stays valid XHTML5.
 pub(crate) const ALLOWED: &[&str] = &[
@@ -296,7 +296,7 @@ fn open_tag(
             }
             "cellpadding" if preserve_paths && tag == "table" => {
                 if let Some(len) = css_len(v) {
-                    css.push(format!("--bookconv-cell-padding:{len}"));
+                    css.push(format!("--pagemink-cell-padding:{len}"));
                 }
             }
             "cellspacing" if preserve_paths && tag == "table" => {
@@ -1387,7 +1387,7 @@ mod guard_tests {
     #[test]
     fn the_plain_rendering_keeps_text_links_targets_and_images() {
         let html = "<title>T</title><p id=\"a b\">One &amp; <a href=\"#x\">two</a><script>var z;</script>\
-<img data-bookconv-src=\"images/img0003.png\"><img data-bookconv-src=\"http://e/x.png\"><div>Three &nbsp;&lt;";
+<img data-pagemink-src=\"images/img0003.png\"><img data-pagemink-src=\"http://e/x.png\"><div>Three &nbsp;&lt;";
         let out = plain_fallback(html, false);
         assert_eq!(
             out,

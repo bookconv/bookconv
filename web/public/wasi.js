@@ -5,7 +5,7 @@ const DIR = 3, FILE = 4;
 const parent = path => path.slice(0, path.lastIndexOf('/')) || '/';
 
 export function run(module, args, input, data) {
-  const argv = ['bookconv', ...args].map(s => encoder.encode(s + '\0'));
+  const argv = ['pagemink', ...args].map(s => encoder.encode(s + '\0'));
   const env = [encoder.encode('TMPDIR=/tmp\0')];
   const nodes = new Map(['/', '/in', '/out', '/tmp'].map(path => [path, { type: DIR, path }]));
   nodes.set(input, { type: FILE, bytes: data, size: data.length });

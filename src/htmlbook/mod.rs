@@ -261,7 +261,7 @@ impl Page {
                     .or_else(|| {
                         let candidate = loop {
                             next_id += 1;
-                            let candidate = format!("bookconv-heading-{next_id}");
+                            let candidate = format!("pagemink-heading-{next_id}");
                             if used.insert(candidate.clone()) {
                                 break candidate;
                             }

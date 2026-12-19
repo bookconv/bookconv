@@ -43,8 +43,8 @@ export async function handler(request: Request): Promise<Response> {
       body: JSON.stringify({
         from: setting("MAIL_FROM"),
         to: [user.email],
-        subject: "Your Bookconv code: " + data.token,
-        text: `Enter this code to sign in to Bookconv:\n\n${data.token}\n\n` +
+        subject: "Your PageMink code: " + data.token,
+        text: `Enter this code to sign in to PageMink:\n\n${data.token}\n\n` +
           "If you did not ask for it, ignore this email. Nobody can sign in without the code.\n",
       }),
     });

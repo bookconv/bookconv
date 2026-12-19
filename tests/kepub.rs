@@ -1,4 +1,4 @@
-use bookconv::{convert_file, md2epub::Options, Format};
+use pagemink::{convert_file, md2epub::Options, Format};
 use roxmltree::Document;
 use std::collections::HashSet;
 use std::fs::File;

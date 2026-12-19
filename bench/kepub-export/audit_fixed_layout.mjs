@@ -72,7 +72,7 @@ with ZipFile(sys.argv[1]) as book:
 `;
 
 const hash = data => createHash('sha256').update(data).digest('hex');
-const directory = await mkdtemp(join(tmpdir(), 'bookconv-fixed-layout-'));
+const directory = await mkdtemp(join(tmpdir(), 'pagemink-fixed-layout-'));
 try {
     const browser = await chromium.launch({ channel: 'chrome', headless: true });
     try {

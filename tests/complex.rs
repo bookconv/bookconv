@@ -1,12 +1,12 @@
 //! Regression tests for defects found by the complex-layout corpus
 //! (bench/complex): books that are not Project Gutenberg editions.
 
-use bookconv::{convert_file, md2epub::Options};
+use pagemink::{convert_file, md2epub::Options};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
 fn tmp(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("bookconv-complex-{}-{}", std::process::id(), name));
+    let dir = std::env::temp_dir().join(format!("pagemink-complex-{}-{}", std::process::id(), name));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     dir
@@ -239,7 +239,7 @@ fn svg_pages_carry_their_raster_stylesheet_and_font_into_the_roundtrip() {
   <image xlink:href="../img/dot.png" width="10" height="10"/>
   <text x="1" y="9">A page</text>
 </svg>"##;
-    let font = include_bytes!("fixtures/bookconv-fixture.ttf");
+    let font = include_bytes!("fixtures/pagemink-fixture.ttf");
     write_epub(
         &input,
         &[
@@ -453,7 +453,7 @@ fn inline_svg_keeps_its_artwork_namespaces_assets_and_link_targets() {
 <s:text x="1" y="8" id="label">Illustration label</s:text></s:g>
 </s:svg><figcaption>Printed caption.</figcaption></figure>"##)
         .replace("xmlns:epub=", "xmlns:xlink=\"http://www.w3.org/1999/xlink\" xmlns:epub=");
-    let font = include_bytes!("fixtures/bookconv-fixture.ttf");
+    let font = include_bytes!("fixtures/pagemink-fixture.ttf");
     write_epub(&source, &[
         ("start.xhtml", "application/xhtml+xml", intro.as_bytes()),
         ("plate.xhtml", "application/xhtml+xml", art.as_bytes()),
@@ -516,7 +516,7 @@ fn verse_keeps_layout_and_links_through_markdown() {
     let output = dir.path().join("verse.epub");
     convert_file(&source, &markdown, &Options::default()).unwrap();
     let md = std::fs::read_to_string(&markdown).unwrap();
-    assert!(!md.contains("data-bookconv-verse"));
+    assert!(!md.contains("data-pagemink-verse"));
     assert!(md.contains("\nOrdinary prose.\n"), "{md}");
     convert_file(&markdown, &output, &Options::default()).unwrap();
     let (pages, _) = read_epub(&output);
@@ -569,9 +569,9 @@ fn reading_direction_roundtrips_across_markdown_heading_splits() {
     convert_file(&source, &markdown, &Options::default()).unwrap();
     let text = std::fs::read_to_string(&markdown).unwrap();
     assert!(text.contains("page-progression-direction: rtl"));
-    assert!(text.contains("<!-- bookconv:dir=rtl -->"));
-    assert!(text.contains("<!-- bookconv:dir=ltr -->"));
-    assert!(text.contains("<!-- bookconv:dir=default -->"));
+    assert!(text.contains("<!-- pagemink:dir=rtl -->"));
+    assert!(text.contains("<!-- pagemink:dir=ltr -->"));
+    assert!(text.contains("<!-- pagemink:dir=default -->"));
     convert_file(&markdown, &output, &Options::default()).unwrap();
     let (chapters, opf) = read_epub(&output);
     assert_sound(&chapters);
@@ -627,7 +627,7 @@ fn vertical_writing_follows_the_active_stylesheet_and_keeps_local_exceptions() {
     );
     convert_file(&source, &markdown, &Options::default()).unwrap();
     let md = std::fs::read_to_string(&markdown).unwrap();
-    assert!(md.contains("bookconv:writing=writing-mode:vertical-rl;text-orientation:upright;"));
+    assert!(md.contains("pagemink:writing=writing-mode:vertical-rl;text-orientation:upright;"));
     assert!(md.contains("# 第一章") && md.contains("# 第二章"));
     convert_file(&markdown, &output, &Options::default()).unwrap();
     let (chapters, _) = read_epub(&output);
@@ -727,12 +727,12 @@ fn cfi_print_page_navigation_preserves_the_utf16_boundary() {
     let source = dir.path().join("point.epub");
     let markdown = dir.path().join("point.md");
     let output = dir.path().join("rebuilt.epub");
-    let chapter = page(r#"<h1 id="bookconv-page-1">Chapter</h1>
+    let chapter = page(r#"<h1 id="pagemink-page-1">Chapter</h1>
         <p id="print,part">One <em>word</em>A&#x1F600;&amp;B<!-- ignored --> after.</p>"#);
     let nav = page(r#"<nav epub:type="page-list"><ol>
         <li><a href="content.opf#epubcfi(/6/2!/4/4[print^,part]/3:4[wordA😀&amp;,B])">12</a></li>
         <li><a href="content.opf#epubcfi(/6/2!/4/4[print^,part]/3:6[B%20])">13</a></li>
-        <li><a href="chapter.xhtml#bookconv-page-1">Ordinary link</a></li>
+        <li><a href="chapter.xhtml#pagemink-page-1">Ordinary link</a></li>
         <li><a href="content.opf#epubcfi(/6/2!/4/4/3)">Implicit zero</a></li>
         <li><a href="content.opf#epubcfi(/6/2!/4/4/3:2)">Inside surrogate pair</a></li>
         <li><a href="content.opf#epubcfi(/6/2!/4/4/3:4[A😀&amp;,C])">Stale assertion</a></li>
@@ -747,7 +747,7 @@ fn cfi_print_page_navigation_preserves_the_utf16_boundary() {
 
     convert_file(&source, &markdown, &Options::default()).unwrap();
     let text = std::fs::read_to_string(&markdown).unwrap();
-    assert!(text.contains(r#"A😀&<span role="doc-pagebreak" id="bookconv-page-1-" aria-label="12"></span>B "#), "{text}");
+    assert!(text.contains(r#"A😀&<span role="doc-pagebreak" id="pagemink-page-1-" aria-label="12"></span>B "#), "{text}");
     assert!(!text.contains("Inside surrogate pair"));
     assert!(!text.contains("Stale assertion"));
     convert_file(&markdown, &output, &Options::default()).unwrap();
@@ -758,12 +758,12 @@ fn cfi_print_page_navigation_preserves_the_utf16_boundary() {
         roxmltree::ParsingOptions { allow_dtd: true, ..Default::default() },
     )
     .unwrap();
-    let a = document.descendants().find(|n| n.attribute("id") == Some("bookconv-page-1-")).unwrap();
-    let b = document.descendants().find(|n| n.attribute("id") == Some("bookconv-page-2")).unwrap();
+    let a = document.descendants().find(|n| n.attribute("id") == Some("pagemink-page-1-")).unwrap();
+    let b = document.descendants().find(|n| n.attribute("id") == Some("pagemink-page-2")).unwrap();
     assert_eq!(a.prev_sibling().and_then(|n| n.text()), Some("A😀&"));
     assert_eq!(a.next_sibling().and_then(|n| n.text()), Some("B "));
     assert_eq!(b.next_sibling().and_then(|n| n.text()), Some("after."));
-    let zero = document.descendants().find(|n| n.attribute("id") == Some("bookconv-page-4")).unwrap();
+    let zero = document.descendants().find(|n| n.attribute("id") == Some("pagemink-page-4")).unwrap();
     assert!(zero.prev_sibling().is_some_and(|n| n.has_tag_name("em")));
     assert_eq!(zero.next_sibling().and_then(|n| n.text()), Some("A😀&"));
 
@@ -780,9 +780,9 @@ fn cfi_print_page_navigation_preserves_the_utf16_boundary() {
         .unwrap().descendants().filter(|n| n.has_tag_name("a"))
         .map(|n| (n.text().unwrap(), n.attribute("href").unwrap())).collect();
     assert_eq!(pages, [
-        ("12", "ch0001.xhtml#bookconv-page-1-"),
-        ("13", "ch0001.xhtml#bookconv-page-2"),
-        ("Ordinary link", "ch0001.xhtml#bookconv-page-1"),
-        ("Implicit zero", "ch0001.xhtml#bookconv-page-4"),
+        ("12", "ch0001.xhtml#pagemink-page-1-"),
+        ("13", "ch0001.xhtml#pagemink-page-2"),
+        ("Ordinary link", "ch0001.xhtml#pagemink-page-1"),
+        ("Implicit zero", "ch0001.xhtml#pagemink-page-4"),
     ]);
 }

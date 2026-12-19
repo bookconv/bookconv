@@ -1,21 +1,21 @@
 //! Checks against real Kindle files made by KindleGen (the libmobi sample set).
 //!
-//! These run only when `BOOKCONV_SAMPLES` points at a checkout of
+//! These run only when `PAGEMINK_SAMPLES` points at a checkout of
 //! libmobi's `tests/samples` directory, as CI does. Without it they pass
 //! without doing anything, so `cargo test` works offline.
 
-use bookconv::{convert_file, epub::Book, md2epub::Options, mobi};
+use pagemink::{convert_file, epub::Book, md2epub::Options, mobi};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
 fn samples() -> Option<PathBuf> {
-    let dir = PathBuf::from(std::env::var_os("BOOKCONV_SAMPLES")?);
-    assert!(dir.is_dir(), "BOOKCONV_SAMPLES is not a directory: {}", dir.display());
+    let dir = PathBuf::from(std::env::var_os("PAGEMINK_SAMPLES")?);
+    assert!(dir.is_dir(), "PAGEMINK_SAMPLES is not a directory: {}", dir.display());
     Some(dir)
 }
 
 fn tmp(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("bookconv-samples-{}-{}", std::process::id(), name));
+    let dir = std::env::temp_dir().join(format!("pagemink-samples-{}-{}", std::process::id(), name));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     dir

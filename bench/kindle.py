@@ -122,7 +122,7 @@ def main():
     parser.add_argument("manifest", type=Path)
     parser.add_argument("out_dir", type=Path, help="new run directory")
     parser.add_argument("--kindle-dir", type=Path, default=ROOT / "corpus/kindle")
-    parser.add_argument("--bookconv", default=str(ROOT / "target/release/bookconv"))
+    parser.add_argument("--pagemink", default=str(ROOT / "target/release/pagemink"))
     parser.add_argument("--java", default="java")
     parser.add_argument("--epubcheck", type=Path, required=True)
     parser.add_argument("--workers", type=int, default=4, help="independent EPUBCheck JVMs")
@@ -140,7 +140,7 @@ def main():
         with (directory / "results.csv").open(newline="", encoding="utf-8") as stream:
             rows = list(csv.DictReader(stream))
         return validate_outputs(rows, directory, java, jar, args.workers)
-    binary = executable(args.bookconv)
+    binary = executable(args.pagemink)
     converter_identity = file_identity(binary)
     books_dir = args.kindle_dir.resolve()
     with args.manifest.open(newline="", encoding="utf-8") as stream:
@@ -155,8 +155,8 @@ def main():
     metadata = {
         "started_at_utc": datetime.now(timezone.utc).isoformat(),
         "platform": platform.platform(),
-        "bookconv": version(binary),
-        "bookconv_sha256": sha256(Path(binary)),
+        "pagemink": version(binary),
+        "pagemink_sha256": sha256(Path(binary)),
         "epubcheck": subprocess.check_output([java, "-jar", str(jar), "--version"], text=True).strip(),
         "epubcheck_sha256": sha256(jar),
         "title_manifest_sha256": sha256(MANIFEST),
@@ -170,7 +170,7 @@ def main():
         row.update(status="unavailable", validation="not_run")
         path = books_dir / entry["filename"]
         if entry["status"] == "ok":
-            check_binary("bookconv", binary, converter_identity, parser)
+            check_binary("pagemink", binary, converter_identity, parser)
             try:
                 if matches(path, entry):
                     convert(row, path, binary, directory)
@@ -182,7 +182,7 @@ def main():
         rows.append(row)
         if i % 25 == 0 or i == len(entries):
             print(f"Conversion: {i}/{len(entries)}", flush=True)
-    check_binary("bookconv", binary, converter_identity, parser)
+    check_binary("pagemink", binary, converter_identity, parser)
     write_rows(directory / "results.csv", rows)
     return validate_outputs(rows, directory, java, jar, args.workers)
 

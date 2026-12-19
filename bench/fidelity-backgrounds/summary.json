@@ -1,6 +1,6 @@
 {
   "EPUB": {
-    "bookconv": {
+    "pagemink": {
       "attempts": 300,
       "matched": 300,
       "failures": 0,
@@ -60,7 +60,7 @@
     }
   },
   "MOBI": {
-    "bookconv": {
+    "pagemink": {
       "attempts": 300,
       "matched": 299,
       "failures": 0,
@@ -120,7 +120,7 @@
     }
   },
   "AZW3": {
-    "bookconv": {
+    "pagemink": {
       "attempts": 300,
       "matched": 300,
       "failures": 0,

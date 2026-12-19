@@ -36,7 +36,7 @@ const topics = [
     ["Find a result", "Downloads lists completed results from this queue. Search by name or extension. The filter changes the list only. Download all still includes all completed books."],
     ["Keep a copy", "Downloads does not read your computer’s Downloads folder. Refreshing, closing the tab or removing a book discards its in-memory result.", "#/downloads", "Open downloads"]],
   ["privacy", "Privacy and storage", "What stays on your device",
-    ["Browser conversion", "Bookconv runs in your browser using WebAssembly. " + (sync
+    ["Browser conversion", "PageMink runs in your browser using WebAssembly. " + (sync
       ? "Conversion runs locally without an account. Signing in stores new Library books in your account."
       : "Books are never uploaded.")],
     ...(sync ? [["Sign-in checks", "To prevent abuse when you request an email code, your browser sends a hashed browser fingerprint and a random device ID saved in this browser. The server makes a keyed hash of your network address. We keep these records for 30 days and never use them for advertising. We collect none of this when you only convert books."]] : []),
@@ -47,16 +47,16 @@ const topics = [
     ["Find a book", "Search by title, author, file name or format. Select Preview to read the text or Download to save the file."],
     ["Remove books", "Delete removes one saved book. Delete all includes books hidden by your search." + (sync ? " When signed in, deleting synced books removes them across devices." : ""), "#/library", "Open Library"]],
   ["terminal", "Command examples", "Use the command line",
-    ["Convert one book", "The output extension selects the target format. Quote paths that contain spaces.", "code", 'bookconv convert "A Journey.azw3" "A Journey.epub"'],
-    ["Convert EPUB to Word", "Use .docx for Word.", "code", "bookconv convert book.epub book.docx"],
-    ["Set EPUB details", "Set details when converting Markdown to EPUB.", "code", 'bookconv convert notes.md notes.epub --title "Field notes" --author "A. Writer" --lang en'],
-    ["Convert a directory", "Choose md or epub as the target. Use --out to write to a separate folder. The --force flag overwrites existing results, so leave it off to keep them.", "code", "bookconv batch ./books --to md --out ./converted"],
-    ["Check a book", "List missing pictures, broken links and other faults in an EPUB.", "code", "bookconv check book.epub"],
-    ["See what was kept", "Add --report to compare the result with the original.", "code", "bookconv convert book.epub book.docx --report"],
+    ["Convert one book", "The output extension selects the target format. Quote paths that contain spaces.", "code", 'pagemink convert "A Journey.azw3" "A Journey.epub"'],
+    ["Convert EPUB to Word", "Use .docx for Word.", "code", "pagemink convert book.epub book.docx"],
+    ["Set EPUB details", "Set details when converting Markdown to EPUB.", "code", 'pagemink convert notes.md notes.epub --title "Field notes" --author "A. Writer" --lang en'],
+    ["Convert a directory", "Choose md or epub as the target. Use --out to write to a separate folder. The --force flag overwrites existing results, so leave it off to keep them.", "code", "pagemink batch ./books --to md --out ./converted"],
+    ["Check a book", "List missing pictures, broken links and other faults in an EPUB.", "code", "pagemink check book.epub"],
+    ["See what was kept", "Add --report to compare the result with the original.", "code", "pagemink convert book.epub book.docx --report"],
     ["Inspect a book", "Read metadata before converting an EPUB or Kindle file.", "#/cli", "Open copyable commands"]],
   ["help", "Troubleshooting", "Fix common problems",
     ["The file cannot be read", "Open the original in a reading app. Confirm it is a supported DRM-free file. If it is damaged, export a fresh copy. Renaming the extension does not convert the content."],
-    ["Conversion fails", "Correct a flagged language code or title. If a large batch times out, convert one book at a time. For details run bookconv convert in a terminal."],
+    ["Conversion fails", "Correct a flagged language code or title. If a large batch times out, convert one book at a time. For details run pagemink convert in a terminal."],
     ["Missing images", "Extract all files in the ZIP and keep their folder structure. For Markdown manuscripts with local images, convert the original file from the command line.", "#/cli", "View commands"]],
 ];
 

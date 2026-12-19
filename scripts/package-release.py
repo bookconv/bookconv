@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build and verify a native Bookconv release archive."""
+"""Build and verify a native PageMink release archive."""
 
 import argparse
 import os
@@ -21,7 +21,7 @@ def smoke_test(archive, version, binary, scratch):
     bundle = next(unpacked.iterdir())
     executable = bundle / binary
     actual = subprocess.check_output([executable, "--version"], text=True).strip()
-    if actual != f"bookconv {version}":
+    if actual != f"pagemink {version}":
         raise ValueError(f"unexpected version: {actual}")
 
     source = scratch / "example.md"
@@ -47,14 +47,14 @@ def main():
     if args.expected_tag and args.expected_tag != f"v{version}":
         parser.error(f"tag {args.expected_tag} does not match Cargo package v{version}")
 
-    name = f"bookconv-{version}-{args.platform}"
+    name = f"pagemink-{version}-{args.platform}"
     windows = args.platform.startswith("windows-")
-    binary = "bookconv.exe" if windows else "bookconv"
+    binary = "pagemink.exe" if windows else "pagemink"
     suffix = ".zip" if windows else ".tar.gz"
     args.out.mkdir(parents=True, exist_ok=True)
     destination = args.out.resolve() / (name + suffix)
 
-    with tempfile.TemporaryDirectory(prefix=".bookconv-release-", dir=destination.parent) as directory:
+    with tempfile.TemporaryDirectory(prefix=".pagemink-release-", dir=destination.parent) as directory:
         scratch = Path(directory)
         bundle = scratch / name
         bundle.mkdir()

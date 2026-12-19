@@ -4,7 +4,7 @@ import config from "./config.js";
 
 export function createAccount({ supabaseUrl, supabaseKey } = config, env = globalThis) {
   if (!supabaseUrl || !supabaseKey) return null;
-  const key = "bookconv-session:" + supabaseUrl;
+  const key = "pagemink-session:" + supabaseUrl;
   const events = new EventTarget();
   let session = read();
   let controller = new AbortController();

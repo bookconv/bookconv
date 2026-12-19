@@ -340,7 +340,7 @@ test("Web Locks serialize tabs and sign-out aborts an in-flight list, retaining 
   let queue = Promise.resolve();
   let locks = 0;
   env.navigator.locks = { request(name, options, fn) {
-    assert.equal(name, "bookconv-sync");
+    assert.equal(name, "pagemink-sync");
     locks++;
     queue = queue.then(fn);
     return queue;
@@ -372,7 +372,7 @@ test("Web Locks serialize tabs and sign-out aborts an in-flight list, retaining 
 });
 
 test("configure validates before writing and replaces the CSP origin", t => {
-  const dir = mkdtempSync(join(tmpdir(), "bookconv-config-"));
+  const dir = mkdtempSync(join(tmpdir(), "pagemink-config-"));
   t.after(() => rmSync(dir, { recursive: true }));
   mkdirSync(join(dir, "public"));
   for (const file of ["configure.mjs", "public/index.html", "public/config.js"]) {

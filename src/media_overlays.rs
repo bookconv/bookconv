@@ -6,7 +6,7 @@ use percent_encoding::{percent_decode_str, utf8_percent_encode, NON_ALPHANUMERIC
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 
-const MARKER: &str = "BOOKCONV-MEDIA-OVERLAYS/1\n";
+const MARKER: &str = "PAGEMINK-MEDIA-OVERLAYS/1\n";
 const SMIL: &str = "http://www.w3.org/ns/SMIL";
 const OPS: &str = "http://www.idpf.org/2007/ops";
 pub(crate) const MEDIA_TYPE: &str = "application/smil+xml";
@@ -25,10 +25,10 @@ pub(crate) fn permitted_property(property: &str) -> bool {
 
 pub(crate) fn chapter_url(chapter: usize, fragment: &str) -> String {
     if fragment.is_empty() {
-        format!("bookconv:chapter:{chapter}")
+        format!("pagemink:chapter:{chapter}")
     } else {
         format!(
-            "bookconv:chapter:{chapter}#{}",
+            "pagemink:chapter:{chapter}#{}",
             utf8_percent_encode(fragment, NON_ALPHANUMERIC)
         )
     }
@@ -132,7 +132,7 @@ pub(crate) fn decode(
                 let name = names.get(slot)?.as_ref()?;
                 return audio.contains(name.as_str()).then(|| name.clone());
             }
-            let target = href.strip_prefix("bookconv:chapter:")?;
+            let target = href.strip_prefix("pagemink:chapter:")?;
             let (chapter, fragment) = target.split_once('#').unwrap_or((target, ""));
             let chapter = chapter.parse().ok()?;
             if !members.contains(&chapter) {

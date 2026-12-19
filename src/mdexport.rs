@@ -1699,8 +1699,8 @@ pub fn strip_non_content(body: &str) -> std::borrow::Cow<'_, str> {
                 return if spans.pop() == Some(true) { tag.to_owned() } else { String::new() };
             }
             if tag.starts_with("<span ") || tag == "<span>" {
-                let keep = tag.starts_with("<span class=\"bookconv-font-")
-                    && tag.strip_prefix("<span class=\"bookconv-font-")
+                let keep = tag.starts_with("<span class=\"pagemink-font-")
+                    && tag.strip_prefix("<span class=\"pagemink-font-")
                         .and_then(|tail| tail.strip_suffix("\">"))
                         .is_some_and(|id| !id.is_empty() && id.bytes().all(|byte| byte.is_ascii_digit()));
                 if !tag.ends_with("/>") {

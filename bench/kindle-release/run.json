@@ -1,13 +1,13 @@
 {
   "started_at_utc": "2026-12-12T19:57:45.485079+00:00",
   "platform": "macOS-27.0-arm64-arm-64bit-Mach-O",
-  "bookconv": "bookconv 0.1.0",
-  "bookconv_sha256": "4f54718c0d052d354b8fadb68dc6d020e261f53654e4ccb5421e2869c808aae9",
+  "pagemink": "pagemink 0.1.0",
+  "pagemink_sha256": "4f54718c0d052d354b8fadb68dc6d020e261f53654e4ccb5421e2869c808aae9",
   "epubcheck": "EPUBCheck v5.4.0",
   "epubcheck_sha256": "2146665a124998dc6c908010ffe0d09dc4f4c8014f2c8fd6a1aa11f64c40ac93",
   "title_manifest_sha256": "0430d8e9cc769ca541b400b50d48bbc0379765087e64a532bb8370d37bc30870",
   "kindle_manifest_sha256": "6cfb50fb5930274b1ab85ffcd38d4cd6cf2e91480a1f8450ba4c16be3c8c2e68",
-  "bookconv_source_revision": "6ec21f9d9938f052042f246c8668725def8b8d48",
-  "bookconv_source_tree_git_oid": "6cc77e81fe709a2f3b61df61263bfd183fc92679",
+  "pagemink_source_revision": "6ec21f9d9938f052042f246c8668725def8b8d48",
+  "pagemink_source_tree_git_oid": "6cc77e81fe709a2f3b61df61263bfd183fc92679",
   "timing_note": "Conversions and EPUBCheck ran alongside fidelity auditing and independent Markdown checks; elapsed time is audit metadata, not a performance benchmark."
 }

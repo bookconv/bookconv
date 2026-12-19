@@ -7,7 +7,7 @@ use cssparser::{
 };
 use std::fmt::Write;
 
-pub(crate) const FAMILY_CLASS: &str = "bookconv-font-";
+pub(crate) const FAMILY_CLASS: &str = "pagemink-font-";
 
 pub(crate) const FONT_LIMIT: usize = 16 * 1024 * 1024;
 pub(crate) const TOTAL_LIMIT: usize = 64 * 1024 * 1024;

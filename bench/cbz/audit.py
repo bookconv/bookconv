@@ -56,7 +56,7 @@ def output_pages(path):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("inputs", type=Path)
-    parser.add_argument("bookconv_epubs", type=Path)
+    parser.add_argument("pagemink_epubs", type=Path)
     parser.add_argument("calibre_epubs", type=Path)
     parser.add_argument("report", type=Path)
     args = parser.parse_args()
@@ -66,11 +66,11 @@ def main():
                          "exact_order_and_bytes", "viewports", "rendition_layout", "direction"))
         for path in sorted(args.inputs.glob("*.cbz")):
             expected = input_pages(path)
-            for tool, output in (("bookconv", args.bookconv_epubs), ("calibre", args.calibre_epubs)):
+            for tool, output in (("pagemink", args.pagemink_epubs), ("calibre", args.calibre_epubs)):
                 result, pages, viewports, layout, direction = output_pages(output / f"{path.stem}.epub")
                 writer.writerow((path.stem, tool, len(expected), pages, len(result),
                                  result == expected, viewports, layout, direction))
-                if tool == "bookconv":
+                if tool == "pagemink":
                     assert result == expected and pages == viewports == len(expected)
                     assert layout == "pre-paginated"
                     assert direction == ("rtl" if path.stem == "night-signals" else "ltr")

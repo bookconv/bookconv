@@ -6,19 +6,19 @@
   ],
   "complex_selection": "Available inputs with an EPUB 3 or NCX page list or a semantic page-break marker",
   "gutenberg_selection": "Pinned Gutenberg round trips whose normalized EPUB packages changed",
-  "bookconv_baseline_commit": "449a655",
-  "bookconv_baseline_sha256": "ba29d45910eb0e4a91cb0562947e18d7b2fdd995de3f42dd7031bc9b24bb1407",
-  "bookconv_candidate_sha256": "c90d2144df7cfe587d6aa47b59cb490cd7324de1243789ce3de4206e015cb3df",
+  "pagemink_baseline_commit": "449a655",
+  "pagemink_baseline_sha256": "ba29d45910eb0e4a91cb0562947e18d7b2fdd995de3f42dd7031bc9b24bb1407",
+  "pagemink_candidate_sha256": "c90d2144df7cfe587d6aa47b59cb490cd7324de1243789ce3de4206e015cb3df",
   "calibre_version": "ebook-convert (calibre 9.20.0)",
   "epubcheck_version": "5.4.0",
-  "bookconv_export": [
-    "bookconv",
+  "pagemink_export": [
+    "pagemink",
     "convert",
     "INPUT.epub",
     "OUTPUT.md"
   ],
-  "bookconv_import": [
-    "bookconv",
+  "pagemink_import": [
+    "pagemink",
     "convert",
     "OUTPUT.md",
     "REBUILT.epub"

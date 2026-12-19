@@ -1,4 +1,4 @@
-// Only read bookconv's own output archives. Never unpack resources or mount book markup.
+// Only read pagemink's own output archives. Never unpack resources or mount book markup.
 const LIMIT = 4 * 1024 * 1024;
 const decoder = new TextDecoder();
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Assemble the authored pagination fixture with Bookconv's test package."""
+"""Assemble the authored pagination fixture with PageMink's test package."""
 import argparse
 from pathlib import Path
 from zipfile import ZipFile

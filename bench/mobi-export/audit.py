@@ -121,7 +121,7 @@ def audit(job):
     source_phrases = phrases(text)
     expected = [(label, depth) for label, depth, _ in toc]
     rows = []
-    for tool in ("bookconv", "calibre"):
+    for tool in ("pagemink", "calibre"):
         path = outputs / tool / "1" / f"{book['id']}.{extension}"
         row = {
             "id": book["id"], "tool": tool, "input_words": len(text),
