@@ -1464,7 +1464,7 @@ for (const ext of extensions.filter(key => canonical(key) === key)) {
 
 const account = setupAccount(() => {
   if (currentPage === "library") refreshLibrary();
-});
+}, formatBytes);
 const keepBooks = $("keep-books");
 const preference = "pagemink-keep-books";
 try { keepBooks.checked = localStorage.getItem(preference) === "true"; } catch { keepBooks.checked = false; }

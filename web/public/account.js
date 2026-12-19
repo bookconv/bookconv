@@ -1,3 +1,5 @@
+import { device } from "./fingerprint.js";
+import { solve } from "./pow.js";
 import config from "./config.js";
 
 export function createAccount({ supabaseUrl, supabaseKey } = config, env = globalThis) {
@@ -44,8 +46,10 @@ export function createAccount({ supabaseUrl, supabaseKey } = config, env = globa
     if (!response.ok) {
       const error = new Error("Account request failed");
       error.status = response.status;
+      const data = await response.json().catch(() => null);
+      error.code = data?.error ?? data?.message;
+      error.retry = data?.retry;
       if (path.startsWith("/storage/")) {
-        const data = await response.json().catch(() => null);
         if (/quota|storage full|entity too large/i.test(data?.message) ||
             ["StorageQuotaExceeded", "EntityTooLarge"].includes(data?.code)) error.name = "QuotaExceededError";
       }
@@ -54,11 +58,30 @@ export function createAccount({ supabaseUrl, supabaseKey } = config, env = globa
     return response;
   }
 
-  function post(endpoint, body, signal, token) {
-    return send("/auth/v1/" + endpoint, {
+  function post(body, signal) {
+    return {
       method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body), signal,
-    }, token);
+    };
+  }
+
+  async function sendCode(email, cancel) {
+    const signal = cancel ? AbortSignal.any([controller.signal, cancel]) : controller.signal;
+    signal.throwIfAborted();
+    const browser = await device(env);
+    const gate = "/functions/v1/gate/";
+    for (let attempt = 0; ; attempt++) {
+      signal.throwIfAborted();
+      try {
+        const response = await send(gate + "challenge", post({ device: browser }, signal));
+        const { challenge, bits } = await response.json();
+        const nonce = await solve(challenge, bits, signal, env.Worker);
+        signal.throwIfAborted();
+        return await send(gate + "start", post({ email, device: browser, challenge, nonce }, signal));
+      } catch (error) {
+        if (attempt || error.status !== 409 || error.code !== "challenge") throw error;
+      }
+    }
   }
 
   // A second tab may have rotated the refresh token while we waited.
@@ -70,8 +93,8 @@ export function createAccount({ supabaseUrl, supabaseKey } = config, env = globa
       if (!current || current.login !== session.login) throw new Error("Session changed");
       if (current.access_token !== stale) return adopt(current);
       try {
-        const response = await post("token?grant_type=refresh_token",
-          { refresh_token: current.refresh_token }, signal);
+        const response = await send("/auth/v1/token?grant_type=refresh_token",
+          post({ refresh_token: current.refresh_token }, signal));
         const data = await response.json();
         signal.throwIfAborted();
         if (read()?.login !== current.login || data.user?.id !== current.user.id) throw new Error("Session changed");
@@ -113,20 +136,31 @@ export function createAccount({ supabaseUrl, supabaseKey } = config, env = globa
     get user() { return session?.user; },
     get login() { return session?.login; },
     get signal() { return controller.signal; },
-    sendCode: email => post("otp", { email }, controller.signal),
+    sendCode,
     async verify(email, token) {
       const { signal } = controller;
-      const response = await post("verify", { email, token, type: "email" }, signal);
+      const response = await send("/auth/v1/verify", post({ email, token, type: "email" }, signal));
       const data = await response.json();
       signal.throwIfAborted();
       save(data);
+    },
+    async usage() {
+      const response = await request("/rest/v1/rpc/library_usage", post({}));
+      return response.json();
+    },
+    async deleteAccount() {
+      const { signal } = controller;
+      await request("/functions/v1/account/delete", post({}));
+      signal.throwIfAborted();
+      if (read()?.login === session.login) env.localStorage.removeItem(key);
+      adopt(null);
     },
     async signOut() {
       if (!session) return;
       const token = session.access_token;
       env.localStorage.removeItem(key);
       adopt(null);
-      await post("logout?scope=local", {}, undefined, token);
+      await send("/auth/v1/logout?scope=local", post({}), token);
     },
   };
 }

@@ -282,13 +282,14 @@
   </main>
   <dialog id="account-dialog" aria-labelledby="account-title">
     <div class="editor-bar">
-      <h2 id="account-title">Sign in</h2>
+      <h2 id="account-title">Sign in or create an account</h2>
       <button id="account-close" class="icon-btn" aria-label="Close account"><svg class="icon" aria-hidden="true"><use href="#i-x"/></svg></button>
     </div>
     <form id="sign-in">
-      <p class="note note-lg">New Library books will be stored in your account. Conversion stays on your device.</p>
+      <p class="note note-lg">Enter the code we email you to sign in. If you’re new, this creates your account. New Library books will sync across devices.</p>
       <label class="draft-label" for="account-email">Email</label>
-      <input id="account-email" type="email" autocomplete="email" required>
+      <input id="account-email" type="email" autocomplete="email" aria-describedby="account-privacy" required>
+      <p class="note" id="account-privacy">To stop abuse, we check a <a href="#/docs/privacy">hashed fingerprint of this browser and your network address</a> when you sign in.</p>
       <div id="code-field" hidden>
         <label class="draft-label" for="account-code">Email code</label>
         <input id="account-code" autocomplete="one-time-code" inputmode="numeric" pattern="[0-9]+" required disabled>
@@ -300,10 +301,15 @@
     </form>
     <form id="sign-out" hidden>
       <p id="account-address"></p>
+      <p id="account-usage" role="status"></p>
       <p class="note note-lg">Signing out keeps your books in this browser. Anyone using it can open them.</p>
       <label><input id="remove-copies" type="checkbox" autocomplete="off"> Also remove synced books from this browser</label>
-      <button class="btn btn-primary">Sign out</button>
+      <div class="editor-bar">
+        <button class="btn btn-primary">Sign out</button>
+        <button class="btn delete" type="button" id="delete-account">Delete account</button>
+      </div>
     </form>
+    <p class="note" id="account-retry" role="status"></p>
     <p class="note note-lg" id="account-message" role="status"></p>
   </dialog>
   <dialog id="reader" aria-labelledby="reader-title" hidden>

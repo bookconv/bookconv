@@ -1,0 +1,11 @@
+# Settings for `supabase db push`, `supabase config push`, and `supabase functions deploy`.
+project_id = "pagemink"
+
+# These check the caller themselves: the gate is open to people who are not
+# signed in, and Auth signs its requests to the hook.
+[functions.gate]
+verify_jwt = false
+[functions.send-email]
+verify_jwt = false
+[functions.account]
+verify_jwt = false

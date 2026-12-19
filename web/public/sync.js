@@ -67,6 +67,7 @@ export async function reconcile(account, db = library, signal = account.signal) 
   }
   if (tombstones.size) await db.forget(owner, tombstones, signal);
 
+  let quota;
   let tooLarge = false;
   for (const [id, book] of local) {
     if (!book.pending || tombstones.has(id)) continue;
@@ -74,21 +75,36 @@ export async function reconcile(account, db = library, signal = account.signal) 
       tooLarge = true;
       continue;
     }
-    if (!remote.has(id)) {
+    // A quota rejection blocks new reservations, not files with an existing row.
+    if (quota && !remote.has(id)) continue;
+    if (!remote.get(id)?.uploaded_at) {
       const file = await db.get(book.id);
       if (file?.owner !== owner || file.remoteId !== id) continue;
+      if (!remote.has(id)) {
+        try {
+          await request(table, writeRow(row(book), "ignore"));
+        } catch (error) {
+          if (error.status !== 400) throw error;
+          if (error.code === "library_full") quota = "Your library is full. Delete some books to make room.";
+          else if (error.code === "too_many_uploads") quota = "Too many uploads. Sync continues later.";
+          else throw error;
+          continue;
+        }
+      }
       await request(storage + "/library/" + owner + "/" + id, {
         method: "POST", headers: { "x-upsert": "true", "Content-Type": "application/octet-stream" },
         body: file.blob,
       });
-      // A retry can never overwrite a concurrent tombstone.
-      await request(table, writeRow(row(book), "ignore"));
+      await request("/rest/v1/rpc/library_uploaded", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ book: id }),
+      });
     }
     await db.uploaded(book, signal);
   }
 
   for (const [id, book] of remote) {
-    if (book.deleted_at || local.has(id) || removed.has(id)) continue;
+    if (!book.uploaded_at || book.deleted_at || local.has(id) || removed.has(id)) continue;
     const response = await request(storage + "/authenticated/library/" + owner + "/" + id);
     const blob = await response.blob();
     if (blob.size !== book.size) throw new Error("Incomplete book");
@@ -96,7 +112,7 @@ export async function reconcile(account, db = library, signal = account.signal) 
     await db.downloaded({ owner, remoteId: id, name, title, author, format, size,
       date: Date.parse(created_at) }, blob, signal);
   }
-  return tooLarge;
+  return quota || (tooLarge && "Books over 50 MB stay in this browser.");
 }
 
 async function fallbackLock(db, signal, pass) {
@@ -142,9 +158,9 @@ export function startSync(account, status, env = globalThis, db = library) {
     }
     if (env.navigator.onLine === false) return status("Offline");
     status("Syncing…");
-    const large = await reconcile(account, db, signal);
+    const warning = await reconcile(account, db, signal);
     signal.throwIfAborted();
-    status(large ? "Books over 50 MB stay in this browser." :
+    status(warning ||
       "Synced at " + new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }));
   }
 
